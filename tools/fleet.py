@@ -113,7 +113,8 @@ def build_fleet(part, container):
                   roty=(-sweep if side == 1 else sweep))
 
     def gear(p, x, z, wheel_d, belly_y, n=1, spacing=None):
-        strut_h = belly_y - wheel_d / 2 + 0.6
+        # стойка без лишнего зазора: самолёт сидит на колёсах, не «парит»
+        strut_h = max(0.4, belly_y - wheel_d / 2 + 0.15)
         p.add("Strut", (0.5, strut_h, 0.5), (x, wheel_d / 2 + strut_h / 2, z), METAL)
         sp = spacing or wheel_d * 0.6
         for k in range(n):
@@ -131,7 +132,7 @@ def build_fleet(part, container):
     # ---------------- Cessna 172 (высокоплан, винт)
     p = P(-900, -600)
     d, L = 4.6, 27
-    yc = 4.8
+    yc = 3.4  # ниже к земле (раньше 4.8; клиренс брюха ≈½)
     zn, zc, zm, zt = fuselage(p, L, d, yc, WHITE, nose_frac=0.16, tail_frac=0.42, nose_drop=0.05)
     p.add("Cabin", (d * 0.9, d * 0.5, L * 0.22), (0, yc + d * 0.42, zc + L * 0.13), WHITE)
     p.add("Windshield", (d * 0.8, d * 0.45, d * 0.6), (0, yc + d * 0.42, zc + 0.6), GLASS, cls="WedgePart", mat="glass")
@@ -158,7 +159,7 @@ def build_fleet(part, container):
     # ---------------- Challenger 650 (бизнес-джет, Т-хвост, двигатели у хвоста)
     p = P(-600, -600)
     d, L = 6.2, 48
-    yc = 6.0
+    yc = 4.2  # ниже к земле (раньше 6.0)
     zn, zc, zm, zt = fuselage(p, L, d, yc, WHITE, nose_frac=0.17, tail_frac=0.3)
     cockpit(p, d, yc, zc - 3)
     windows(p, d, yc, zc + 2, zm - 2, 7)
@@ -180,7 +181,7 @@ def build_fleet(part, container):
     # ---------------- ATR 72 (высокоплан, 2 турбовинта, Т-хвост)
     p = P(-300, -600)
     d, L = 7.2, 58
-    yc = 6.2
+    yc = 4.8  # ниже к земле (раньше 6.2)
     zn, zc, zm, zt = fuselage(p, L, d, yc, WHITE, nose_frac=0.13, tail_frac=0.3)
     cockpit(p, d, yc, zc - 3)
     windows(p, d, yc, zc + 2, zm, 16)
@@ -203,7 +204,7 @@ def build_fleet(part, container):
     # ---------------- Boeing 737 (низкоплан, 2 двигателя под крылом)
     p = P(0, -600)
     d, L = 9, 78
-    yc = 8.8
+    yc = 8.4  # чуть ниже (раньше 8.8; двигатели под крылом не дают опустить сильнее)
     zn, zc, zm, zt = fuselage(p, L, d, yc, WHITE, nose_frac=0.12, tail_frac=0.24)
     cockpit(p, d, yc, zc - 4)
     windows(p, d, yc, zc + 3, zm, 26)
@@ -226,7 +227,7 @@ def build_fleet(part, container):
     # ---------------- Boeing 747 (джамбо, горб, 4 двигателя)
     p = P(300, -600)
     d, L = 12.5, 112
-    yc = 11.8
+    yc = 11.0  # чуть ниже (раньше 11.8; двигатели под крылом)
     zn, zc, zm, zt = fuselage(p, L, d, yc, WHITE, nose_frac=0.11, tail_frac=0.24)
     p.cylz("UpperDeck", L * 0.3, d * 0.7, (0, yc + d * 0.28, zc + L * 0.13), WHITE)
     p.ball("UpperNose", d * 0.7, (0, yc + d * 0.28, zc - 1), WHITE)
@@ -252,7 +253,7 @@ def build_fleet(part, container):
     # ---------------- Ан-225 «Мрия» (6 двигателей, двухкилевое оперение)
     p = P(600, -600)
     d, L = 14, 132
-    yc = 9.8
+    yc = 8.6  # ниже к земле (раньше 9.8)
     zn, zc, zm, zt = fuselage(p, L, d, yc, WHITE, nose_frac=0.1, tail_frac=0.22, nose_drop=0.3)
     cockpit(p, d, yc, zc - 5)
     windows(p, d, yc, zc + 2, zc + 18, 6)

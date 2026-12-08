@@ -77,6 +77,8 @@ Terrain:FillBlock(CFrame.new(4200, -5, 0), Vector3.new(2400, 14, 12288), Enum.Ma
 -- верх острова ровно на y = 4 (сетка ландшафта — 4 studs), полоса лежит поверх
 Terrain:FillBlock(CFrame.new(4900, -4, 0), Vector3.new(760, 16, 1900), Enum.Material.Sand)
 Terrain:FillBlock(CFrame.new(4900, -2, 0), Vector3.new(680, 12, 1800), Enum.Material.Grass)
+-- операционная зона базы: асфальт вместо травы — иначе плиты/трава z-fight (зелёный ↔ чёрный)
+Terrain:FillBlock(CFrame.new(4980, -2, 0), Vector3.new(440, 12, 1650), Enum.Material.Asphalt)
 Terrain:FillBall(Vector3.new(4900, -40, 950), 120, Enum.Material.Sand)
 Terrain:FillBall(Vector3.new(4900, -40, -950), 120, Enum.Material.Sand)
 
@@ -191,16 +193,23 @@ do
 		end
 		return false
 	end
+	-- остров: вырезаем траву/песок под всей операционной зоной глубже и шире плит
+	Terrain:FillBlock(CFrame.new(4980, 10, 0), Vector3.new(460, 28, 1680), AIR)
+	Terrain:FillBlock(CFrame.new(4980, -6, 0), Vector3.new(460, 8, 1680), Enum.Material.Asphalt)
+
 	local n = 0
 	for _, p in ipairs(workspace:GetDescendants()) do
 		if p:IsA("BasePart") and p.Anchored and not p:IsA("Terrain") then
 			local s = p.Size
 			local top = p.Position.Y + s.Y / 2
-			if s.Y <= 6 and math.min(s.X, s.Z) >= 20 and top > -1 and top < 7
+			-- чуть выше порог по толщине: BaseGround и островные плиты до ~6 studs
+			if s.Y <= 7 and math.min(s.X, s.Z) >= 20 and top > -1 and top < 8
 				and p.CFrame.UpVector.Y > 0.99 and p.Transparency < 0.9 and not skipped(p) then
-				local depth = 4.5
+				local depth = 5.0
 				local flat = p.CFrame - p.Position + Vector3.new(p.Position.X, top, p.Position.Z)
-				Terrain:FillBlock(flat * CFrame.new(0, 18 - (depth - 0.5), 0), Vector3.new(s.X, 36, s.Z), AIR)
+				-- вырез с запасом по горизонтали, чтобы края не мерцали
+				local pad = 2
+				Terrain:FillBlock(flat * CFrame.new(0, 18 - (depth - 0.5), 0), Vector3.new(s.X + pad, 36, s.Z + pad), AIR)
 				if s.Y < depth + 0.5 then
 					local ny = depth + 0.5
 					p.Size = Vector3.new(s.X, ny, s.Z)
