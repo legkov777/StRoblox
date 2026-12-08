@@ -165,9 +165,9 @@ for k in range(3):
     ap.append(part("MaintDoor", (1, 26, 60), (194.6, 13, z), (80, 95, 115), mat="metal"))
 for k in range(8):
     ap.append(part("Jetway", (24, 4, 4), (188, 9, -200 + k * 40), (200, 200, 205), mat="metal"))
-# парковка с машинами
+# парковка с машинами (низко к плите: центр ≈ половина высоты + 0.05 над верхом парковки)
 for k in range(14):
-    ap.append(part("ParkedCar", (5, 3, 9), (290 + (k % 7) * 9, 1.5, -150 + (k // 7) * 16),
+    ap.append(part("ParkedCar", (5, 1.6, 9), (290 + (k % 7) * 9, 0.85, -150 + (k // 7) * 16),
                    random.choice([(200, 40, 40), (240, 240, 240), (30, 30, 35), (40, 90, 180), (230, 190, 40)])))
 ap.append(part("Parking", (80, 0.3, 50), (318, 0.15, -142), ASPH2))
 ap.append(part("PassengerZone", (2, 2, 2), (-232, 2, 420), (255, 150, 50), transp=1, collide=False))
@@ -186,6 +186,13 @@ for k in range(6):
             gate.append(part("ShelterPost", (0.8, 8.5, 0.8), (GX - 6 + sx * 10, 4.4, gz + sz * 13), (200, 200, 205), mat="metal"))
     gate.append(part("Bench", (3, 1.4, 16), (GX - 12, 0.9, gz), (120, 85, 55), mat="wood"))
     gate.append(part("GateSign", (0.6, 6, 10), (GX + 12, 6, gz + 18), (40, 160, 90), mat="neon"))
+# периметр базы: сетка между перроном и дорогой (дорога на WEST_ROAD_X, зазор ~40 studs)
+FX = -272
+for z in range(-600, 1101, 40):
+    gate.append(part("BaseFence", (0.4, 7, 38), (FX, 3.5, z), (170, 175, 185), mat="metal"))
+    gate.append(part("BaseFenceTop", (0.3, 0.4, 38), (FX, 7.2, z), (90, 95, 105), mat="metal"))
+for z in (-620, 1120):
+    gate.append(part("BaseFencePost", (1.2, 8, 1.2), (FX, 4, z), (80, 85, 95), mat="metal"))
 world.append(container("Model", "PassengerGate", gate))
 
 # ---------------- здание ангара-витрины (x=-420, z=300), ворота смотрят на полосу (+X)
@@ -235,10 +242,13 @@ def near_village(x, z, r=220):
     return any((x - vx) ** 2 + (z - vz) ** 2 < r * r for vx, vz in VILLAGES)
 
 # ================= ДОРОГИ (с разметкой) — от аэропорта к деревням и между ними
+# Западный выезд раньше был на x=-260 и врезался в перрон/забор у зоны пассажиров
+# (GateApron до x≈-252). Сдвигаем старт дороги западнее, чтобы дорога и база не пересекались.
 ROADS = []
 hub = (420, 0)
+WEST_ROAD_X = -320
 for (vx, vz) in VILLAGES:
-    ROADS.append((hub[0] if vx > -200 else -260, max(-1400, min(1400, vz)) if vx < -200 else 0, vx, vz))
+    ROADS.append((hub[0] if vx > -200 else WEST_ROAD_X, max(-1400, min(1400, vz)) if vx < -200 else 0, vx, vz))
 ROADS += [(VILLAGES[0][0], VILLAGES[0][1], VILLAGES[8][0], VILLAGES[8][1]),
           (VILLAGES[2][0], VILLAGES[2][1], VILLAGES[7][0], VILLAGES[7][1]),
           (VILLAGES[1][0], VILLAGES[1][1], VILLAGES[9][0], VILLAGES[9][1]),
@@ -386,12 +396,13 @@ def house(x, z, rot):
     for lz in (-d * 0.2, d * 0.2):
         wx, wz = at(w / 2 + 0.1, lz)
         out.append(part("Window", (0.3, 3, 3), (wx, h * 0.55, wz), (70, 110, 150), mat="glass", roty=rot))
-    # садик с забором
+    # садик с забором — только если забор тоже далеко от дороги
     if random.random() < 0.5:
         fx, fz = at(0, -d / 2 - 7)
-        out.append(part("Fence", (w + 6, 1.8, 0.4), (fx, 0.9, fz), (235, 235, 230), mat="wood", roty=rot))
-        tx, tz = at(-w / 2 - 4, -d / 2 - 3)
-        out += tree(tx, tz, "round", big=0.7)
+        if not near_road(fx, fz, 20):
+            out.append(part("Fence", (w + 6, 1.8, 0.4), (fx, 0.9, fz), (235, 235, 230), mat="wood", roty=rot))
+            tx, tz = at(-w / 2 - 4, -d / 2 - 3)
+            out += tree(tx, tz, "round", big=0.7)
     return out
 
 vparts = []
@@ -400,13 +411,14 @@ for (vx, vz) in VILLAGES:
     for _ in range(22):
         for _try in range(6):
             hx, hz = vx + random.uniform(-170, 170), vz + random.uniform(-170, 170)
-            if in_airport(hx, hz, 30) or near_road(hx, hz, 22): continue
+            # шире отступ от дороги: дом + палисадник/забор не должны врезаться в полотно
+            if in_airport(hx, hz, 30) or near_road(hx, hz, 36): continue
             if any((hx - px) ** 2 + (hz - pz) ** 2 < 32 ** 2 for px, pz in placed): continue
             placed.append((hx, hz))
             vparts += house(round(hx, 1), round(hz, 1), random.choice((0, 90, 180, 270)) + random.uniform(-6, 6))
             break
     cx_, cz_ = vx + 50, vz - 50
-    if not near_road(cx_, cz_, 25):
+    if not near_road(cx_, cz_, 36):
         vparts.append(part("Church", (18, 22, 30), (cx_, 11, cz_), (238, 232, 222), mat="concrete"))
         vparts.append(part("ChurchRoof", (20, 8, 15.5), (cx_, 26, cz_ - 7.5), (160, 65, 50), cls="WedgePart"))
         vparts.append(part("ChurchRoof", (20, 8, 15.5), (cx_, 26, cz_ + 7.5), (160, 65, 50), cls="WedgePart", roty=180))
@@ -429,7 +441,9 @@ world.append(container("Model", "City", city))
 
 # ================= УБЕЖИЩЕ: остров с аэродромом в море на востоке
 SX, SY = 4900, 4.0
+# сплошная бетонная плита базы — убирает z-fighting травы/черноты под постройками
 safe = [
+    part("BaseGround", (420, 5.6, 1600), (SX + 80, SY - 2.5, 0), (72, 76, 82), mat="concrete"),
     part("SafeZone", (2, 2, 2), (SX, SY + 2, 0), (60, 255, 120), transp=1, collide=False),
     part("Beacon", (8, 420, 8), (SX + 140, SY + 210, 0), (80, 255, 140), mat="neon", collide=False, transp=0.35),
     part("BeaconTop", (20, 20, 20), (SX + 140, SY + 430, 0), (120, 255, 160), mat="neon", collide=False, shape=0),
@@ -440,7 +454,7 @@ for k in range(6):
     safe.append(part("Tent", (24, 10, 9), (SX + 120, SY + 5, tz + 4.5), (90, 140, 90), cls="WedgePart", roty=180))
     safe.append(part("RedCross", (25, 0.3, 4), (SX + 120, SY + 10.2, tz), (220, 40, 40), collide=False))
 for k in range(10):
-    safe.append(part("Sandbags", (14, 4, 4), (SX + 160, SY + 2, -360 + k * 80), (190, 170, 120), mat="sand"))
+    safe.append(part("Sandbags", (14, 2.2, 4), (SX + 160, SY + 1.1, -360 + k * 80), (190, 170, 120), mat="sand"))
 safe.append(part("Helipad", (40, 5.3, 40), (SX + 200, SY - 2.35, 420), (60, 62, 66)))
 safe.append(part("HelipadH", (4, 0.05, 20), (SX + 194, SY + 0.33, 420), WHITE, collide=False))
 safe.append(part("HelipadH", (4, 0.05, 20), (SX + 206, SY + 0.33, 420), WHITE, collide=False))
@@ -459,12 +473,38 @@ safe.append(part("SafeTowerCab", (18, 9, 18), (SX + 210, SY + 50, 120), (110, 20
 safe.append(part("SafeTowerRoof", (20, 1.5, 20), (SX + 210, SY + 55.2, 120), (50, 52, 58)))
 safe.append(part("SafeHangar", (70, 28, 70), (SX + 225, SY + 14, 260), (205, 210, 215), mat="metal"))
 safe.append(part("SafeHangarDoor", (1, 22, 60), (SX + 189.6, SY + 11, 260), (70, 85, 100), mat="metal"))
+# топливные цистерны: горизонтальные цилиндры, низко к плите (раньше шары «висели» над травой)
 for k in range(3):
-    safe.append(part("FuelTank", (14, 14, 14), (SX + 260, SY + 7, -330 + k * 22), (240, 240, 242), mat="metal", shape=0))
+    safe.append(part("FuelTank", (18, 7, 7), (SX + 260, SY + 3.4, -330 + k * 22), (240, 240, 242), mat="metal", shape=2))
 safe.append(part("SafeApron", (80, 5.3, 500), (SX + 110, SY - 2.35, -60), (62, 65, 70)))
 for k in range(5):
-    safe.append(part("ParkedTruck", (6, 5, 12), (SX + 150, SY + 2.5, -280 + k * 30), (90, 110, 70)))
+    # грузовики: высота ≈ вдвое ниже прежней, днище у плиты
+    safe.append(part("ParkedTruck", (6, 2.4, 12), (SX + 150, SY + 1.15, -280 + k * 30), (90, 110, 70)))
 safe.append(part("SafeSign", (1, 14, 60), (SX + 179, SY + 26, -150), (60, 200, 110), mat="neon"))
+
+# танк охраны у въезда на перрон базы (нос смотрит на -Z в локали, затем поворот)
+def guard_tank(ox, oy, oz, roty=0):
+    olive, dark, tread = (70, 92, 58), (45, 50, 42), (35, 38, 34)
+    c, s = math.cos(math.radians(roty)), math.sin(math.radians(roty))
+    def W(lx, ly, lz):
+        return (round(ox + lx * c + lz * s, 2), round(oy + ly, 2), round(oz - lx * s + lz * c, 2))
+    hull = [
+        part("Hull", (10, 3.2, 16), W(0, 2.0, 0), olive, mat="metal", roty=roty),
+        part("HullFront", (9, 2.2, 4), W(0, 1.7, -8), olive, mat="metal", roty=roty),
+        part("Turret", (7, 2.4, 7), W(0, 4.2, 1), olive, mat="metal", roty=roty),
+        part("Cupola", (3, 1.2, 3), W(0, 5.6, 1), dark, mat="metal", shape=0, roty=roty),
+        part("Barrel", (1.1, 1.1, 14), W(0, 4.4, -8), dark, mat="metal", roty=roty),
+        part("BarrelTip", (1.3, 1.3, 1.2), W(0, 4.4, -15.2), dark, mat="metal", roty=roty),
+    ]
+    for side in (-1, 1):
+        hull.append(part("Track", (2.2, 1.6, 16), W(side * 5.5, 0.8, 0), tread, mat="metal", roty=roty))
+        for t in (-5, 0, 5):
+            hull.append(part("RoadWheel", (1.6, 1.6, 1.6), W(side * 5.5, 0.8, t), dark, mat="metal", shape=0, roty=roty))
+    return hull
+
+# стоит у песка/перрона, ствол к морю (восток)
+safe += guard_tank(SX + 145, SY, -40, roty=-90)
+safe.append(part("GuardSign", (0.4, 5, 8), (SX + 155, SY + 3.5, -55), (60, 90, 50), mat="metal"))
 world.append(container("Model", "SafeAirport", safe))
 
 world.append(container("Folder", "Zombies", []))
