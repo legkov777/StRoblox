@@ -15,6 +15,11 @@ local CFG = {
 	MAX_PER_PLAYER = 8,        -- вокруг одного игрока
 	SPAWN_MIN = 150, SPAWN_MAX = 450, -- где появляются (от игрока)
 	DESPAWN = 750,             -- дальше — убираем
+	-- «никто не видит»: машины появляются и исчезают только вне поля зрения
+	HIDE_NEAR = 220,           -- ближе этого игрок видит во все стороны (камера сверху)
+	VIEW_DIST = 1400,          -- дальше — уже в тумане
+	VIEW_ANGLE = 75,           -- полуугол конуса взгляда, градусы
+	HIDDEN_SHARE = 0.6,        -- как часто брать скрытую точку (тоннель/гараж), если есть рядом
 	LANE = 6,                  -- правая полоса: смещение от оси дороги
 	ROAD_Y = 1.2,              -- верх асфальта, если луч не нашёл дорогу
 	SPEED = { Civilian = { 48, 68 }, Police = { 60, 72 }, Fire = { 52, 64 }, Rescue = { 56, 68 } },
@@ -333,6 +338,32 @@ local function players()
 		if r then table.insert(list, r.Position) end
 	end
 	return list
+end
+
+-- кто куда смотрит: позиция и горизонтальное направление персонажа (в машине — по сиденью)
+local function viewers()
+	local list = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		local ch = p.Character
+		local r = ch and ch:FindFirstChild("HumanoidRootPart")
+		if r then
+			local lv = r.CFrame.LookVector
+			local flat = Vector3.new(lv.X, 0, lv.Z)
+			table.insert(list, { pos = r.Position, look = flat.Magnitude > 0.1 and flat.Unit or nil })
+		end
+	end
+	return list
+end
+
+local VIEW_COS = math.cos(math.rad(CFG.VIEW_ANGLE))
+local function seenBy(vlist, pos)
+	for _, v in ipairs(vlist) do
+		local to = Vector3.new(pos.X - v.pos.X, 0, pos.Z - v.pos.Z)
+		local d = to.Magnitude
+		if d < CFG.HIDE_NEAR then return true end
+		if d < CFG.VIEW_DIST and (not v.look or v.look:Dot(to / d) > VIEW_COS) then return true end
+	end
+	return false
 end
 
 local function getGhost()
@@ -821,18 +852,64 @@ local function place(c, dt)
 end
 
 ---------------------------------------------------------------- СПАВН / УБОРКА / ТАРАН
+-- скрытые точки появления: детали TrafficSpawn* (тоннель, ворота гаража, депо, ангар).
+-- Машина появляется прямо в точке детали (её кладут на дорогу внутри тоннеля) и едет
+-- туда, куда смотрит перед детали (LookVector). Такие точки можно брать даже на глазах у игрока.
+local hiddenNodes = nil
+local function getHiddenNodes()
+	if hiddenNodes then return hiddenNodes end
+	hiddenNodes = {}
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if d:IsA("BasePart") and string.sub(d.Name, 1, 12) == "TrafficSpawn" then
+			local sp = Vector3.new(d.Position.X, 0, d.Position.Z)
+			local look = Vector3.new(d.CFrame.LookVector.X, 0, d.CFrame.LookVector.Z)
+			-- ближайший участок дороги между двумя соседними узлами
+			local best, bd, bpos = nil, 60, nil
+			for _, a in ipairs(nodes) do
+				for _, b in ipairs(a.links) do
+					local pa, pb = Vector3.new(a.pos.X, 0, a.pos.Z), Vector3.new(b.pos.X, 0, b.pos.Z)
+					local ab = pb - pa
+					local len = ab.Magnitude
+					if len > 1 then
+						local t = math.clamp((sp - pa):Dot(ab) / (len * len), 0, 1)
+						local proj = pa + ab * t
+						local dd = (sp - proj).Magnitude
+						if dd < bd then best, bd, bpos = { a, b }, dd, proj end
+					end
+				end
+			end
+			if best then
+				local a, b = best[1], best[2]
+				-- выезжаем в сторону, куда смотрит деталь
+				local toB = Vector3.new(b.pos.X - bpos.X, 0, b.pos.Z - bpos.Z)
+				local target = (look.Magnitude > 0.1 and toB.Magnitude > 0.1 and look:Dot(toB) < 0) and a or b
+				table.insert(hiddenNodes, {
+					pos = Vector3.new(bpos.X, CFG.ROAD_Y, bpos.Z), links = { target }, hidden = true,
+				})
+			else
+				warn("FlyCrash трафик: " .. d.Name .. " дальше 60 studs от дороги, пропускаю")
+			end
+		end
+	end
+	if #hiddenNodes > 0 then print("FlyCrash трафик: скрытых точек появления — " .. #hiddenNodes) end
+	return hiddenNodes
+end
+
 local function spawnTick()
 	local plist = players()
-	-- уборка дальних
+	local vlist = viewers()
+	-- уборка дальних: только когда никто не смотрит (или совсем далеко)
 	for i = #cars, 1, -1 do
 		local c = cars[i]
 		if c.state == "Cruise" then
 			local p = c.ghost.Position
-			local near = false
+			local nearest = math.huge
 			for _, pp in ipairs(plist) do
-				if (pp - p).Magnitude < CFG.DESPAWN then near = true break end
+				nearest = math.min(nearest, (pp - p).Magnitude)
 			end
-			if not near then releaseCar(c) end
+			if nearest > CFG.DESPAWN * 2 or (nearest > CFG.DESPAWN and not seenBy(vlist, p)) then
+				releaseCar(c)
+			end
 		end
 	end
 	-- новые рядом с игроками
@@ -843,16 +920,31 @@ local function spawnTick()
 			if (c.ghost.Position - pp).Magnitude < CFG.DESPAWN then around += 1 end
 		end
 		if around < CFG.MAX_PER_PLAYER then
-			local cands = {}
-			for _, n in ipairs(nodes) do
-				local d = Vector3.new(n.pos.X - pp.X, 0, n.pos.Z - pp.Z).Magnitude
-				if d >= CFG.SPAWN_MIN and d <= CFG.SPAWN_MAX and #n.links > 0 then
-					local busy = false
-					for _, c in ipairs(cars) do
-						if (c.ghost.Position - n.pos).Magnitude < 40 then busy = true break end
-					end
-					if not busy then table.insert(cands, n) end
+			local function free(n)
+				for _, c in ipairs(cars) do
+					if (c.ghost.Position - n.pos).Magnitude < 40 then return false end
 				end
+				return true
+			end
+			-- сначала тоннели/гаражи в округе
+			local hidden = {}
+			for _, n in ipairs(getHiddenNodes()) do
+				local d = Vector3.new(n.pos.X - pp.X, 0, n.pos.Z - pp.Z).Magnitude
+				if d >= 60 and d <= CFG.DESPAWN and free(n) then table.insert(hidden, n) end
+			end
+			local cands = {}
+			if #hidden > 0 and math.random() < CFG.HIDDEN_SHARE then
+				cands = hidden
+			else
+				-- обычные узлы дороги, которых сейчас никто не видит
+				for _, n in ipairs(nodes) do
+					local d = Vector3.new(n.pos.X - pp.X, 0, n.pos.Z - pp.Z).Magnitude
+					if d >= CFG.SPAWN_MIN and d <= CFG.SPAWN_MAX and #n.links > 0
+						and not seenBy(vlist, n.pos) and free(n) then
+						table.insert(cands, n)
+					end
+				end
+				if #cands == 0 then cands = hidden end
 			end
 			if #cands > 0 then
 				local r = math.random()

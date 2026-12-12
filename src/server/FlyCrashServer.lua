@@ -3461,6 +3461,187 @@ CHAOS.weather = function(f)
 	return true
 end
 
+---------------------------------------------------------------- ГРАНИЦА МИРА: ПВО
+-- Самолёт у края карты: предупреждение по радио, затем истребитель сопровождения, затем ракета.
+-- Развернулся вглубь карты — истребитель уходит. Машины не трогаем (их держат стены WorldBuilder).
+local BORDER = {
+	X0 = -6100, X1 = 9800, EDGE = 6100, -- те же края, что у невидимых стен в WorldBuilder
+	WARN = 1400,          -- за сколько studs до края начинается закрытая зона
+	HARD = 250,           -- ближе этого к краю — ракета сразу
+	WARN_TIME = 6,        -- секунд на разворот после предупреждения
+	ESCORT_TIME = 8,      -- сколько истребитель летит рядом перед пуском
+	MISSILE_SPEED = 380,  -- минимум; ракета всегда быстрее самолёта
+	CHECK = 0.25,
+}
+local borderState = {} -- [flight] = { stage, t, side, jet, missile }
+
+local function borderDist(pos)
+	return math.min(pos.X - BORDER.X0, BORDER.X1 - pos.X, BORDER.EDGE - math.abs(pos.Z))
+end
+
+local function makeEscortJet()
+	local src
+	for _, m in ipairs(hangarStore:GetChildren()) do
+		local ln = string.lower(m.Name)
+		if string.find(ln, "jh-7", 1, true) or string.find(ln, "jh7", 1, true) or string.find(ln, "leopard", 1, true) then
+			src = m
+			break
+		end
+	end
+	local m
+	if src then
+		m = src:Clone()
+		m.PrimaryPart = m:FindFirstChild("Root") or m.PrimaryPart
+		for _, d in ipairs(m:GetDescendants()) do
+			if d:IsA("Seat") or d:IsA("VehicleSeat") or d:IsA("ProximityPrompt") or d:IsA("BaseScript") or d:IsA("Sound") then
+				d:Destroy()
+			elseif d:IsA("BasePart") then
+				d.Anchored = true
+				d.CanCollide = false
+				d.CanQuery = false
+				d.CanTouch = false
+			end
+		end
+	end
+	if not m or not m.PrimaryPart then
+		if m then m:Destroy() end
+		local grey = Color3.fromRGB(110, 120, 130)
+		m = Instance.new("Model")
+		local b = makePart({ Name = "Body", Size = Vector3.new(4, 3, 30), Color = grey, CFrame = CFrame.new() })
+		b.Parent = m
+		makePart({ Size = Vector3.new(26, 0.6, 9), Color = grey, CFrame = CFrame.new(0, -0.5, 3) }).Parent = m
+		makePart({ Size = Vector3.new(0.6, 6, 5), Color = grey, CFrame = CFrame.new(0, 3.5, 12) }).Parent = m
+		makePart({ Size = Vector3.new(2.6, 1.4, 5), Color = Color3.fromRGB(40, 60, 80), Material = Enum.Material.Glass,
+			CFrame = CFrame.new(0, 1.8, -7) }).Parent = m
+		for _, d in ipairs(m:GetDescendants()) do
+			if d:IsA("BasePart") then d.Anchored, d.CanCollide, d.CanQuery, d.CanTouch = true, false, false, false end
+		end
+		m.PrimaryPart = b
+	end
+	m.Name = "EscortFighter"
+	return m
+end
+
+local function makeMissile(pos, dir)
+	local r = makePart({ Name = "Missile", Size = Vector3.new(0.8, 0.8, 7), Color = Color3.fromRGB(235, 235, 235) })
+	r.Anchored, r.CanCollide, r.CanQuery, r.CanTouch = true, false, false, false
+	r.CFrame = CFrame.lookAt(pos, pos + dir)
+	local fire = Instance.new("Fire")
+	fire.Size = 3
+	fire.Heat = 0
+	fire.Parent = r
+	local smoke = Instance.new("Smoke")
+	smoke.RiseVelocity = 0
+	smoke.Size = 2
+	smoke.Opacity = 0.35
+	smoke.Parent = r
+	r.Parent = debrisFolder
+	return r
+end
+
+local function borderCleanup(f, flyAway)
+	local b = borderState[f]
+	if not b then return end
+	borderState[f] = nil
+	if b.missile then b.missile:Destroy() end
+	if b.jet and b.jet.Parent then
+		if flyAway then
+			local jet = b.jet
+			local cf = jet:GetPivot()
+			task.spawn(function()
+				for _ = 1, 60 do
+					if not jet.Parent then return end
+					cf = cf * CFrame.Angles(0.01, 0, 0) + cf.LookVector * 9 + Vector3.new(0, 2, 0)
+					jet:PivotTo(cf)
+					task.wait(1 / 30)
+				end
+				jet:Destroy()
+			end)
+		else
+			b.jet:Destroy()
+		end
+	end
+end
+
+local function escortCF(f, side, t)
+	local st = f.state
+	local yawCF = CFrame.Angles(0, st.yaw, 0)
+	local pos = f.core.Position + yawCF.RightVector * side * ((f.span or 20) * 0.5 + 35)
+		+ Vector3.new(0, 8, 0) - yawCF.LookVector * 6
+	return CFrame.new(pos) * yawCF * CFrame.Angles(0, 0, math.sin(t * 5) * 0.35) -- качает крыльями
+end
+
+local borderAcc = 0
+RunService.Heartbeat:Connect(function(dt)
+	dt = math.min(dt, 0.1)
+	local now = os.clock()
+	-- плавное движение истребителей и ракет — каждый кадр
+	for f, b in pairs(borderState) do
+		if flights[f.owner] ~= f or f.state.crashed or not f.core.Parent then
+			borderCleanup(f, true)
+		else
+			if b.jet and b.jet.Parent and b.stage == 2 then
+				local target = escortCF(f, b.side, now)
+				b.jet:PivotTo(b.jet:GetPivot():Lerp(target, math.min(1, dt * 2.5)))
+			end
+			if b.missile then
+				local mp = b.missile.Position
+				local to = f.core.Position - mp
+				local spd = math.max(BORDER.MISSILE_SPEED, f.state.speed * 1.7)
+				if to.Magnitude < math.max(14, f.length * 0.4) or now - b.t > 12 then
+					boom(f.core.Position, 20)
+					b.missile:Destroy()
+					b.missile = nil
+					crash(f, "Сбит истребителем ПВО: полёт в закрытой зоне")
+					borderCleanup(f, true)
+				else
+					local np = mp + to.Unit * math.min(spd * dt, to.Magnitude)
+					b.missile.CFrame = CFrame.lookAt(np, np + to.Unit)
+				end
+			end
+		end
+	end
+	-- проверка зоны — несколько раз в секунду
+	borderAcc += dt
+	if borderAcc < BORDER.CHECK then return end
+	borderAcc = 0
+	for _, f in pairs(flights) do
+		local st = f.state
+		if f.isCar or st.crashed or not f.core.Parent then continue end
+		local b = borderState[f]
+		if b and b.stage == 3 then continue end -- ракета уже в пути
+		local d = borderDist(f.core.Position)
+		if st.onGround or d >= BORDER.WARN then
+			if b then
+				msg(f, "Борт, спасибо. Сопровождение окончено.")
+				borderCleanup(f, true)
+			end
+			continue
+		end
+		if not b then
+			b = { stage = 1, t = now, side = math.random() < 0.5 and -1 or 1 }
+			borderState[f] = b
+			playSound("Alarm", f.core)
+			msg(f, "ВНИМАНИЕ, БОРТ! Закрытая зона, там зараза. Немедленно разворачивайтесь!")
+		end
+		local fire = d < BORDER.HARD
+		if b.stage == 1 and (now - b.t > BORDER.WARN_TIME or fire) then
+			b.stage, b.t = 2, now
+			b.jet = makeEscortJet()
+			b.jet.Parent = debrisFolder
+			local start = escortCF(f, b.side, now)
+			b.jet:PivotTo(start - CFrame.Angles(0, st.yaw, 0).LookVector * 250)
+			msg(f, "Вас сопровождает истребитель ПВО. Разворот, или будете сбиты!")
+		elseif b.stage == 2 and (now - b.t > BORDER.ESCORT_TIME or fire) then
+			b.stage, b.t = 3, now
+			local jp = b.jet and b.jet.Parent and b.jet:GetPivot().Position or (f.core.Position - Vector3.new(0, 0, 300))
+			b.missile = makeMissile(jp, f.core.Position - jp)
+			playSound("Alarm", f.core)
+			msg(f, "РАКЕТА! Пуск по вашему борту!")
+		end
+	end
+end)
+
 ---------------------------------------------------------------- СОЗДАНИЕ / УДАЛЕНИЕ ПОЛЁТА
 destroyFlight = function(owner)
 	local f = flights[owner]
