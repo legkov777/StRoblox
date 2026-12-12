@@ -2,3 +2,13 @@ __pycache__/
 *.pyc
 *.rbxl.lock
 *.rbxlx.lock
+
+# Local Studio saves, backups, and secrets. FlyCrash.rbxlx stays tracked.
+*.rbxl
+*.rbxlx
+*.bak
+*.exe
+*.pdf
+roblox_backup_codes.txt
+_tmp*.bin
+_prop*.bin
