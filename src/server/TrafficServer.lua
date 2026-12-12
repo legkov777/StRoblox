@@ -1,84 +1,998 @@
--- FlyCrash: машины на дорогах. Ездят туда-обратно по правой полосе.
--- Самолёт может в них врезаться (и они — повод не садиться на дорогу).
+-- FlyCrash: NPC-транспорт на настоящих машинах из гаража (ТЗ: TZ_NPC_traffic.md).
+-- Сервер двигает невидимый «призрак» (одна деталь на машину) по графу дорог и решает, куда ехать;
+-- клиент рисует поверх него модель из ReplicatedStorage.NPCVehicles и крутит колёса.
+-- Состояния: Cruise, Respond, Flee, Work, Wrecked.
 
+local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage = game:GetService("ServerStorage")
+local Debris = game:GetService("Debris")
 
-local CFG = { CARS_PER_ROAD = 3, SPEED_MIN = 28, SPEED_MAX = 45 }
-local ROADS = "-260,900,-1300,900;420,0,950,1700;-260,-1400,-900,-1900;420,0,1600,-1500;420,0,2250,450;-260,-600,-2000,-600;420,0,450,2700;-260,-1400,-450,-2900;-260,1400,-2600,1900;420,0,1900,2600;-1300,900,-2600,1900;-900,-1900,-450,-2900;950,1700,1900,2600;1600,-1500,2250,450"
+---------------------------------------------------------------- НАСТРОЙКИ (TrafficConfig)
+local CFG = {
+	MAX_CARS = 14,             -- всего на сервере
+	MAX_PER_PLAYER = 8,        -- вокруг одного игрока
+	SPAWN_MIN = 150, SPAWN_MAX = 450, -- где появляются (от игрока)
+	DESPAWN = 750,             -- дальше — убираем
+	LANE = 6,                  -- правая полоса: смещение от оси дороги
+	ROAD_Y = 1.2,              -- верх асфальта, если луч не нашёл дорогу
+	SPEED = { Civilian = { 48, 68 }, Police = { 60, 72 }, Fire = { 52, 64 }, Rescue = { 56, 68 } },
+	FLEE_SPEED = 88, RESPOND_SPEED = 96,
+	SHARE_POLICE = 0.15, SHARE_FIRE = 0.1,
+	RESPOND = { Police = 2, Fire = 2, Rescue = 1 },
+	WORK_TIME = 25,            -- сколько стоят на месте события
+	EXTINGUISH_TIME = 10,      -- за сколько пожарные тушат огонь
+	FLEE_RADIUS = 600,         -- гражданские в этом радиусе от орды уезжают в аэропорт
+	CAPACITY = { 2, 4 },       -- сколько пассажиров везёт гражданская машина
+	GAP = 24,                  -- держим дистанцию до машины впереди
+	RAM_SPEED = 10,            -- быстрее этого самолёт/машина игрока сносит NPC
+	WRECK_LIFE = 25, MAX_WRECKS = 3,
+	MAX_LEN = 42,              -- длиннее — не берём в трафик (автобусы, фуры)
+}
+local ROADS = "420,-1900,420,2600;-700,-1900,-700,1900;-2600,1900,420,1900;-2000,-1900,420,-1900;420,2600,1900,2600;420,1700,1900,1700;1900,1700,1900,2600;420,450,2250,450;420,-1500,2250,-1500;2250,-1500,2250,450;-700,900,-1300,900;-1300,900,-1300,1900;-700,-600,-2000,-600;-2000,-1900,-2000,-600;-450,-1900,-450,-2700"
 
-local folder = Instance.new("Folder")
+local folder = workspace:FindFirstChild("Traffic") or Instance.new("Folder")
 folder.Name = "Traffic"
 folder.Parent = workspace
+for _, c in ipairs(folder:GetChildren()) do c:Destroy() end
+local wreckFolder = Instance.new("Folder")
+wreckFolder.Name = "TrafficWrecks"
+wreckFolder.Parent = workspace
 
-local COLORS = {
-	Color3.fromRGB(200, 40, 40), Color3.fromRGB(240, 240, 240), Color3.fromRGB(30, 30, 35),
-	Color3.fromRGB(40, 90, 180), Color3.fromRGB(235, 190, 40), Color3.fromRGB(60, 140, 80),
+---------------------------------------------------------------- ДОРОЖНАЯ СЕТЬ (RoadGraph)
+-- узлы — концы участков и перекрёстки; участки только вдоль осей X/Z
+local nodes, nodeAt = {}, {}
+local function nodeFor(x, z)
+	local k = math.floor(x + 0.5) .. "," .. math.floor(z + 0.5)
+	local n = nodeAt[k]
+	if not n then
+		n = { id = #nodes + 1, pos = Vector3.new(x, CFG.ROAD_Y, z), links = {} }
+		nodes[n.id] = n
+		nodeAt[k] = n
+	end
+	return n
+end
+local function link(a, b)
+	if a == b then return end
+	for _, l in ipairs(a.links) do if l == b then return end end
+	table.insert(a.links, b)
+	table.insert(b.links, a)
+end
+
+do
+	local segs = {}
+	for entry in string.gmatch(ROADS, "[^;]+") do
+		local ax, az, bx, bz = string.match(entry, "(-?%d+),(-?%d+),(-?%d+),(-?%d+)")
+		if ax then table.insert(segs, { tonumber(ax), tonumber(az), tonumber(bx), tonumber(bz) }) end
+	end
+	local function within(v, a, b) return v >= math.min(a, b) - 0.5 and v <= math.max(a, b) + 0.5 end
+	for i, s in ipairs(segs) do
+		local horiz = s[2] == s[4]
+		local pts = { { s[1], s[2] }, { s[3], s[4] } }
+		for j, o in ipairs(segs) do
+			if i ~= j then
+				local oh = o[2] == o[4]
+				if horiz and not oh then
+					if within(o[1], s[1], s[3]) and within(s[2], o[2], o[4]) then table.insert(pts, { o[1], s[2] }) end
+				elseif oh and not horiz then
+					if within(o[2], s[2], s[4]) and within(s[1], o[1], o[3]) then table.insert(pts, { s[1], o[2] }) end
+				else
+					-- параллельные: конец другого участка лежит на этом
+					for _, e in ipairs({ { o[1], o[2] }, { o[3], o[4] } }) do
+						if horiz and math.abs(e[2] - s[2]) < 0.5 and within(e[1], s[1], s[3]) then table.insert(pts, e) end
+						if not horiz and math.abs(e[1] - s[1]) < 0.5 and within(e[2], s[2], s[4]) then table.insert(pts, e) end
+					end
+				end
+			end
+		end
+		table.sort(pts, function(a, b)
+			if horiz then return a[1] < b[1] end
+			return a[2] < b[2]
+		end)
+		local prev
+		for _, p in ipairs(pts) do
+			local n = nodeFor(p[1], p[2])
+			if prev and prev ~= n then link(prev, n) end
+			prev = n
+		end
+	end
+	-- улицы города и съезд к аэропорту появляются позже: добавляем их в граф, когда City уже построен
+	task.spawn(function()
+		local city = workspace:WaitForChild("City", 180)
+		local streets = city and city:WaitForChild("Streets", 60)
+		if not streets then return end
+		local extra = {}
+		for _, p in ipairs(streets:GetChildren()) do
+			if p:IsA("BasePart") and p.Name == "Street" then
+				local alongZ = p.Size.Z >= p.Size.X
+				local axis = alongZ and p.CFrame.LookVector or p.CFrame.RightVector
+				local half = axis * ((alongZ and p.Size.Z or p.Size.X) * 0.5)
+				local a, b = p.Position - half, p.Position + half
+				table.insert(extra, { a.X, a.Z, b.X, b.Z })
+			end
+		end
+		local function linkSeg(s, others)
+			local horiz = math.abs(s[2] - s[4]) < 4
+			local pts = { { s[1], s[2] }, { s[3], s[4] } }
+			for _, o in ipairs(others) do
+				if o ~= s then
+					local oh = math.abs(o[2] - o[4]) < 4
+					if horiz and not oh and within(o[1], s[1], s[3]) and within(s[2], o[2], o[4]) then
+						table.insert(pts, { o[1], s[2] })
+					elseif (not horiz) and oh and within(o[2], s[2], s[4]) and within(s[1], o[1], o[3]) then
+						table.insert(pts, { s[1], o[2] })
+					end
+				end
+			end
+			table.sort(pts, function(a, b)
+				if horiz then return a[1] < b[1] end
+				return a[2] < b[2]
+			end)
+			local prevN
+			for _, p in ipairs(pts) do
+				local n = nodeFor(p[1], p[2])
+				if prevN and prevN ~= n then link(prevN, n) end
+				prevN = n
+			end
+		end
+		for _, s in ipairs(extra) do linkSeg(s, extra) end
+		for _, s in ipairs(segs) do linkSeg(s, extra) end
+		print(("Traffic: улицы города в графе, участков %d"):format(#extra))
+	end)
+end
+
+local function nearestNode(pos, minD, maxD)
+	local best, bd = nil, math.huge
+	for _, n in ipairs(nodes) do
+		local d = Vector3.new(n.pos.X - pos.X, 0, n.pos.Z - pos.Z).Magnitude
+		if d < bd and d >= (minD or 0) and d <= (maxD or math.huge) then best, bd = n, d end
+	end
+	return best, bd
+end
+
+-- кратчайший путь (узлов мало — хватает Дейкстры)
+local function findPath(from, to)
+	if from == to then return { from } end
+	local dist, prev, done = { [from] = 0 }, {}, {}
+	while true do
+		local cur, cd = nil, math.huge
+		for n, d in pairs(dist) do
+			if not done[n] and d < cd then cur, cd = n, d end
+		end
+		if not cur then return nil end
+		if cur == to then break end
+		done[cur] = true
+		for _, l in ipairs(cur.links) do
+			local nd = cd + (l.pos - cur.pos).Magnitude
+			if not dist[l] or nd < dist[l] then
+				dist[l] = nd
+				prev[l] = cur
+			end
+		end
+	end
+	local path, n = {}, to
+	while n do
+		table.insert(path, 1, n)
+		n = prev[n]
+	end
+	return path
+end
+
+local airportNode
+task.spawn(function()
+	local pz = workspace:WaitForChild("PassengerZone", 30) or workspace:FindFirstChild("PassengerZone", true)
+	airportNode = nearestNode(pz and pz.Position or Vector3.new(-230, 0, 400))
+end)
+
+---------------------------------------------------------------- МОДЕЛИ из гаража (NPCVehicles)
+local lib = Instance.new("Folder")
+lib.Name = "NPCVehicles"
+local templates = { Civilian = {}, Police = {}, Fire = {}, Rescue = {} }
+
+local function classify(name)
+	local n = string.lower(name)
+	for _, w in ipairs({ "brandweer", "fire", "пожар", "feuerwehr" }) do
+		if string.find(n, w, 1, true) then return "Fire" end
+	end
+	for _, w in ipairs({ "ambu", "скор", "rescue" }) do
+		if string.find(n, w, 1, true) then return "Rescue" end
+	end
+	for _, w in ipairs({ "politie", "police", "полиц", "sheriff", "polizei", "rijkswaterstaat" }) do
+		if string.find(n, w, 1, true) then return "Police" end
+	end
+	return "Civilian"
+end
+
+local BEACON = {
+	Police = { Color3.fromRGB(40, 90, 255), Color3.fromRGB(255, 40, 40) },
+	Fire = { Color3.fromRGB(255, 40, 40), Color3.fromRGB(255, 40, 40) },
+	Rescue = { Color3.fromRGB(40, 90, 255), Color3.fromRGB(255, 40, 40) },
 }
 
-local function p(parent, size, cf, color, shape, mat)
-	local x = Instance.new("Part")
-	x.Anchored = true
-	x.CanCollide = true
-	x.Size = size
-	x.CFrame = cf
-	x.Color = color
-	x.Material = mat or Enum.Material.SmoothPlastic
-	x.TopSurface = Enum.SurfaceType.Smooth
-	x.BottomSurface = Enum.SurfaceType.Smooth
-	if shape then x.Shape = shape end
-	x.Parent = parent
-	return x
+local function addBeacons(m, kind)
+	local cf, size = m:GetBoundingBox()
+	for i, name in ipairs({ "NPCBeaconA", "NPCBeaconB" }) do
+		local b = Instance.new("Part")
+		b.Name = name
+		b.Size = Vector3.new(math.clamp(size.X * 0.22, 0.7, 1.6), 0.45, 0.85)
+		b.Material = Enum.Material.Neon
+		b.Color = BEACON[kind][i]
+		b.Anchored, b.CanCollide, b.CanQuery, b.CanTouch = true, false, false, false
+		b.Transparency = 0.85
+		b.CFrame = cf * CFrame.new((i == 1 and -1 or 1) * math.clamp(size.X * 0.16, 0.55, 1.3), size.Y * 0.5 + 0.4, 0)
+		local l = Instance.new("PointLight")
+		l.Color = b.Color
+		l.Range = 18
+		l.Brightness = 3
+		l.Enabled = false
+		l.Parent = b
+		b.Parent = m
+	end
 end
 
-local function makeCar()
-	local m = Instance.new("Model")
-	m.Name = "Car"
-	local van = math.random() < 0.3
-	local color = COLORS[math.random(#COLORS)]
-	local body = p(m, Vector3.new(5, van and 4 or 2.4, van and 11 or 10), CFrame.new(0, van and 3 or 2, 0), color)
-	m.PrimaryPart = body
-	if not van then
-		p(m, Vector3.new(4.6, 1.8, 5), CFrame.new(0, 4, 0.6), color)
+local function makeTemplate(src, kind, name)
+	local m = src:Clone()
+	m.Name = name
+	local siren
+	for _, d in ipairs(m:GetDescendants()) do
+		if d:IsA("Seat") or d:IsA("VehicleSeat") or d:IsA("ProximityPrompt") or d:IsA("ClickDetector")
+			or d:IsA("LuaSourceContainer") or d:IsA("JointInstance") or d:IsA("WeldConstraint") or d:IsA("Constraint") then
+			d:Destroy()
+		elseif d:IsA("Sound") then
+			local n = string.lower(d.Name)
+			if not siren and (string.find(n, "siren", 1, true) or string.find(n, "wail", 1, true) or string.find(n, "yelp", 1, true)) then
+				siren = d
+			else
+				d:Destroy()
+			end
+		elseif d:IsA("BasePart") then
+			d.Anchored, d.CanCollide, d.CanQuery, d.CanTouch = true, false, false, false
+		end
 	end
-	p(m, Vector3.new(4.4, van and 1.6 or 1.4, 0.2), CFrame.new(0, van and 4.2 or 4, van and -5.5 or -1.95), Color3.fromRGB(60, 90, 120), nil, Enum.Material.Glass)
-	for _, o in ipairs({ { 2.4, -3.2 }, { -2.4, -3.2 }, { 2.4, 3.2 }, { -2.4, 3.2 } }) do
-		p(m, Vector3.new(0.8, 1.9, 1.9), CFrame.new(o[1], 0.95, o[2]), Color3.fromRGB(25, 25, 28), Enum.PartType.Cylinder)
+	local core = m:FindFirstChild("Core")
+	if core then core:Destroy() end
+	if not m.PrimaryPart then
+		m:Destroy()
+		return nil
 	end
-	return m, body.Position.Y
+	local sirenKey = src:GetAttribute("FCSirenSound")
+	if sirenKey and (kind == "Police" or kind == "Fire" or kind == "Rescue") then
+		local libS = ReplicatedStorage:FindFirstChild("FlyCrashSounds")
+		local srcSnd = libS and libS:FindFirstChild(sirenKey)
+		if srcSnd and srcSnd:IsA("Sound") and srcSnd.SoundId ~= "" and srcSnd.SoundId ~= "rbxassetid://0" then
+			if siren then siren:Destroy() end
+			siren = srcSnd:Clone()
+			siren.Parent = m.PrimaryPart or m
+		end
+	end
+	if siren then
+		siren.Name = "NPCSiren"
+		siren.Looped = true
+		siren.RollOffMaxDistance = 300
+		siren.Volume = 0.75
+		siren.Playing = false
+	end
+	if kind ~= "Civilian" then addBeacons(m, kind) end
+	local ext = m:GetExtentsSize()
+	m:SetAttribute("NPCSource", src:GetAttribute("NPCSource") or src.Name)
+	m:SetAttribute("NPCType", kind)
+	m:SetAttribute("NPCLen", ext.Z)
+	m:SetAttribute("NPCWidth", ext.X)
+	m.Parent = lib
+	table.insert(templates[kind], m)
+	return m
 end
 
+local function loadTemplates()
+	local hangar = ReplicatedStorage:WaitForChild("FlyCrashHangar", 120)
+	if not hangar then return false end
+	-- ждём, пока сервер полётов подготовит машины
+	local t0 = os.clock()
+	local cars = {}
+	repeat
+		task.wait(2)
+		table.clear(cars)
+		for _, m in ipairs(hangar:GetChildren()) do
+			if m:IsA("Model") and m:GetAttribute("FCCar") == true and m.PrimaryPart then table.insert(cars, m) end
+		end
+	until #cars > 0 and os.clock() - t0 > 6 or os.clock() - t0 > 120
+	for _, src in ipairs(cars) do
+		local ext = src:GetExtentsSize()
+		if math.max(ext.X, ext.Z) <= CFG.MAX_LEN then
+			local ok, err = pcall(makeTemplate, src, classify(src.Name), src.Name)
+			if not ok then warn("FlyCrash трафик: " .. src.Name .. ": " .. tostring(err)) end
+		end
+	end
+	-- нет полицейской / пожарной модели — делаем из гражданской с мигалками
+	local civ = templates.Civilian
+	if #civ > 0 then
+		if #templates.Police == 0 then pcall(makeTemplate, civ[1], "Police", civ[1].Name .. " Police") end
+		if #templates.Fire == 0 and #templates.Rescue == 0 then
+			pcall(makeTemplate, civ[math.min(2, #civ)], "Fire", civ[math.min(2, #civ)].Name .. " Fire")
+		end
+	end
+	lib.Parent = ReplicatedStorage
+	print(("FlyCrash трафик: узлов %d, моделей: гражданских %d, полиция %d, пожарные %d, скорая %d"):format(
+		#nodes, #templates.Civilian, #templates.Police, #templates.Fire, #templates.Rescue))
+	return #templates.Civilian > 0
+end
+
+---------------------------------------------------------------- МАШИНЫ
 local cars = {}
-for entry in string.gmatch(ROADS, "[^;]+") do
-	local sx, sz, ex, ez = string.match(entry, "(-?%d+),(-?%d+),(-?%d+),(-?%d+)")
-	if sx then
-		local a = Vector3.new(tonumber(sx), 0.35, tonumber(sz))
-		local b = Vector3.new(tonumber(ex), 0.35, tonumber(ez))
-		local len = (b - a).Magnitude
-		if len > 100 then
-			for _ = 1, CFG.CARS_PER_ROAD do
-				local car, h = makeCar()
-				car.Parent = folder
-				table.insert(cars, {
-					m = car, h = h, a = a, b = b, len = len, t = math.random() * len,
-					dir = math.random() < 0.5 and 1 or -1,
-					speed = math.random(CFG.SPEED_MIN, CFG.SPEED_MAX),
-				})
+local pool = {}
+local wrecks = 0
+local api = ServerStorage:WaitForChild("FlyCrashAPI", 60)
+local spawnCivs -- BindableEvent из OutbreakServer: пассажиры в аэропорту
+
+local function players()
+	local list = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		local ch = p.Character
+		local r = ch and ch:FindFirstChild("HumanoidRootPart")
+		if r then table.insert(list, r.Position) end
+	end
+	return list
+end
+
+local function getGhost()
+	local g = table.remove(pool)
+	if not g then
+		g = Instance.new("Part")
+		g.Name = "NPCCar"
+		g.Anchored = true
+		g.CanCollide, g.CanQuery, g.CanTouch = false, false, false
+		g.Transparency = 1
+		local box = Instance.new("Part")
+		box.Name = "Hitbox"
+		box.Size = Vector3.new(6, 5, 12)
+		box.Transparency = 1
+		box.Anchored = true
+		box.CanCollide = true
+		box.CanQuery = false
+		box.CanTouch = false
+		box.Parent = g
+		local prompt = Instance.new("ProximityPrompt")
+		prompt.Name = "Take"
+		prompt.ActionText = "Забрать"
+		prompt.ObjectText = "Машина"
+		prompt.KeyboardKeyCode = Enum.KeyCode.E
+		prompt.GamepadKeyCode = Enum.KeyCode.ButtonX
+		prompt.MaxActivationDistance = 14
+		prompt.RequiresLineOfSight = false
+		prompt.HoldDuration = 0.25
+		prompt.Parent = box
+		prompt.Triggered:Connect(function(plr)
+			if not g.Parent then return end
+			local door = ServerStorage:FindFirstChild("FlyCrashAPI")
+			if not door then return end
+			local srcName = g:GetAttribute("Source") or g:GetAttribute("Model")
+			local cf = g.CFrame
+			-- сразу убрать NPC, иначе клиент рисует её поверх машины игрока
+			g:SetAttribute("Taken", true)
+			for i = #cars, 1, -1 do
+				if cars[i].ghost == g then
+					table.remove(cars, i)
+					break
+				end
+			end
+			g.Parent = nil
+			pcall(function()
+				door:Invoke("take", plr.UserId, srcName, cf)
+			end)
+			task.defer(function()
+				if g then g:Destroy() end
+			end)
+		end)
+		local att = Instance.new("Attachment")
+		att.Name = "Spray"
+		att.Parent = g
+		local pe = Instance.new("ParticleEmitter")
+		pe.Name = "Water"
+		pe.Enabled = false
+		pe.Texture = "rbxasset://textures/particles/smoke_main.dds"
+		pe.Color = ColorSequence.new(Color3.fromRGB(200, 230, 255))
+		pe.Transparency = NumberSequence.new(0.2, 1)
+		pe.Size = NumberSequence.new(1.2, 5)
+		pe.Lifetime = NumberRange.new(0.8, 1.2)
+		pe.Rate = 80
+		pe.Speed = NumberRange.new(60, 75)
+		pe.SpreadAngle = Vector2.new(6, 6)
+		pe.Acceleration = Vector3.new(0, -40, 0)
+		pe.EmissionDirection = Enum.NormalId.Front
+		pe.Parent = att
+	end
+	return g
+end
+
+local function releaseCar(c)
+	local i = table.find(cars, c)
+	if i then table.remove(cars, i) end
+	local g = c.ghost
+	g:SetAttribute("Siren", false)
+	g.Spray.Water.Enabled = false
+	g.Parent = nil
+	table.insert(pool, g)
+end
+
+local function pickTemplate(kind)
+	local list = templates[kind]
+	if #list == 0 and kind == "Fire" then list = templates.Rescue end
+	if #list == 0 and kind == "Rescue" then list = templates.Fire end
+	if #list == 0 then return nil end
+	return list[math.random(#list)]
+end
+
+local function spawnCar(kind, at, nextNode)
+	local tmpl = pickTemplate(kind)
+	if not tmpl or not at or #at.links == 0 then return nil end
+	nextNode = nextNode or at.links[math.random(#at.links)]
+	if not nextNode then return nil end
+	local sp = CFG.SPEED[kind] or CFG.SPEED.Civilian
+	local g = getGhost()
+	g.Size = Vector3.new(tmpl:GetAttribute("NPCWidth") or 6, 2, tmpl:GetAttribute("NPCLen") or 14)
+	g:SetAttribute("Model", tmpl.Name)
+	g:SetAttribute("Source", tmpl:GetAttribute("NPCSource") or tmpl.Name)
+	g:SetAttribute("Type", kind)
+	local box = g:FindFirstChild("Hitbox")
+	if box then
+		box.Size = Vector3.new(math.max(4, g.Size.X * 0.9), 5, math.max(7, g.Size.Z * 0.85))
+		local prompt = box:FindFirstChild("Take")
+		if prompt then prompt.ObjectText = tmpl.Name end
+	end
+	g:SetAttribute("Siren", false)
+	g:SetAttribute("DentN", 0)
+	g:SetAttribute("Broken", false)
+	local c = {
+		ghost = g, kind = kind, path = { at, nextNode }, idx = 1, t = 0,
+		cruise = math.random(sp[1], sp[2]), speed = 0, state = "Cruise",
+		capacity = math.random(CFG.CAPACITY[1], CFG.CAPACITY[2]), len = tmpl:GetAttribute("NPCLen") or 14,
+		born = os.clock(),
+	}
+	c.speed = c.cruise
+	table.insert(cars, c)
+	g.Parent = folder
+	return c
+end
+
+-- точка на полосе: extra — сколько студов смотреть вперёд, через перекрёстки тоже
+local function pathPoint(c, extra)
+	local dist = (c.t or 0) + (extra or 0)
+	local idx = c.idx
+	for _ = 1, 8 do
+		local a = c.path[idx]
+		local b = c.path[idx + 1]
+		if not a then break end
+		if not b then
+			local prev = c.path[idx - 1]
+			local delta = prev and (a.pos - prev.pos) or Vector3.new(0, 0, -1)
+			local flat = Vector3.new(delta.X, 0, delta.Z)
+			local dir = flat.Magnitude > 0.1 and flat.Unit or Vector3.new(0, 0, -1)
+			return a.pos + dir:Cross(Vector3.yAxis) * CFG.LANE, dir
+		end
+		local flat = Vector3.new(b.pos.X - a.pos.X, 0, b.pos.Z - a.pos.Z)
+		local seg = flat.Magnitude
+		if seg < 0.1 then
+			idx += 1
+		elseif dist <= seg then
+			local dir = flat.Unit
+			return a.pos + dir * dist + dir:Cross(Vector3.yAxis) * CFG.LANE, dir
+		else
+			dist -= seg
+			idx += 1
+		end
+	end
+	local a = c.path[c.idx]
+	return (a and a.pos or Vector3.zero), Vector3.new(0, 0, -1)
+end
+
+local function carPos(c)
+	return pathPoint(c, 0)
+end
+
+local function currentNode(c)
+	local a, b = c.path[c.idx], c.path[c.idx + 1]
+	if b and c.t > (b.pos - a.pos).Magnitude * 0.5 then return b end
+	return a
+end
+
+local function routeTo(c, target)
+	local a, b = c.path[c.idx], c.path[c.idx + 1]
+	-- доезжаем текущий участок, дальше — по кратчайшему пути
+	local from = b or a
+	local p = findPath(from, target)
+	if not p then return false end
+	local newPath = { a }
+	for _, n in ipairs(p) do
+		if n ~= a then table.insert(newPath, n) end
+	end
+	if #newPath < 2 then table.insert(newPath, a.links[1]) end
+	c.path, c.idx = newPath, 1
+	return true
+end
+
+local function setSiren(c, on)
+	c.ghost:SetAttribute("Siren", on)
+end
+
+---------------------------------------------------------------- АВАРИЯ: машина улетает по физике и исчезает
+local function wreck(c, vel)
+	if c.state == "Wrecked" then return end
+	c.state = "Wrecked"
+	local cf = c.ghost.CFrame
+	local tmpl = lib:FindFirstChild(c.ghost:GetAttribute("Model") or "")
+	releaseCar(c)
+	if not tmpl or wrecks >= CFG.MAX_WRECKS then return end
+	wrecks += 1
+	local m = tmpl:Clone()
+	m:PivotTo(cf)
+	local main, mv = nil, -1
+	for _, d in ipairs(m:GetDescendants()) do
+		if d:IsA("BasePart") then
+			local v = d.Size.X * d.Size.Y * d.Size.Z
+			if v > mv then main, mv = d, v end
+		end
+	end
+	for _, d in ipairs(m:GetDescendants()) do
+		if d:IsA("BasePart") then
+			if d ~= main then
+				local w = Instance.new("WeldConstraint")
+				w.Part0, w.Part1 = main, d
+				w.Parent = main
+			end
+			d.CanCollide = d.Transparency < 0.9 and d == main
+			d.Anchored = false
+		end
+	end
+	main.CanCollide = true
+	m.Parent = wreckFolder
+	pcall(function() main:SetNetworkOwner(nil) end)
+	main.AssemblyLinearVelocity = vel * 0.7 + Vector3.new(math.random(-15, 15), 45, math.random(-15, 15))
+	main.AssemblyAngularVelocity = Vector3.new(math.random(-6, 6), math.random(-4, 4), math.random(-6, 6))
+	local fire = Instance.new("Fire")
+	fire.Size = 8
+	fire.Parent = main
+	task.delay(CFG.WRECK_LIFE, function()
+		wrecks -= 1
+		if m.Parent then m:Destroy() end
+	end)
+end
+
+---------------------------------------------------------------- СОБЫТИЯ
+local function extinguish(pos)
+	local sites = workspace:FindFirstChild("CrashSites")
+	if not sites then return end
+	for _, s in ipairs(sites:GetChildren()) do
+		if s:IsA("BasePart") and (s.Position - pos).Magnitude < 200 then
+			for _, e in ipairs(s:GetChildren()) do
+				if e:IsA("Fire") or e:IsA("Smoke") then e.Enabled = false end
+			end
+			Debris:AddItem(s, 4)
+		end
+	end
+end
+
+local function dispatch(kind, count, pos, task_)
+	local target = nearestNode(pos)
+	if not target then return end
+	local sent = 0
+	-- сначала свободные машины этого типа, потом новые — подальше, чтобы приехали
+	for _, c in ipairs(cars) do
+		if sent >= count then break end
+		if c.kind == kind and (c.state == "Cruise") then
+			if routeTo(c, target) then
+				c.state, c.event, c.task = "Respond", pos, task_
+				setSiren(c, true)
+				sent += 1
+			end
+		end
+	end
+	while sent < count and #cars < CFG.MAX_CARS + 4 do
+		local at = nearestNode(pos, 300, 900) or nodes[math.random(#nodes)]
+		local c = spawnCar(kind, at)
+		if not c then break end
+		if routeTo(c, target) then
+			c.state, c.event, c.task = "Respond", pos, task_
+			setSiren(c, true)
+		end
+		sent += 1
+	end
+end
+
+local function onPlaneCrash(pos)
+	dispatch("Fire", CFG.RESPOND.Fire, pos, "extinguish")
+	dispatch("Rescue", CFG.RESPOND.Rescue, pos, "stand")
+	dispatch("Police", CFG.RESPOND.Police, pos, "block")
+end
+
+local function onHorde(pos)
+	local airport = airportNode
+	for _, c in ipairs(cars) do
+		if c.kind == "Civilian" and (c.state == "Cruise") and airport then
+			local p = carPos(c)
+			if (p - pos).Magnitude < CFG.FLEE_RADIUS and routeTo(c, airport) then
+				c.state = "Flee"
+			end
+		end
+	end
+	dispatch("Police", 1, pos, "block")
+end
+
+---------------------------------------------------------------- ДВИЖЕНИЕ
+local function arrive(c)
+	if c.state == "Flee" then
+		-- высадка у аэропорта: люди идут на рейс, машина уезжает со сцены
+		if spawnCivs then spawnCivs:Fire(c.capacity, c.ghost.Position) end
+		releaseCar(c)
+		return
+	elseif c.state == "Respond" then
+		c.state = "Work"
+		c.workUntil = os.clock() + CFG.WORK_TIME
+		c.speed = 0
+		if c.task == "extinguish" and c.event then
+			local att = c.ghost.Spray
+			att.WorldCFrame = CFrame.lookAt(c.ghost.Position + Vector3.new(0, 7, 0), c.event + Vector3.new(0, 4, 0))
+			att.Water.Enabled = true
+			local ev = c.event
+			task.delay(CFG.EXTINGUISH_TIME, function()
+				extinguish(ev)
+				if c.ghost.Parent then c.ghost.Spray.Water.Enabled = false end
+			end)
+		end
+		return
+	end
+	-- Cruise: дальше по случайной дороге, без разворотов (кроме тупиков)
+	local cur = c.path[#c.path]
+	local prev = c.path[#c.path - 1]
+	local options = {}
+	for _, l in ipairs(cur.links) do
+		if l ~= prev then table.insert(options, l) end
+	end
+	if #options == 0 then options = cur.links end
+	c.path, c.idx, c.t = { cur, options[math.random(#options)] }, 1, 0
+end
+
+-- пешеход впереди или у двери: машина останавливается, сквозь человека не едет
+local function playerBlocks(c)
+	local g = c.ghost
+	local look, right = g.CFrame.LookVector, g.CFrame.RightVector
+	for _, p in ipairs(Players:GetPlayers()) do
+		local ch = p.Character
+		local r = ch and ch:FindFirstChild("HumanoidRootPart")
+		local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+		if r and hum and hum.Health > 0 and not hum.SeatPart then
+			local d = r.Position - g.Position
+			local ahead = d:Dot(look)
+			if ahead > -3 and ahead < c.len * 0.5 + 7 and math.abs(d:Dot(right)) < g.Size.X * 0.5 + 2.5 and math.abs(d.Y) < 8 then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- дистанция и перекрёсток: не въезжать в чужой кузов, на повороте сбрасывать скорость
+local function trafficLimit(c, want)
+	local pos, dir = carPos(c)
+	local right = dir:Cross(Vector3.yAxis)
+	local a, b = c.path[c.idx], c.path[c.idx + 1]
+	local remain, node = math.huge, b
+	if b then
+		remain = Vector3.new(b.pos.X - a.pos.X, 0, b.pos.Z - a.pos.Z).Magnitude - c.t
+		local nxt = c.path[c.idx + 2]
+		if remain < 42 then
+			if nxt then
+				local d2 = Vector3.new(nxt.pos.X - b.pos.X, 0, nxt.pos.Z - b.pos.Z)
+				if d2.Magnitude > 1 then
+					local turn = math.acos(math.clamp(dir:Dot(d2.Unit), -1, 1))
+					if turn > 0.45 then want = math.min(want, 28) end
+				end
+			else
+				if remain < 30 then want = math.min(want, 24) end
+			end
+		end
+	end
+	for _, o in ipairs(cars) do
+		if o ~= c and o.state ~= "Wrecked" then
+			local op, odir = carPos(o)
+			local d = Vector3.new(op.X - pos.X, 0, op.Z - pos.Z)
+			local ahead = d:Dot(dir)
+			local side = math.abs(d:Dot(right))
+			local same = odir:Dot(dir) > 0.65
+			if same and ahead > 0 and side < 7 then
+				local gap = (c.len + o.len) * 0.5 + CFG.GAP
+				if ahead < gap then want = math.min(want, ahead < c.len * 0.8 and 0 or o.speed * 0.75) end
+			elseif not same and ahead > -2 and ahead < 32 and side < 10 then
+				local oa, ob = o.path[o.idx], o.path[o.idx + 1]
+				local orem = math.huge
+				if oa and ob then
+					orem = Vector3.new(ob.pos.X - oa.pos.X, 0, ob.pos.Z - oa.pos.Z).Magnitude - o.t
+				end
+				if node and ob == node and remain < 36 and orem < 36 then
+					local theyFirst = orem + 3 < remain or (math.abs(orem - remain) <= 3 and (o.born or 0) < (c.born or 0))
+					if theyFirst then want = math.min(want, remain < 16 and 0 or 16) end
+				elseif ahead > 4 and side < 7 then
+					want = 0
+				end
+			end
+		end
+	end
+	return want
+end
+
+local function step(c, dt)
+	if c.state == "Work" then
+		if os.clock() > (c.workUntil or 0) then
+			c.state = "Cruise"
+			setSiren(c, false)
+			c.ghost.Spray.Water.Enabled = false
+			c.speed = c.cruise
+			arrive(c)
+		end
+		return
+	end
+	local want = c.cruise
+	if c.state == "Flee" then want = CFG.FLEE_SPEED elseif c.state == "Respond" then want = CFG.RESPOND_SPEED end
+	if os.clock() < (c.brakeUntil or 0) or playerBlocks(c) then want = 0 end
+	want = trafficLimit(c, want)
+	c.speed += math.clamp(want - c.speed, -80 * dt, 28 * dt)
+	if c.speed < 0.8 and c.state ~= "Work" then
+		c.waitT = (c.waitT or 0) + dt
+		-- оба стоят друг напротив друга: этот получает приоритет и проезжает
+		if c.waitT > 4 then
+			c.waitT = 0
+			c.born = (c.born or 0) - 100
+		end
+	else
+		c.waitT = 0
+	end
+	c.t += c.speed * dt
+	local a, b = c.path[c.idx], c.path[c.idx + 1]
+	while b and c.t >= (b.pos - a.pos).Magnitude do
+		c.t -= (b.pos - a.pos).Magnitude
+		c.idx += 1
+		if c.idx >= #c.path then
+			c.t = 0
+			arrive(c)
+			if not table.find(cars, c) or c.state == "Work" then return end
+		end
+		a, b = c.path[c.idx], c.path[c.idx + 1]
+	end
+end
+
+-- высота асфальта под колёсами: дороги лежат по рельефу
+local groundParams = RaycastParams.new()
+groundParams.FilterType = Enum.RaycastFilterType.Include
+local groundRoads, groundCity, groundAp
+local function groundY(p)
+	local roads = workspace:FindFirstChild("Roads")
+	local city = workspace:FindFirstChild("City")
+	local ap = workspace:FindFirstChild("CityAirport")
+	if roads ~= groundRoads or city ~= groundCity or ap ~= groundAp then
+		groundRoads, groundCity, groundAp = roads, city, ap
+		local list = { workspace.Terrain }
+		if roads then table.insert(list, roads) end
+		if city then table.insert(list, city) end
+		if ap then table.insert(list, ap) end
+		groundParams.FilterDescendantsInstances = list
+	end
+	local hit = workspace:Raycast(Vector3.new(p.X, 400, p.Z), Vector3.new(0, -460, 0), groundParams)
+	return hit and hit.Position.Y or CFG.ROAD_Y
+end
+
+local function place(c, dt)
+	dt = dt or 0.03
+	local lane, dir = carPos(c)
+	local lookDist = math.clamp(14 + c.speed * 0.45, 16, 34)
+	local ahead = pathPoint(c, lookDist)
+	local flat = Vector3.new(ahead.X - lane.X, 0, ahead.Z - lane.Z)
+	if flat.Magnitude < 1 then flat = Vector3.new(dir.X, 0, dir.Z) end
+	local desired = math.atan2(-flat.X, -flat.Z)
+	if c.state == "Work" and c.task == "block" then desired += math.pi / 2 end
+	if not c.yaw then c.yaw = desired end
+	local diff = math.atan2(math.sin(desired - c.yaw), math.cos(desired - c.yaw))
+	local rate = 2.4 / (1 + c.speed / 28)
+	c.yaw += math.clamp(diff, -rate * dt, rate * dt)
+	-- руль: чем больше ещё доворачивать, тем сильнее вывернуты передние колёса
+	local steer = math.clamp(diff / 0.55, -1, 1)
+	if math.abs(steer - (c.steer or 0)) > 0.04 then
+		c.steer = steer
+		c.ghost:SetAttribute("Steer", steer)
+	end
+	c.draw = c.draw or lane
+	local to = Vector3.new(lane.X - c.draw.X, 0, lane.Z - c.draw.Z)
+	local dist = to.Magnitude
+	if dist > 30 then
+		c.draw = lane
+	elseif dist > 0.05 then
+		-- догоняем полосу не быстрее хода: на прямом это незаметно, на углу получается дуга
+		local follow = math.max(c.speed, 6) * dt + dist * math.min(0.2, dt * 2)
+		c.draw += to.Unit * math.min(dist, follow)
+	end
+	local look = CFrame.Angles(0, c.yaw, 0).LookVector
+	local hl = c.len * 0.35
+	local yf, yb = groundY(c.draw + look * hl), groundY(c.draw - look * hl)
+	local y = math.max((yf + yb) / 2, groundY(c.draw)) + 0.05
+	local pos = Vector3.new(c.draw.X, y, c.draw.Z)
+	local cf = CFrame.lookAt(pos, pos + Vector3.new(look.X * hl * 2, yf - yb, look.Z * hl * 2))
+	c.ghost.CFrame = cf
+	local box = c.ghost:FindFirstChild("Hitbox")
+	if box then box.CFrame = cf * CFrame.new(0, box.Size.Y * 0.5 + 0.2, 0) end
+end
+
+---------------------------------------------------------------- СПАВН / УБОРКА / ТАРАН
+local function spawnTick()
+	local plist = players()
+	-- уборка дальних
+	for i = #cars, 1, -1 do
+		local c = cars[i]
+		if c.state == "Cruise" then
+			local p = c.ghost.Position
+			local near = false
+			for _, pp in ipairs(plist) do
+				if (pp - p).Magnitude < CFG.DESPAWN then near = true break end
+			end
+			if not near then releaseCar(c) end
+		end
+	end
+	-- новые рядом с игроками
+	for _, pp in ipairs(plist) do
+		if #cars >= CFG.MAX_CARS then break end
+		local around = 0
+		for _, c in ipairs(cars) do
+			if (c.ghost.Position - pp).Magnitude < CFG.DESPAWN then around += 1 end
+		end
+		if around < CFG.MAX_PER_PLAYER then
+			local cands = {}
+			for _, n in ipairs(nodes) do
+				local d = Vector3.new(n.pos.X - pp.X, 0, n.pos.Z - pp.Z).Magnitude
+				if d >= CFG.SPAWN_MIN and d <= CFG.SPAWN_MAX and #n.links > 0 then
+					local busy = false
+					for _, c in ipairs(cars) do
+						if (c.ghost.Position - n.pos).Magnitude < 40 then busy = true break end
+					end
+					if not busy then table.insert(cands, n) end
+				end
+			end
+			if #cands > 0 then
+				local r = math.random()
+				local kind = r < CFG.SHARE_POLICE and "Police" or (r < CFG.SHARE_POLICE + CFG.SHARE_FIRE and "Fire" or "Civilian")
+				spawnCar(kind, cands[math.random(#cands)])
 			end
 		end
 	end
 end
 
-RunService.Heartbeat:Connect(function(dt)
-	dt = math.min(dt, 0.1)
-	for _, c in ipairs(cars) do
-		if c.m.Parent then
-			c.t += c.speed * dt * c.dir
-			if c.t > c.len then c.t = c.len c.dir = -1 end
-			if c.t < 0 then c.t = 0 c.dir = 1 end
-			local fwd = (c.b - c.a).Unit * c.dir
-			local right = fwd:Cross(Vector3.yAxis)
-			local pos = c.a + (c.b - c.a).Unit * c.t + right * 4.2 + Vector3.new(0, c.h, 0)
-			c.m:PivotTo(CFrame.lookAt(pos, pos + fwd))
+-- машина игрока въехала в NPC: обе мнутся, NPC встаёт; после трёх ударов — сломана и дымит
+local function carHit(c, v)
+	if c.state == "Wrecked" or os.clock() - (c.hitT or 0) < 0.6 then return false end
+	local g = c.ghost
+	local d = g.Position - v.pos
+	if math.abs(d.Y) > 10 then return false end
+	local look = Vector3.new(v.look.X, 0, v.look.Z)
+	if look.Magnitude < 0.1 then return false end
+	look = look.Unit
+	local right = look:Cross(Vector3.yAxis)
+	local gl, gr = g.CFrame.LookVector, g.CFrame.RightVector
+	local w = g.Size.X
+	local extA = math.abs(gl:Dot(look)) * c.len / 2 + math.abs(gr:Dot(look)) * w / 2
+	local extS = math.abs(gl:Dot(right)) * c.len / 2 + math.abs(gr:Dot(right)) * w / 2
+	if math.abs(d:Dot(look)) > v.len / 2 + extA or math.abs(d:Dot(right)) > v.width / 2 + extS then return false end
+	local strength = (v.vel - gl * c.speed).Magnitude
+	if strength < 3 then return false end
+	c.hitT = os.clock()
+	local point = (g.Position + v.pos) / 2 + Vector3.new(0, 1.5, 0)
+	c.dents = (c.dents or 0) + 1
+	g:SetAttribute("DentAt", g.CFrame:PointToObjectSpace(point))
+	g:SetAttribute("DentS", math.clamp(strength / 25, 0.25, 1.5))
+	g:SetAttribute("DentN", (g:GetAttribute("DentN") or 0) + 1)
+	c.speed = 0
+	if c.dents >= 3 and not c.broken then
+		c.broken = true
+		c.brakeUntil = math.huge
+		g:SetAttribute("Broken", true)
+		setSiren(c, false)
+		task.delay(CFG.WRECK_LIFE, function()
+			if table.find(cars, c) then releaseCar(c) end
+		end)
+	elseif not c.broken then
+		c.brakeUntil = os.clock() + 4
+	end
+	if api then
+		task.spawn(function() pcall(function() api:Invoke("bump", v.uid, point, strength) end) end)
+	end
+	return true
+end
+
+local function hazardTick()
+	-- самолёт или машина игрока на скорости сносит NPC
+	if api then
+		local ok, list = pcall(function() return api:Invoke("vehicles") end)
+		if ok and type(list) == "table" then
+			for _, v in ipairs(list) do
+				if v.car then
+					for i = #cars, 1, -1 do
+						if carHit(cars[i], v) then break end
+					end
+				elseif v.speed > CFG.RAM_SPEED then
+					for i = #cars, 1, -1 do
+						local c = cars[i]
+						local d = c.ghost.Position - v.pos
+						if math.abs(d.Y) < 20 and Vector3.new(d.X, 0, d.Z).Magnitude < v.radius + c.len * 0.5 then
+							wreck(c, v.vel)
+						end
+					end
+				end
+			end
 		end
 	end
+	-- зомби на дороге: гражданские резко тормозят, иногда — авария
+	local zf = workspace:FindFirstChild("ZombiesLive")
+	if zf then
+		for i = #cars, 1, -1 do
+			local c = cars[i]
+			if c.kind == "Civilian" and c.speed > 5 then
+				local g = c.ghost
+				for _, z in ipairs(zf:GetChildren()) do
+					local r = z:FindFirstChild("HumanoidRootPart") or z:FindFirstChild("Torso")
+					if r then
+						local d = r.Position - g.Position
+						local ahead = d:Dot(g.CFrame.LookVector)
+						if ahead > 0 and ahead < c.len * 0.5 + 14 and math.abs(d:Dot(g.CFrame.RightVector)) < 5 then
+							c.brakeUntil = os.clock() + 2
+							if math.random() < 0.15 then wreck(c, g.CFrame.LookVector * c.speed) end
+							break
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
+---------------------------------------------------------------- СТАРТ
+task.spawn(function()
+	if #nodes == 0 then
+		warn("FlyCrash трафик: нет дорог")
+		return
+	end
+	if not loadTemplates() then
+		warn("FlyCrash трафик: нет машин в гараже — трафика не будет")
+		return
+	end
+	spawnCivs = ServerStorage:WaitForChild("FlyCrashSpawnCivs", 30)
+	local events = ServerStorage:WaitForChild("GameEvents", 30)
+	if events then
+		events.Event:Connect(function(name, pos)
+			if name == "PlaneCrash" and typeof(pos) == "Vector3" then onPlaneCrash(pos) end
+		end)
+	end
+	local horde = ServerStorage:WaitForChild("FlyCrashHorde", 30)
+	if horde then
+		horde.Event:Connect(function(pos)
+			if typeof(pos) == "Vector3" then onHorde(pos) end
+		end)
+	end
+
+	local spawnT, hazardT = 0, 0
+	RunService.Heartbeat:Connect(function(dt)
+		dt = math.min(dt, 0.1)
+		spawnT += dt
+		hazardT += dt
+		if spawnT > 1 then
+			spawnT = 0
+			spawnTick()
+		end
+		if hazardT > 0.15 then
+			hazardT = 0
+			hazardTick()
+		end
+		for i = #cars, 1, -1 do
+			local c = cars[i]
+			if c then
+				step(c, dt)
+				if table.find(cars, c) then place(c, dt) end
+			end
+		end
+	end)
 end)

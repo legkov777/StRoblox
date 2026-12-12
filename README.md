@@ -6,7 +6,7 @@
 
 ## Как запустить
 
-1. Скачай `FlyCrash.rbxlx`.
+1. Открой локальное место `ПоследнийРейс_v132.rbxl` (его нет в репозитории: файл `FlyCrash.rbxlx` на GitHub был пустым).
 2. В Roblox Studio выбери **File → Open from File** и нажми **Play**.
 
 Чтобы деньги сохранялись в Studio, включи **Game Settings → Security → Enable Studio Access to API Services**. В опубликованной игре сохранение работает само.
@@ -39,11 +39,10 @@
 ## Устройство проекта
 
 ```
-FlyCrash.rbxlx               готовое место — открывай в Studio
 src/server/FlyCrashServer.lua   полёты, ангар, магазин, хаос, пассажиры, сохранения
 src/server/OutbreakServer.lua   пассажиры-NPC и зомби
 src/server/WorldBuilder.lua     ландшафт: поля, горы, море, остров, атмосфера
-src/server/TrafficServer.lua    машины на дорогах
+src/server/TrafficServer.lua    NPC-машины из гаража по дорогам
 src/client/FlyCrashClient.lua   интерфейс: ангар, приборы, подсказки, управление
 src/shared/FlyCrashShared.lua   ливреи и общие настройки
 tools/build_place.py            генератор FlyCrash.rbxlx (мир + скрипты)
