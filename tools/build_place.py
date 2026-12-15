@@ -481,6 +481,8 @@ zombie_src = open(src("server/OutbreakServer.lua"), encoding="utf-8").read()
 shared_src = open(src("shared/FlyCrashShared.lua"), encoding="utf-8").read()
 world_src = open(src("server/WorldBuilder.lua"), encoding="utf-8").read().replace("__FIELDS__", fields_str)
 traffic_src = open(src("server/TrafficServer.lua"), encoding="utf-8").read().replace("__ROADS__", roads_str)
+bot_pilots_src = open(src("server/BotPilots.lua"), encoding="utf-8").read()
+bot_race_src = open(src("client/BotRace.lua"), encoding="utf-8").read()
 
 out = ['<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" '
        'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
@@ -503,10 +505,12 @@ out = ['<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" '
            script("Script", "FlyCrashServer", server_src),
            script("Script", "OutbreakServer", zombie_src),
            script("Script", "WorldBuilder", world_src),
-           script("Script", "TrafficServer", traffic_src)]),
+           script("Script", "TrafficServer", traffic_src),
+           script("Script", "BotPilots", bot_pilots_src)]),
        container("StarterPlayer", "StarterPlayer", [
            container("StarterPlayerScripts", "StarterPlayerScripts", [
-               script("LocalScript", "FlyCrashClient", client_src)])],
+               script("LocalScript", "FlyCrashClient", client_src),
+               script("LocalScript", "BotRace", bot_race_src)])],
            '<float name="CharacterWalkSpeed">26</float><float name="CharacterJumpPower">55</float>'),
        container("ServerStorage", "ServerStorage", []),
        '</roblox>']
