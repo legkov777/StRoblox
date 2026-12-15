@@ -2041,3 +2041,148 @@ task.spawn(function()
 	end)
 	print(("FlyCrash: ракета готова — деталей корпуса %d, мест %d, огней %d"):format(#body, #seats, #flames))
 end)
+
+---------------------------------------------------------------- ТОННЕЛЬ: холм над дорогой, проезд вырезан в ландшафте
+-- Строим в самом конце: NaturalTerrain и дороги уже готовы, ничего сверху не перезапишет.
+local function buildTunnel(name, cx, cz, alongZ, length)
+	clearNamed(name)
+	local ROAD_W = 24
+	local roads = workspace:FindFirstChild("Roads")
+	local ray = RaycastParams.new()
+	ray.FilterType = Enum.RaycastFilterType.Include
+	ray.FilterDescendantsInstances = roads and { roads } or { Terrain }
+	ray.IgnoreWater = true
+	local function surfaceAt(x, z)
+		local hit = workspace:Raycast(Vector3.new(x, 600, z), Vector3.new(0, -900, 0), ray)
+		return hit and hit.Position.Y or 1.2
+	end
+	local y0 = surfaceAt(cx, cz)
+	local half = length / 2
+	for _, s in ipairs({ -1, 1 }) do
+		local x, z = cx, cz
+		if alongZ then z += s * (half - 8) else x += s * (half - 8) end
+		y0 = math.max(y0, surfaceAt(x, z))
+	end
+
+	local function offset(across, along)
+		if alongZ then return Vector3.new(cx + across, 0, cz + along) end
+		return Vector3.new(cx + along, 0, cz + across)
+	end
+	local function ball(across, up, along, radius, mat)
+		local p = offset(across, along)
+		Terrain:FillBall(Vector3.new(p.X, y0 + up, p.Z), radius, mat)
+	end
+
+	-- холм шире проезда (~260 поперёк, length+80 вдоль), высота ~45 над дорогой, склоны мягкие
+	local hillW, hillL = 260, length + 80
+	local core = alongZ and Vector3.new(hillW * 0.62, 36, hillL * 0.5) or Vector3.new(hillL * 0.5, 36, hillW * 0.62)
+	Terrain:FillBlock(CFrame.new(cx, y0 + 6, cz), core, Enum.Material.Rock)
+	ball(0, -12, 0, 57, Enum.Material.Rock)
+	ball(0, 4, 0, 36, Enum.Material.Rock)
+	ball(90, -18, 0, 52, Enum.Material.Rock)
+	ball(-90, -18, 0, 52, Enum.Material.Rock)
+	ball(50, -6, 28, 34, Enum.Material.Rock)
+	ball(-50, -6, -28, 34, Enum.Material.Rock)
+	ball(0, 18, 0, 28, Enum.Material.Rock)
+	ball(0, 14, 0, 26, Enum.Material.Grass)
+	ball(0, 10, 24, 22, Enum.Material.Grass)
+	ball(0, 10, -24, 22, Enum.Material.Grass)
+	ball(36, 6, 0, 20, Enum.Material.Grass)
+	ball(-36, 6, 0, 20, Enum.Material.Grass)
+	local cap = alongZ and Vector3.new(120, 10, length * 0.45) or Vector3.new(length * 0.45, 10, 120)
+	Terrain:FillBlock(CFrame.new(cx, y0 + 32, cz), cap, Enum.Material.Grass)
+
+	-- проезд: только ландшафт над асфальтом (детали Roads не трогаем)
+	local boreW, boreH = ROAD_W + 10, 24
+	local bore = alongZ and Vector3.new(boreW, boreH, length) or Vector3.new(length, boreH, boreW)
+	Terrain:FillBlock(CFrame.new(cx, y0 + boreH / 2, cz), bore, Enum.Material.Air)
+
+	local model = Instance.new("Model")
+	model.Name = name
+	model.Parent = workspace
+	local CONC = Color3.fromRGB(58, 60, 64)
+	local shellL = length - 1
+	local wallT = 4
+	-- стены внутри выреза: закрывают породу, проезд остаётся ~road+6
+	local wallAcross = boreW / 2 - wallT / 2
+	for _, side in ipairs({ -1, 1 }) do
+		local c = offset(side * wallAcross, 0)
+		part(model, "Wall", alongZ and Vector3.new(wallT, boreH, shellL) or Vector3.new(shellL, boreH, wallT),
+			CFrame.new(c.X, y0 + boreH / 2, c.Z), CONC, { Material = Enum.Material.Concrete })
+	end
+	part(model, "Ceiling", alongZ and Vector3.new(boreW + 4, 4, shellL) or Vector3.new(shellL, 4, boreW + 4),
+		CFrame.new(cx, y0 + boreH - 1, cz), CONC, { Material = Enum.Material.Concrete })
+
+	local function portal(along, outward)
+		local mouth = offset(0, along)
+		-- LookVector внутрь тоннеля: Face=Front смотрит наружу к подъезжающим
+		local inward = -outward
+		for _, side in ipairs({ -1, 1 }) do
+			local col = offset(side * (boreW / 2 - 1), along)
+			part(model, "PortalColumn", Vector3.new(4, boreH + 2, 4),
+				CFrame.new(col.X, y0 + (boreH + 2) / 2, col.Z), CONC, { Material = Enum.Material.Concrete })
+		end
+		local beamPos = Vector3.new(mouth.X, y0 + boreH + 1.5, mouth.Z)
+		local beam = part(model, "PortalBeam", Vector3.new(boreW + 8, 4, 3),
+			CFrame.lookAt(beamPos, beamPos + inward), CONC, { Material = Enum.Material.Concrete })
+		local gui = Instance.new("SurfaceGui")
+		gui.Face = Enum.NormalId.Front
+		gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		gui.PixelsPerStud = 18
+		gui.LightInfluence = 0.2
+		gui.Parent = beam
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.fromScale(1, 1)
+		label.BackgroundColor3 = Color3.fromRGB(48, 50, 54)
+		label.BorderSizePixel = 0
+		label.Font = Enum.Font.GothamBold
+		label.TextScaled = true
+		label.TextColor3 = Color3.fromRGB(236, 236, 236)
+		label.Text = "ТОННЕЛЬ"
+		label.Parent = gui
+	end
+	local axis = alongZ and Vector3.new(0, 0, 1) or Vector3.new(1, 0, 0)
+	portal(half, axis)
+	portal(-half, -axis)
+
+	local lampAlong = -half + 20
+	while lampAlong <= half - 20 do
+		local lp = offset(0, lampAlong)
+		local lamp = part(model, "TunnelLamp", Vector3.new(2.2, 0.6, 1.2),
+			CFrame.new(lp.X, y0 + boreH - 5.6, lp.Z), Color3.fromRGB(255, 140, 40),
+			{ Material = Enum.Material.Neon, CanCollide = false, CanQuery = false })
+		local light = Instance.new("PointLight")
+		light.Color = Color3.fromRGB(255, 150, 60)
+		light.Range = 22
+		light.Brightness = 1.5
+		light.Shadows = false
+		light.Parent = lamp
+		lampAlong += 25
+	end
+
+	-- точки выезда трафика: на дороге внутри, 15 studs от каждого портала, смотрят к своему выходу
+	local function spawnPoint(suffix, along, look)
+		local sp = offset(0, along)
+		part(model, "TrafficSpawn_" .. name .. "_" .. suffix, Vector3.new(4, 2, 6),
+			CFrame.lookAt(Vector3.new(sp.X, y0 + 1, sp.Z), Vector3.new(sp.X, y0 + 1, sp.Z) + look),
+			Color3.new(1, 1, 1),
+			{ Transparency = 1, CanCollide = false, CanQuery = false, CastShadow = false })
+	end
+	spawnPoint("N", half - 15, axis)
+	spawnPoint("S", -(half - 15), -axis)
+	print(("FlyCrash: тоннель %s готов, верх дороги %.1f"):format(name, y0))
+end
+
+-- ручная труба в месте: модель "Model" у (-700, ~13, -1822) — тоннель теперь из кода
+do
+	local spot = Vector3.new(-700, 0, -1822)
+	for _, ch in ipairs(workspace:GetChildren()) do
+		if ch:IsA("Model") and ch.Name == "Model" then
+			local ok, pivot = pcall(function() return ch:GetPivot().Position end)
+			if ok and (Vector3.new(pivot.X, 0, pivot.Z) - spot).Magnitude < 90 then
+				ch:Destroy()
+			end
+		end
+	end
+end
+buildTunnel("HillTunnel", -700, -1700, true, 140)
