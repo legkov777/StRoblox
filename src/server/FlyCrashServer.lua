@@ -5439,6 +5439,9 @@ local function stepCar(f, dt, now)
 	local gB = carGround(newPos - look * hl, from)
 	if gF == -math.huge then gF = gC end
 	if gB == -math.huge then gB = gC end
+	-- нос или корма над обрывом/за стеной тоннеля: такая точка не должна задирать машину
+	if math.abs(gF - gC) > hl * 1.2 then gF = gC end
+	if math.abs(gB - gC) > hl * 1.2 then gB = gC end
 	local surf = math.max(gC, (gF + gB) / 2)
 	local pitch = st.pitch or 0
 	local y = pos.Y

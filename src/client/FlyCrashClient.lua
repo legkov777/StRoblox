@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v156"
+	vl.Text = "v157"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end

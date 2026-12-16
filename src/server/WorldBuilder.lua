@@ -825,13 +825,13 @@ do
 		floorFolder.Name = "WorldBounds"
 		floorFolder.Parent = workspace
 	end
-	-- огромная невидимая плита под всей зоной игры
+	-- огромная невидимая плита под всей зоной игры; верх −46: ниже дороги тоннеля на базу (−37)
 	local plate = floorFolder:FindFirstChild("EmergencyGround")
 	if not plate then
 		plate = Instance.new("Part")
 		plate.Name = "EmergencyGround"
 		plate.Size = Vector3.new(12000, 8, 12000)
-		plate.Position = Vector3.new(2000, -34, 0)
+		plate.Position = Vector3.new(2000, -50, 0)
 		plate.Anchored = true
 		plate.CanCollide = true
 		plate.Transparency = 1
@@ -2578,6 +2578,65 @@ local function buildBaseTunnel()
 	end
 	road(-724, 208, yA, Vector3.new(-700, 0, 330), "← ТОННЕЛЬ НА БАЗУ")
 	road(-724, 142, yA, Vector3.new(-700, 0, 20), "ТОННЕЛЬ НА БАЗУ →")
+	-- невидимый страховочный пол мира (VoidFloor, верх −6) проходил прямо сквозь тоннель,
+	-- и машина ехала по нему над дорогой: вырезаем в нём коридор по трассе
+	local bounds = workspace:FindFirstChild("WorldBounds")
+	local CELL, GAP = 50, 72 -- клетка пола и отступ её центра от оси тоннеля
+	for _, tile in ipairs(bounds and bounds:GetChildren() or {}) do
+		if tile.Name == "VoidFloor" then
+			local c, s = tile.Position, tile.Size
+			local near = {}
+			for i = 1, n do
+				if math.abs(pts[i].x - c.X) < s.X / 2 + GAP and math.abs(pts[i].z - c.Z) < s.Z / 2 + GAP then
+					table.insert(near, pts[i])
+				end
+			end
+			if #near > 0 then
+				local x0, z0 = c.X - s.X / 2, c.Z - s.Z / 2
+				local nx, nz = math.floor(s.X / CELL + 0.5), math.floor(s.Z / CELL + 0.5)
+				local function piece(ia, ib, ja, jb) -- клетки ia..ib по X, ja..jb по Z
+					part(bounds, "VoidFloor", Vector3.new((ib - ia + 1) * CELL, s.Y, (jb - ja + 1) * CELL),
+						CFrame.new(x0 + (ia - 1 + ib) / 2 * CELL, c.Y, z0 + (ja - 1 + jb) / 2 * CELL),
+						tile.Color, { Transparency = 1, CanQuery = false, Material = CM })
+				end
+				local fullFrom = nil -- подряд идущие полосы без тоннеля кладём одной плитой
+				for ix = 1, nx + 1 do
+					local runs, from, cut = {}, nil, false
+					if ix <= nx then
+						for iz = 1, nz + 1 do
+							local free = iz <= nz
+							if free then
+								local px, pz = x0 + (ix - 0.5) * CELL, z0 + (iz - 0.5) * CELL
+								for _, p in ipairs(near) do
+									if (p.x - px) ^ 2 + (p.z - pz) ^ 2 < GAP * GAP then
+										free = false
+										cut = true
+										break
+									end
+								end
+							end
+							if free then
+								from = from or iz
+							elseif from then
+								table.insert(runs, { from, iz - 1 })
+								from = nil
+							end
+						end
+					end
+					if ix <= nx and not cut then
+						fullFrom = fullFrom or ix
+					else
+						if fullFrom then
+							piece(fullFrom, ix - 1, 1, nz)
+							fullFrom = nil
+						end
+						for _, r in ipairs(runs) do piece(ix, ix, r[1], r[2]) end
+					end
+				end
+				tile:Destroy()
+			end
+		end
+	end
 	print(("FlyCrash: тоннель аэродром — база готов: длина %.0f, закрыто %.0f, деталей %d"):format(
 		total, pts[last].s - pts[first].s, #root:GetChildren()))
 end
