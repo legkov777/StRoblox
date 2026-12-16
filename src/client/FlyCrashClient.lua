@@ -882,7 +882,7 @@ corner(Wg.callCard, 14)
 stroke(Wg.callCard, C.cyan, 3)
 label(Wg.callCard, {
 	Position = UDim2.new(0, 70, 0, 12), Size = UDim2.new(1, -86, 0, 22),
-	Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = C.dim, Text = "ПЛОЩАДКА СПАВНА", ZIndex = 71,
+	Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = C.dim, Text = "АНГАР / ВЫЗОВ", ZIndex = 71,
 })
 Wg.callBtn = make("TextButton", {
 	Text = "✈  ВЫЗВАТЬ САМОЛЁТ", Size = UDim2.new(1, -28, 0, 52), Position = UDim2.new(0, 14, 0, 40),
@@ -892,7 +892,7 @@ corner(Wg.callBtn, 12)
 label(Wg.callCard, {
 	Position = UDim2.new(0, 14, 0, 94), Size = UDim2.new(1, -28, 0, 18),
 	Font = Enum.Font.Gotham, TextSize = 13, TextColor3 = C.dim,
-	TextXAlignment = Enum.TextXAlignment.Center, Text = "Самолёт появится на площадке", ZIndex = 71,
+	TextXAlignment = Enum.TextXAlignment.Center, Text = "Ты пилот. Neon-пады у Spawn — отдельно", ZIndex = 71,
 })
 Wg.callGrip = make("TextButton", {
 	Text = "⋮⋮", Font = Enum.Font.GothamBlack, TextSize = 16, TextColor3 = C.cyan,
