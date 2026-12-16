@@ -104,8 +104,8 @@ local META = {
 		desc = "Лёгкий бизнес-джет: быстрый, послушный, но всего на шесть пассажиров." },
 	{ key = "ac-130", cap = 40, cat = "ВОЕННЫЙ ТРАНСПОРТНИК", top = 480, eng = "4 × T56", year = 1990, price = 0,
 		desc = "Тяжёлый четырёхмоторный транспортник. Медленный, но берёт много людей и садится куда угодно." },
-	{ key = "jh-7", cap = 2, cat = "ИСТРЕБИТЕЛЬ-БОМБАРДИРОВЩИК", top = 1400, eng = "2 × WS-9", year = 1988, price = 0,
-		desc = "Сверхзвуковой истребитель: пулемёт, бомбы и атомка. Почти без мест.", armed = true },
+	{ key = "jh-7", cap = 2, cat = "ИСТРЕБИТЕЛЬ-БОМБАРДИРОВЩИК", top = 800, eng = "2 × WS-9", year = 1988, price = 0, -- было 1400: ребёнку не управиться
+		desc = "Истребитель: пулемёт, бомбы и атомка. Почти без мест.", armed = true },
 	{ key = "лайнер", cap = 18, cat = "ПАССАЖИРСКИЙ ЛАЙНЕР", top = 700, eng = "2 × реактивный", year = 1980, price = 900,
 		desc = "Простой лайнер на 18 мест — хороший шаг после маленьких самолётов." },
 	{ key = "тарый", cap = 1, cat = "КЛАССИКА ROBLOX", top = 260, eng = "1 × винт", year = 2009, price = 0,
@@ -1499,7 +1499,8 @@ do
 			fitTankSeat()
 		end
 		if not m.PrimaryPart then
-			local pp = m:FindFirstChildWhichIsA("BasePart", true)
+			local rp0 = m:FindFirstChild("Root") -- у Танка 6 и Брэдли первой деталью шёл меш, а не Root
+			local pp = (rp0 and rp0:IsA("BasePart")) and rp0 or m:FindFirstChildWhichIsA("BasePart", true)
 			if pp then m.PrimaryPart = pp end
 		end
 		local core = m:FindFirstChild("Core")
@@ -3989,7 +3990,20 @@ spawnFlight = function(owner, planeName, livery, at)
 	f.pilotSeat.Torque = 0
 	f.seats = {}
 	for _, d in ipairs(plane:GetDescendants()) do
-		if d:IsA("Seat") or d:IsA("VehicleSeat") then table.insert(f.seats, d) end
+		if d:IsA("Seat") or d:IsA("VehicleSeat") then
+			d.Disabled = false
+			table.insert(f.seats, d)
+		end
+	end
+	if f.isCar and #f.seats < 2 then -- у танков своих кресел нет: второе место ставим рядом с водителем
+		local s = Instance.new("Seat")
+		s.Name = "PassengerSeat"
+		s.Size = Vector3.new(1.6, 0.4, 1.6)
+		s.Transparency = 1
+		s.Anchored, s.CanCollide, s.CastShadow = true, false, false
+		s.CFrame = f.pilotSeat.CFrame * CFrame.new(2.4, 0, 0)
+		s.Parent = f.pilotSeat.Parent
+		table.insert(f.seats, s)
 	end
 	local roof = roofParts(plane)
 	for _, s in ipairs(f.seats) do
@@ -4391,6 +4405,61 @@ HangarEvent.OnServerEvent:Connect(function(p, action, name, livery)
 			local paramsS = RaycastParams.new()
 			paramsS.FilterType = Enum.RaycastFilterType.Exclude
 			paramsS.FilterDescendantsInstances = { f.plane, p.Character }
+			-- Ствол БТР на высоте ~6, у Танка 6 и Брэдли больше 10: их снаряды уходили над головами.
+			-- Сначала ищем врага почти на линии ствола, иначе опускаем линию огня до высоты БТР.
+			do
+				local flatS = Vector3.new(dirS.X, 0, dirS.Z)
+				flatS = flatS.Magnitude > 0.1 and flatS.Unit or pivotS.LookVector
+				local bestS, bestScore = nil, math.huge
+				local function consider(pt)
+					local to = pt - muzzle
+					local far = Vector3.new(to.X, 0, to.Z)
+					local dist = far.Magnitude
+					if dist < 8 or dist > 380 then return end
+					local side = math.acos(math.clamp(far.Unit:Dot(flatS), -1, 1))
+					local lift = math.abs(math.atan2(to.Y, dist) - math.asin(math.clamp(dirS.Y, -1, 1)))
+					if side > 0.09 + 4 / dist or lift > 0.16 + 4 / dist then return end
+					local score = side * 200 + dist * 0.15
+					if score < bestScore then
+						local wall = workspace:Raycast(muzzle, to * 0.92, paramsS)
+						if not wall or (wall.Position - pt).Magnitude < 12 then bestS, bestScore = pt, score end
+					end
+				end
+				local zfS = workspace:FindFirstChild("ZombiesLive")
+				for _, z in ipairs(zfS and zfS:GetChildren() or {}) do
+					local hz = z:FindFirstChildWhichIsA("Humanoid", true)
+					local rz = z:FindFirstChild("HumanoidRootPart", true) or z.PrimaryPart
+					if hz and rz and hz.Health > 0 then consider(rz.Position) end
+				end
+				local parkS = workspace:FindFirstChild("MilitaryPark")
+				for _, m in ipairs(parkS and parkS:GetChildren() or {}) do
+					if m:IsA("Model") and m:GetAttribute("FCWrecked") ~= true and m:GetAttribute("FCBlown") ~= true then
+						consider(m:GetBoundingBox().Position)
+					end
+				end
+				if bestS then
+					local to = bestS - muzzle
+					local t = to.Magnitude / 320
+					dirS = (to + Vector3.new(0, 14 * t * t, 0)).Unit -- поправка на падение снаряда
+				elseif math.abs(pitchS) < 0.12 then
+					local over = muzzle.Y - pivotS.Position.Y - 6.4
+					if over > 0 then dirS = (dirS * 110 - Vector3.new(0, over, 0)).Unit end
+				end
+			end
+			-- вспышка у дула: видно, что выстрел был
+			do
+				local flash = Instance.new("Part")
+				flash.Name = "MuzzleFlash"
+				flash.Shape = Enum.PartType.Ball
+				flash.Size = Vector3.new(4, 4, 4)
+				flash.Color = Color3.fromRGB(255, 225, 130)
+				flash.Material = Enum.Material.Neon
+				flash.Anchored, flash.CanCollide, flash.CanQuery, flash.CanTouch, flash.CastShadow = true, false, false, false, false
+				flash.CFrame = CFrame.new(muzzle)
+				flash.Parent = workspace
+				game:GetService("TweenService"):Create(flash, TweenInfo.new(0.18), { Size = Vector3.new(9, 9, 9), Transparency = 1 }):Play()
+				Debris:AddItem(flash, 0.25)
+			end
 			local hitS = workspace:Raycast(muzzle, dirS * 520, paramsS)
 			local aimS = hitS and hitS.Position or (muzzle + dirS * 420)
 			local shell = Instance.new("Part")
@@ -4532,6 +4601,7 @@ HangarEvent.OnServerEvent:Connect(function(p, action, name, livery)
 				ex.DestroyJointRadiusPercent = 0
 				ex.Parent = workspace
 				playSoundAt("Explosion", pos)
+				pcall(CAR.blastProps, pos, kind == "nuke" and 120 or 28)
 				if kind == "nuke" then
 					task.spawn(function()
 						local TS = game:GetService("TweenService")
@@ -5469,9 +5539,12 @@ local function stepCar(f, dt, now)
 				end
 			end
 			-- фонарь или забор: сносим и едем дальше, без отскока
-			if hit and CAR.groupOf and CAR.groupOf[hit.Instance] then
-				CAR.knock(CAR.groupOf[hit.Instance], Vector3.new(dirW.X, 0, dirW.Z), math.abs(fwd))
-				fwd *= 0.9
+			local prop = hit and CAR.groupOf and CAR.groupOf[hit.Instance]
+			if prop and (not prop.wall or math.abs(fwd) > 8) then
+				CAR.knock(prop, Vector3.new(dirW.X, 0, dirW.Z), math.abs(fwd))
+				local tank = f.plane:GetAttribute("FCTank") == true
+				if prop.wall and not tank then carDent(f, hit.Position, math.abs(fwd)) end
+				fwd *= (prop.wall and not tank) and 0.6 or 0.9
 				hit = nil
 			end
 			if hit and math.abs(fwd) > 6 then -- самолёт: живого игрока или стоящий на базе
@@ -6279,16 +6352,22 @@ end
 do
 	local CELL, cells, ready = 32, {}, false
 	-- опора, от которой начинается группа, и что к ней относится (стоят в папке подряд)
-	local KIND = { LampPole = { LampArm = true, LampHead = true }, Lamp = { LampBulb = true }, FencePost = { FenceMesh = true, FenceTop = true } }
+	local KIND = { LampPole = { LampArm = true, LampHead = true }, Lamp = { LampBulb = true }, FencePost = { FenceMesh = true, FenceTop = true },
+		BaseWall = {}, GatePost = {}, Corner = { CornerTop = true } }
+	local WALL = { BaseWall = true, GatePost = true, Corner = true } -- бетон военной базы: разлетается кусками
 	CAR.groupOf = {}
 	local function register(g)
 		g.down = false
+		g.wall = WALL[g.parts[1].Name] == true
 		g.pts, g.low, g.top = {}, math.huge, -math.huge
 		for _, q in ipairs(g.parts) do
 			CAR.groupOf[q] = g
 			g.top = math.max(g.top, q.Position.Y + (q.Name == "LampArm" and 0 or q.Size.Y / 2))
 			g.low = math.min(g.low, q.Position.Y - q.Size.Y / 2)
-			if q.Name == "LampPole" or q.Name == "Lamp" or q.Name == "FencePost" then
+			if WALL[q.Name] then
+				local along = q.Size.X > q.Size.Z and Vector3.xAxis or Vector3.zAxis
+				for k = -1, 1 do table.insert(g.pts, q.Position + along * math.max(q.Size.X, q.Size.Z) * 0.4 * k) end
+			elseif q.Name == "LampPole" or q.Name == "Lamp" or q.Name == "FencePost" then
 				table.insert(g.pts, q.Position)
 			elseif q.Name == "FenceMesh" then -- секция забора длинная: проверяем её по всей длине
 				for k = -1, 1 do table.insert(g.pts, (q.CFrame * CFrame.new(0, 0, q.Size.Z * 0.4 * k)).Position) end
@@ -6344,6 +6423,37 @@ do
 			end
 			q.Parent = felledFolder
 		end
+		-- через полторы минуты чинят
+		task.delay(90, function()
+			if not home or not home.Parent then return end
+			for _, q in ipairs(saved) do q.Parent = home end
+			g.parts = saved
+			register(g)
+		end)
+		if g.wall then -- бетон: вместо секции шесть обломков
+			for _, q in ipairs(old) do
+				local s = q.Size
+				local alongX = s.X > s.Z
+				for i = 0, 2 do
+					for j = 0, 1 do
+						local b = Instance.new("Part")
+						b.Name = "WallChunk"
+						b.Size = alongX and Vector3.new(s.X / 3, s.Y / 2, s.Z * 0.7) or Vector3.new(s.X * 0.7, s.Y / 2, s.Z / 3)
+						b.Material, b.Color = q.Material, q.Color
+						local o = (i - 1) * (alongX and s.X or s.Z) / 3
+						b.CFrame = q.CFrame * CFrame.new(alongX and o or 0, (j - 0.5) * s.Y / 2, alongX and 0 or o)
+						b.CanQuery = false
+						b.Parent = felledFolder
+						b.AssemblyLinearVelocity = dir * math.clamp(speed * 0.6, 14, 55) * (0.6 + math.random() * 0.6)
+							+ Vector3.new(math.random(-8, 8), 10 + j * 12, math.random(-8, 8))
+						b.AssemblyAngularVelocity = Vector3.new(math.random(-4, 4), math.random(-4, 4), math.random(-4, 4))
+						Debris:AddItem(b, 7)
+					end
+				end
+				q:Destroy()
+			end
+			return
+		end
 		local base = old[1]
 		for i, q in ipairs(old) do
 			if i > 1 then
@@ -6363,13 +6473,26 @@ do
 				if q.Parent then q:Destroy() end
 			end
 		end)
-		-- через полторы минуты чинят
-		task.delay(90, function()
-			if not home or not home.Parent then return end
-			for _, q in ipairs(saved) do q.Parent = home end
-			g.parts = saved
-			register(g)
-		end)
+	end
+
+	-- снаряд, бомба, атомка: сносит всё в радиусе
+	CAR.blastProps = function(pos, radius)
+		if not ready then return end
+		for cx = math.floor((pos.X - radius - 12) / CELL), math.floor((pos.X + radius + 12) / CELL) do
+			for cz = math.floor((pos.Z - radius - 12) / CELL), math.floor((pos.Z + radius + 12) / CELL) do
+				for _, g in ipairs(cells[cx .. ":" .. cz] or {}) do
+					if not g.down and pos.Y < g.top + radius then
+						for _, p in ipairs(g.pts) do
+							local away = Vector3.new(p.X - pos.X, 0, p.Z - pos.Z)
+							if away.Magnitude < radius then
+								CAR.knock(g, away, 60)
+								break
+							end
+						end
+					end
+				end
+			end
+		end
 	end
 
 	CAR.smashProps = function()
@@ -6379,14 +6502,15 @@ do
 			if not st.crashed and math.abs(st.speed) > 4 and f.plane.Parent and f.plane.PrimaryPart then
 				local cf = f.plane:GetPivot()
 				local hw, hl = math.max(f.span or 6, 4) * 0.5, math.max(f.length or 8, 6) * 0.5
-				local r = math.max(hw, hl) + 8
+				local r = math.max(hw, hl) + 14
 				-- за такт машина успевает проехать вперёд: удлиняем зону на этот путь
 				local lead = math.abs(st.speed) * 0.12
 				local flat = Vector3.new(st.vel.X, 0, st.vel.Z)
 				for cx = math.floor((cf.X - r) / CELL), math.floor((cf.X + r) / CELL) do
 					for cz = math.floor((cf.Z - r) / CELL), math.floor((cf.Z + r) / CELL) do
 						for _, g in ipairs(cells[cx .. ":" .. cz] or {}) do
-							if not g.down and cf.Y < g.top and cf.Y + (f.plane:GetAttribute("FCHeight") or 6) > g.low then
+							-- бетон ломают только машины и танки с разгона (самолёт об него разбивается сам)
+							if not g.down and (not g.wall or (f.isCar and math.abs(st.speed) > 8)) and cf.Y < g.top and cf.Y + (f.plane:GetAttribute("FCHeight") or 6) > g.low then
 								for _, p in ipairs(g.pts) do
 									local o = cf:PointToObjectSpace(Vector3.new(p.X, cf.Y, p.Z))
 									if math.abs(o.X) < hw + 0.6 and math.abs(o.Z) < hl + 0.8 + lead then
@@ -6477,6 +6601,7 @@ RunService.Heartbeat:Connect(function(dt)
 				end
 			end
 		end
+		pcall(CAR.blastProps, posB, 20)
 		blastHumans(workspace:FindFirstChild("ZombiesLive"), "Танк", true)
 		blastHumans(workspace:FindFirstChild("Civilians"), "Житель", false)
 		-- танки и машины в радиусе взрыва
@@ -6985,8 +7110,12 @@ task.spawn(function()
 		tank:SetAttribute("FCChaseTank", true)
 		tank:SetAttribute("FCTank", true)
 		tank:SetAttribute("Hull", tank:GetAttribute("Hull") or 100)
+		-- Патруль никогда не ездил: ToOrientation возвращает три числа, четвёртого (homeYaw) не было,
+		-- и скрипт падал каждый кадр. Ошибку исправил, а сам патруль пока выключен: он давит игрока.
+		local PATROL_ON = false
+		if not PATROL_ON then return end
 		local home = tank:GetPivot()
-		local _, _, _, homeYaw = home:ToOrientation()
+		local _, homeYaw = home:ToOrientation()
 		local yaw = homeYaw
 		local pos = home.Position
 		local speed = 0

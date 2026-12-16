@@ -242,7 +242,15 @@ local function buildMilitaryBase()
 		deco("JetPad", Vector3.new(42, 0.08, 28), CFrame.new(BX + RW_X + 70, RY + 1.76, BZ + RW_Z - 180 + i * 70), Color3.fromRGB(58, 60, 56))
 	end
 	local function wall(sx, sz, x, z)
-		box("Fence", Vector3.new(sx, 12, sz), CFrame.new(x, RY + 7, z), WALL, Enum.Material.Concrete)
+		-- стена из секций по ~20: каждую можно проломить отдельно (FlyCrashServer, CAR.knock)
+		local long = math.max(sx, sz)
+		local n = math.max(1, math.floor(long / 20 + 0.5))
+		local step = long / n
+		for i = 1, n do
+			local o = -long / 2 + (i - 0.5) * step
+			local size = sx > sz and Vector3.new(step, 12, sz) or Vector3.new(sx, 12, step)
+			box("BaseWall", size, CFrame.new(sx > sz and x + o or x, RY + 7, sx > sz and z or z + o), WALL, Enum.Material.Concrete)
+		end
 	end
 	-- периметр дальше торцов ВПП, ворота у x=160
 	wall(8, fenceS - fenceN, BX - 420, BZ + (fenceN + fenceS) / 2)
