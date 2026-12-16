@@ -20,7 +20,9 @@ MANIFEST = {
     "WorldBuilder": ("server/WorldBuilder.lua", "Script"),
     "TrafficServer": ("server/TrafficServer.lua", "Script"),
     "NaturalTerrain": ("server/NaturalTerrain.lua", "ModuleScript"),
+    "BotPilots": ("server/BotPilots.lua", "Script"),
     "FlyCrashClient": ("client/FlyCrashClient.lua", "LocalScript"),
+    "BotRace": ("client/BotRace.lua", "LocalScript"),
     "FlyCrashShared": ("shared/FlyCrashShared.lua", "ModuleScript"),
 }
 
@@ -89,6 +91,31 @@ def find_rs(root: ET.Element) -> ET.Element | None:
     return None
 
 
+def find_sps(root: ET.Element) -> ET.Element | None:
+    for it in root.iter("Item"):
+        if it.get("class") == "StarterPlayerScripts":
+            return it
+        if item_name(it) == "StarterPlayerScripts":
+            return it
+    return None
+
+
+def remove_legacy_bots(root: ET.Element) -> None:
+    """Old ground Bots collide with player planes — delete if present."""
+    victims = [
+        it
+        for it in root.iter("Item")
+        if it.get("class") in SCRIPTS and item_name(it) == "Bots"
+    ]
+    if not victims:
+        return
+    for parent in root.iter("Item"):
+        for child in list(parent):
+            if child in victims:
+                parent.remove(child)
+                print("удалён legacy Bots")
+
+
 def main(path: str) -> None:
     path = Path(path)
     if not path.exists():
@@ -119,15 +146,20 @@ def main(path: str) -> None:
             present.add(n)
             print("обновлён", n)
 
+    remove_legacy_bots(root)
+
     # add missing modules
     sss = find_sss(root)
     rs = find_rs(root)
+    sps = find_sps(root)
     for name, (text, cls) in sources.items():
         if name in present:
             continue
         parent = None
         if name == "FlyCrashShared":
             parent = rs
+        elif cls == "LocalScript":
+            parent = sps
         elif cls == "ModuleScript" or cls == "Script":
             parent = sss
         if parent is None:
