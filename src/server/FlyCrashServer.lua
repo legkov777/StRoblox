@@ -1960,7 +1960,8 @@ do
 		Villages = true, City = true, Zombies = true, Birds = true, Drones = true, Flights = true, WorldBounds = true,
 		Traffic = true, ZombiesLive = true, TireTracks = true, Boats = true, CityAirport = true, MilitaryBase = true, MilitaryPark = true,
 	}
-	local DROP_WORDS = { "crown by carpenter", "school bus", "schoolbus", "cobalt", "chevrolet", "littlebird" }
+	local DROP_WORDS = { "crown by carpenter", "school bus", "schoolbus", "cobalt", "chevrolet", "littlebird",
+		"bmw m3" } -- BMW убрана из гаража, вместо неё Lacetti
 	local SKIP_WORDS = { "boat", "катер", "лодк", "rocket", "ракет", "ship" }
 	local PLANE_HINT = { "b738", "a380", "airbus", "boeing", "cessna", "embraer", "aircraft", "plane", "самол", "jet",
 		"challenger", "atr 72", "atr72", "an-225", "mriya", "antonov", "phenom", "lockheed", "ac-130", "jh-7", "leopard",
@@ -2460,11 +2461,20 @@ end
 table.sort(planeNames, function(a, b)
 	local pa = hangarStore[a]:GetAttribute("FCPrice") or 0
 	local pb = hangarStore[b]:GetAttribute("FCPrice") or 0
-	if pa == pb then return a < b end
+	if pa == pb then
+		local la, lb = string.find(string.lower(a), "lacetti", 1, true) ~= nil, string.find(string.lower(b), "lacetti", 1, true) ~= nil
+		if la ~= lb then return la end -- Lacetti первая в списке машин
+		return a < b
+	end
 	return pa < pb
 end)
 Net:SetAttribute("Planes", table.concat(planeNames, "|"))
 Net:SetAttribute("Cars", table.concat(carNames, "|"))
+do
+	local found = false
+	for _, n in ipairs(carNames) do if string.find(string.lower(n), "lacetti", 1, true) then found = true end end
+	if found then print("FlyCrash: Lacetti в гараже") else warn("FlyCrash: Lacetti не попала в гараж — причина в предупреждениях выше") end
+end
 print(("FlyCrash: в ангаре самолётов %d, машин %d"):format(#planeNames - #carNames, #carNames))
 Net:SetAttribute("SafeVS", math.floor(CFG.HARD_LANDING_VY * Shared.ALT * 0.8)) -- с запасом
 
@@ -3707,15 +3717,28 @@ local function seatCovered(all, seat)
 end
 
 -- свободное место рядом с машиной: слева, справа, сзади, спереди; если всё занято — на крышу
-local function stepOut(char, plane)
+local function stepOut(char, plane, inAir)
 	local cf = plane:GetPivot()
 	local _, yaw = cf:ToOrientation()
 	local base = CFrame.new(cf.Position) * CFrame.Angles(0, yaw, 0)
 	local box, size = plane:GetBoundingBox()
-	local mid = base:PointToObjectSpace(box.Position)
-	local ax, az = box:VectorToWorldSpace(Vector3.new(size.X / 2, 0, 0)), box:VectorToWorldSpace(Vector3.new(0, 0, size.Z / 2))
-	local hw = math.abs(ax:Dot(base.RightVector)) + math.abs(az:Dot(base.RightVector)) + 4
-	local hl = math.abs(ax:Dot(base.LookVector)) + math.abs(az:Dot(base.LookVector)) + 4
+	-- габариты корпуса без винтов: иначе из вертолёта выбрасывало бы за край лопастей
+	local x0, x1, z0, z1, y1 = math.huge, -math.huge, math.huge, -math.huge, -math.huge
+	for _, d in ipairs(plane:GetDescendants()) do
+		if d:IsA("BasePart") and d.CanCollide and not d:GetAttribute("FCProp") and d.Transparency < 0.95 then
+			local c, s = base:ToObjectSpace(d.CFrame), d.Size / 2
+			local e = c.RightVector:Abs() * s.X + c.UpVector:Abs() * s.Y + c.LookVector:Abs() * s.Z
+			x0, x1 = math.min(x0, c.X - e.X), math.max(x1, c.X + e.X)
+			z0, z1 = math.min(z0, c.Z - e.Z), math.max(z1, c.Z + e.Z)
+			y1 = math.max(y1, c.Y + e.Y)
+		end
+	end
+	if x0 > x1 then -- у модели нет твёрдых деталей: берём общий габарит
+		local c = base:PointToObjectSpace(box.Position)
+		x0, x1, z0, z1, y1 = c.X - 4, c.X + 4, c.Z - 8, c.Z + 8, c.Y + size.Y / 2
+	end
+	local mid = Vector3.new((x0 + x1) / 2, 0, (z0 + z1) / 2)
+	local hw, hl = (x1 - x0) / 2 + 3.5, (z1 - z0) / 2 + 3.5
 	local ray = RaycastParams.new()
 	ray.FilterType = Enum.RaycastFilterType.Exclude
 	ray.FilterDescendantsInstances = { plane, char }
@@ -3724,6 +3747,10 @@ local function stepOut(char, plane)
 	near.FilterType = Enum.RaycastFilterType.Exclude
 	near.FilterDescendantsInstances = { plane, char }
 	near.RespectCanCollide = true
+	if inAir then -- выпрыгнул из летящего вертолёта: сбоку и ниже винта, а не внутри кабины
+		char:PivotTo(base * CFrame.new(mid.X - hw - 2, 0, mid.Z))
+		return
+	end
 	for _, o in ipairs({ { -hw, 0 }, { hw, 0 }, { 0, hl }, { 0, -hl } }) do
 		local p = base * Vector3.new(mid.X + o[1], 8, mid.Z + o[2])
 		local hit = workspace:Raycast(p, Vector3.new(0, -18, 0), ray)
@@ -3737,7 +3764,7 @@ local function stepOut(char, plane)
 			end
 		end
 	end
-	char:PivotTo(CFrame.new(box.Position + Vector3.new(0, size.Y / 2 + 4, 0)))
+	char:PivotTo(base * CFrame.new(mid.X, y1 + 4, mid.Z))
 end
 
 spawnFlight = function(owner, planeName, livery, at)
@@ -4040,12 +4067,12 @@ spawnFlight = function(owner, planeName, livery, at)
 
 	f.pilotSeat:GetPropertyChangedSignal("Occupant"):Connect(function()
 		if not f.pilotSeat.Occupant then
-			f.input.pitch, f.input.steer = 0, 0
+			f.input.pitch, f.input.steer, f.input.vert = 0, 0, 0
 			if f.state.onGround then f.state.throttle = 0 end
 		end
 	end)
-	-- вышел из танка или машины: ставим рядом, иначе игрок остаётся внутри корпуса и не может выбраться
-	if f.isCar then
+	-- вышел из танка, машины или вертолёта: ставим рядом, иначе игрок остаётся внутри корпуса и не может выбраться
+	if f.isCar or f.isHeli then
 		for _, seat in ipairs(f.seats) do
 			local rider = seat.Occupant
 			seat:GetPropertyChangedSignal("Occupant"):Connect(function()
@@ -4057,7 +4084,7 @@ spawnFlight = function(owner, planeName, livery, at)
 				task.wait(0.1)
 				local char = left.Parent
 				if not char or not plane.Parent or left.Health <= 0 or left.SeatPart then return end
-				stepOut(char, plane)
+				stepOut(char, plane, f.isHeli and not f.state.onGround)
 			end)
 		end
 	end
