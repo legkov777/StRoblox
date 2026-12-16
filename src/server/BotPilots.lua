@@ -1893,6 +1893,257 @@ task.spawn(function()
 	if not ok then warn("BotPilots: столкновения: " .. tostring(err)) end
 end)
 
+---------------------------------------------------------------- ЧАТ: боты отвечают игрокам
+-- Слова игрока нужны только чтобы понять вопрос: на экран они не попадают, все ответы готовые.
+-- Если у ребёнка чат Roblox выключен, работает кнопка «РАЦИЯ»: она шлёт номер готовой фразы.
+task.spawn(function()
+	local chatEvent = Instance.new("RemoteEvent")
+	chatEvent.Name = "BotChat"
+	chatEvent.Parent = Net
+
+	-- string.lower не знает русских букв
+	local function lower(s)
+		s = string.lower(s)
+		s = string.gsub(s, "\208([\144-\159])", function(c) return "\208" .. string.char(string.byte(c) + 32) end)
+		s = string.gsub(s, "\208([\160-\175])", function(c) return "\209" .. string.char(string.byte(c) - 32) end)
+		s = string.gsub(s, "\208\129", "е")
+		s = string.gsub(s, "ё", "е")
+		return s
+	end
+
+	-- порядок важен: первое совпадение побеждает. Слово с пробелами по краям ищется целиком.
+	local INTENTS = {
+		{ "bot", { " бот ", " боты ", " ботов ", " бота ", "настоящи", "живой", "живые", " bot ", " bots ", " real ", "pravi igra", "робот" } },
+		{ "private", { "сколько тебе лет", "сколько лет", "где живешь", "где ты живешь", "откуда ты", "из какого город", "телефон", "адрес", "фамили", "how old", "where do you live", "phone", "koliko imas godina", "gde zivis" } },
+		{ "alone", { "никого", "никто", "есть кто", "кто тут", "тут кто", "здесь кто", "кто здесь", "кто-нибудь", "кто нибудь", "кто-то", "кто в игре", "я один", "пусто", "anyone", "anybody", "nobody", "no one", "ima li koga", "nema nikog" } },
+		{ "how", { "как дела", "как ты", "как вы", "че как", "чо как", "how are", "wassup", "kako si", "kak dela", "как жизнь", "како си" } },
+		{ "takeoff", { "взлет", "взлит", "как летать", "как лететь", "как полететь", "take off", "how to fly", "poleteti", "uzlet" } },
+		{ "landing", { "как сесть", "посадк", "приземл", "как садит", "how to land", "sletet" } },
+		{ "zombie", { "зомби", "зонби", "zombi" } },
+		{ "island", { "остров", "куда лететь", "где убежище", "island", "ostrv" } },
+		{ "money", { "деньги", "денег", "купить", "заработ", "money", "novac", "pare" } },
+		{ "help", { "помоги", "помощь", "спасите", "не могу", "не получ", "не знаю", "плохо", "страшно", "грустно", "help", "pomo" } },
+		{ "together", { "давай", "вместе", "со мной", "за мной", "дружи", "друг", "поиграем", "скучно", "играть", "гонк", "догони", "together", "race", "friend", "play", "hajde", "ajde", "igra" } },
+		{ "where", { "где ты", "где вы", "ты где", "вы где", "что делаешь", "что делаете", "чем занят", "where are", "what are you doing", "gde si", "sta radis", "где си" } },
+		{ "bye", { "пока", "до свидан", "я ушел", "ухожу", "bye", "poka ", "vidimo se", "dovidjenja" } },
+		{ "thanks", { "спасибо", "спс", "пасиб", "thank", " thx ", "hvala", "хвала" } },
+		{ "rude", { "дурак", "тупой", "тупые", " лох ", "идиот", "плохой", "плохие", "stupid", "noob", "нуб", "glup" } },
+		{ "cool", { "круто", "класс", "ура", "ахах", "хаха", "хехе", "супер", "смешно", "победил", "cool", "lol", "haha", "super", "nice", "wow", "вау" } },
+		{ "hello", { "прив", "превет", " ку ", "здаров", "здоров", "дарова", "здравств", " хай ", "хелло", "алло", " эй ", "hello", " hi ", " hey ", "privet", "zdravo", " cao ", "здраво", "ћао" } },
+	}
+	local R = {
+		ru = {
+			hello = { "Привет, {p}!", "Привет! Как дела?", "О, {p} зашёл! Привет!", "Здарова! Летим?", "Привет-привет! Я {s}", "Хай! Кто со мной на остров?" },
+			alone = { "Я тут!", "Мы тут, нас {n} пилотов!", "Как это никого? А я?", "Есть, есть! Я {s}", "Все тут, просто летаем", "Ты не один, {p}!" },
+			how = { "Отлично! Я {s}. А ты?", "Хорошо, спас уже {c}! А у тебя?", "Супер, только зомби надоели", "Нормально! Погнали летать?" },
+			bot = { "Ага, я бот-пилот! Но летаю по-настоящему", "Я бот, зато поболтать люблю", "Бот, бот. Бип-буп! Обгонишь меня?" },
+			private = { "Про себя в интернете не рассказываю. И ты никому не говори!", "Это секрет! Пилоты такое никому не пишут", "Не скажу! И ты про себя не рассказывай, это правило пилотов" },
+			takeoff = { "Газ на полную, разгонись по полосе и тяни нос вверх!", "Сначала полный газ! Наберёшь скорость, тогда нос вверх", "Главное не сбавляй газ, а то упадёшь" },
+			landing = { "Выйди на полосу и сбавь газ. Или жми АВТОПОСАДКА!", "Я сажусь на правую полосу. Медленно и ровно!", "Не умеешь пока? Жми АВТОПОСАДКА, она сама сядет" },
+			zombie = { "Зомби бей два раза, и всё!", "Подойди к зомби и жми УДАР. Два удара!", "Не бойся зомби! Ударь и отбеги", "В самолёте они тебя не достанут, взлетай!" },
+			island = { "Остров на востоке, там зелёный маяк!", "Лети за мной, я знаю дорогу на остров", "Видишь зелёный маяк? Туда!" },
+			money = { "Вози пассажиров на остров, за них платят!", "За зомби тоже дают деньги. Два удара!", "Накопи и купи в ангаре самолёт побольше" },
+			help = { "Что случилось, {p}?", "Держись! Садись в самолёт и взлетай", "Спокойно! Открой АНГАР и выбери самолёт", "Я {s}. Жми на газ и лети ко мне!" },
+			together = { "Давай! Кто первый на остров?", "Погнали, {p}! Я {s}", "Я за! Взлетай, догоню", "Давай дружить в небе! Летим", "Ха, попробуй меня обгони!" },
+			where = { "Я {s}!", "Сейчас {s}. А ты где?", "Я {s}, прилетай!" },
+			bye = { "Пока, {p}! Приходи ещё!", "Пока-пока! Было весело", "До встречи в небе!" },
+			thanks = { "Не за что!", "Обращайся!", "Пилоты помогают друг другу!" },
+			rude = { "Эй, давай без обзывалок. Лучше наперегонки!", "Не обижай пилотов! Летим лучше", "Обидно... Но я всё равно за мир" },
+			cool = { "Ага, круто!", "Ха-ха!", "А я ещё петлю умею! Почти", "Ты молодец, {p}!" },
+			other = { "Ага!", "Ого, правда?", "Понял, {p}! Летим дальше?", "Ничего себе!", "Я тут, просто {s}", "Не расслышал, мотор шумит! Летишь на остров?", "Точно! А ты сколько людей спас?" },
+		},
+		en = {
+			hello = { "Hi {p}!", "Hey! Wanna fly?", "Hello! Ready for takeoff?" },
+			alone = { "I'm here!", "We are here, {n} pilots!", "You're not alone, {p}!" },
+			how = { "Great! And you?", "Good, saved {c} people already!" },
+			bot = { "Yep, I'm a bot pilot! But I really fly", "I'm a bot. Beep boop! Can you beat me?" },
+			private = { "I don't share that online. You shouldn't either!", "That's a secret! Pilots never tell" },
+			takeoff = { "Full throttle, get speed, then nose up!" },
+			landing = { "Line up with the runway and slow down. Or use auto landing!" },
+			zombie = { "Hit a zombie twice and it's done!", "Get in the plane, they can't reach you!" },
+			island = { "The island is east, look for the green light!" },
+			money = { "Take passengers to the island, they pay!" },
+			help = { "What happened, {p}?", "Get in a plane and take off!" },
+			together = { "Let's go! Race to the island?", "Sure! Take off, I'll catch up" },
+			where = { "Flying around, come find me!", "At the airport or in the sky, look up!" },
+			bye = { "Bye {p}! Come back soon!", "See you in the sky!" },
+			thanks = { "No problem!", "Anytime!" },
+			rude = { "Hey, be nice! Let's race instead" },
+			cool = { "Haha!", "Cool!", "Nice one, {p}!" },
+			other = { "Yeah!", "Really?", "Engine is loud, say again?", "Let's fly, {p}!" },
+		},
+		sr = {
+			hello = { "Ćao, {p}!", "Zdravo! Letimo?", "Ćao! Ko ide sa mnom na ostrvo?" },
+			alone = { "Tu sam!", "Tu smo, ima nas {n} pilota!", "Nisi sam, {p}!" },
+			how = { "Super! A ti?", "Odlično, spasao sam već {c}!" },
+			bot = { "Da, ja sam bot pilot! Ali stvarno letim", "Bot sam. Bip-bup! Možeš li brže od mene?" },
+			private = { "To ne pričam na internetu. Nemoj ni ti!" },
+			takeoff = { "Pun gas, ubrzaj po pisti i nos gore!" },
+			landing = { "Poravnaj se sa pistom i smanji gas!" },
+			zombie = { "Udari zombija dva puta i gotovo!" },
+			island = { "Ostrvo je na istoku, traži zeleno svetlo!" },
+			money = { "Vozi putnike na ostrvo, za to se plaća!" },
+			help = { "Šta je bilo, {p}?", "Uđi u avion i poleti!" },
+			together = { "Hajde! Ko će prvi na ostrvo?", "Važi! Poleti, stižem te" },
+			where = { "Letim! Nađi me na nebu!" },
+			bye = { "Ćao, {p}! Dođi opet!", "Vidimo se na nebu!" },
+			thanks = { "Nema na čemu!" },
+			rude = { "Hej, budi dobar! Hajde da se trkamo" },
+			cool = { "Haha!", "Super!", "Bravo, {p}!" },
+			other = { "Aha!", "Stvarno?", "Motor je glasan, ponovi!", "Letimo, {p}!" },
+		},
+	}
+	-- номера фраз кнопки «РАЦИЯ» (тот же порядок в BotRace)
+	local QUICK = { "hello", "alone", "how", "together", "where", "help", "takeoff", "bye" }
+	-- пилоты болтают между собой, когда игроки молчат
+	local TALK = {
+		{ "Кто летит на остров?", "Я! Только дождусь пассажиров" },
+		{ "Сколько там зомби у аэропорта...", "Бей два раза, и нет зомби" },
+		{ "Я сегодня первый в гонке!", "Это ненадолго!" },
+		{ "Какой самолёт самый быстрый?", "Реактивный! Но сажать его трудно" },
+		{ "Красиво сверху!", "Ага, город как игрушечный" },
+		{ "{p}, ты как там?" },
+		{ "{p}, летишь с нами?" },
+		{ "{p}, догоняй!" },
+	}
+
+	local function classify(text)
+		local low = lower(text)
+		local words = " " .. string.gsub(low, "[%p%s]+", " ") .. " "
+		for _, it in ipairs(INTENTS) do
+			for _, w in ipairs(it[2]) do
+				-- «пока» в длинной фразе («у меня пока нет самолёта») — не прощание
+				local long = it[1] == "bye" and select(2, string.gsub(words, " ", "")) > 4
+				if not long and string.find(words, w, 1, true) then return it[1], words end
+			end
+		end
+		return "other", words
+	end
+	local function language(words)
+		for _, w in ipairs({ "ђ", "ј", "љ", "њ", "ћ", "џ", " здраво ", "č", "ć", "š", "ž", "đ", " cao ", "zdravo", "kako", " si ", "gde ", "hvala", "hajde", "ajde", " ima ", "nema", "sta ", "ostrv", "novac", "pomo", "igra", "pravi", "vidimo", "dovidj" }) do
+			if string.find(words, w, 1, true) then return "sr" end
+		end
+		if string.find(words, "[\208\209]") then return "ru" end
+		for _, w in ipairs({ "privet", "kak ", "poka ", "davay", "spasibo" }) do
+			if string.find(words, w, 1, true) then return "ru" end
+		end
+		return string.find(words, "%a") and "en" or "ru"
+	end
+
+	local function doing(bot)
+		if bot.crashed then return "жду новый самолёт" end
+		if bot.air then return "в небе" end
+		if bot.cf and bot.cf.X > 3000 then return "на острове" end
+		return "в аэропорту"
+	end
+	local lastUsed = {} -- чтобы один ответ не повторялся подряд
+	local function choose(list, key)
+		local i = rng:NextInteger(1, #list)
+		if #list > 1 and lastUsed[key] == i then i = i % #list + 1 end
+		lastUsed[key] = i
+		return list[i]
+	end
+	local function speak(bot, text, p)
+		local vals = { p = p and p.DisplayName or "друг", s = doing(bot), n = tostring(#bots), c = tostring(bot.score or 0) }
+		text = string.gsub(text, "{(%a)}", vals)
+		chatEvent:FireAllClients(bot.name, text)
+	end
+	local function ready()
+		local list = {}
+		for _, b in ipairs(bots) do
+			if not b.leaving then table.insert(list, b) end
+		end
+		return list
+	end
+
+	local NICK = {
+		Max_Flyer12 = "макс", luka_ns = "лука", SkyFox77 = "скай", MiaPlays = "мия", kapitan_kot = "капитан", TurboVanya = "ваня",
+		zoe_star08 = "зоя", MarkoPro = "марко", neo_pilot = "нео", DashaCat = "даша", Kirill_YT = "кирилл", pixel_bear = "пиксель",
+	}
+	local talk = {} -- [player] = { bot, at }: с кем игрок сейчас разговаривает
+	local lastHuman, lastReply = 0, {}
+	Players.PlayerRemoving:Connect(function(p) talk[p], lastReply[p] = nil, nil end)
+
+	local function answer(p, intent, words, lang)
+		local list = ready()
+		if #list == 0 then return end
+		local now = os.clock()
+		lastHuman = now
+		if now - (lastReply[p] or -10) < 1.2 then return end -- на поток сообщений отвечаем раз в секунду
+		lastReply[p] = now
+		local bot
+		for _, b in ipairs(list) do
+			local nick = NICK[b.name]
+			if string.find(words, " " .. string.lower(b.name) .. " ", 1, true) or (nick and string.find(words, " " .. nick, 1, true)) then bot = b end
+		end
+		-- живых много: пусть говорят между собой, боты встревают реже
+		if not bot and #Players:GetPlayers() > 2 and intent == "other" and rng:NextNumber() < 0.7 then return end
+		local t = talk[p]
+		if not bot and t and now - t.at < 40 and not t.bot.leaving and table.find(list, t.bot) then bot = t.bot end
+		bot = bot or pick(list)
+		talk[p] = { bot = bot, at = now }
+		local lines = R[lang][intent]
+		task.delay(rng:NextNumber(1.2, 2.8), function()
+			if p.Parent then speak(bot, choose(lines, lang .. intent), p) end
+		end)
+		-- на «привет» и «есть кто?» откликается ещё один-два пилота
+		if intent == "hello" or intent == "alone" or intent == "together" then
+			for i = 1, rng:NextInteger(1, 2) do
+				local other = pick(list)
+				if other ~= bot then
+					task.delay(2.6 + i * rng:NextNumber(1.2, 2.4), function()
+						if p.Parent then speak(other, choose(lines, lang .. intent), p) end
+					end)
+				end
+			end
+		end
+	end
+
+	local function hook(p)
+		p.Chatted:Connect(function(text)
+			if string.sub(text, 1, 1) == "/" then return end -- команды чата
+			local intent, words = classify(string.sub(text, 1, 200))
+			answer(p, intent, words, language(words))
+		end)
+		-- новенького встречают сами
+		task.delay(7, function()
+			for _ = 1, 30 do
+				if #ready() > 0 then break end
+				task.wait(1)
+			end
+			if p.Parent and #ready() > 0 then
+				lastHuman = os.clock()
+				speak(pick(ready()), choose(R.ru.hello, "ruhello"), p)
+				task.wait(3)
+				if p.Parent and #ready() > 0 then speak(pick(ready()), choose({ "Привет, {p}! Летим с нами!", "{p}, выбирай площадку, и погнали!", "Ура, ещё один пилот!" }, "join"), p) end
+			end
+		end)
+	end
+	Players.PlayerAdded:Connect(hook)
+	for _, p in ipairs(Players:GetPlayers()) do hook(p) end
+
+	chatEvent.OnServerEvent:Connect(function(p, n)
+		local intent = type(n) == "number" and QUICK[n]
+		if intent then answer(p, intent, " ", "ru") end
+	end)
+
+	while true do
+		task.wait(rng:NextNumber(45, 80))
+		local list, people = ready(), Players:GetPlayers()
+		if #list > 1 and #people > 0 and #people < 4 and os.clock() - lastHuman > 25 then
+			local t, p = choose(TALK, "talk"), pick(people)
+			local a = rng:NextInteger(1, #list)
+			speak(list[a], t[1], p)
+			if t[2] then
+				task.wait(rng:NextNumber(2.5, 4))
+				speak(list[a % #list + 1], t[2], p)
+			else
+				talk[p] = { bot = list[a], at = os.clock() } -- на ответ игрока откликнется тот же пилот
+			end
+		end
+	end
+end)
+
 ---------------------------------------------------------------- СТАРТ
 print(("BotPilots: моделей самолётов %d, стоянок %d + %d"):format(#templates, #mainSpots, #isleSpots))
 keepLoaded()

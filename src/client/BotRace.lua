@@ -296,3 +296,103 @@ task.spawn(function()
 		cam.CFrame = CFrame.lookAt(at + Vector3.new(0, 5, 14), at)
 	end
 end)
+
+---------------------------------------------------------------- ЧАТ С ПИЛОТАМИ
+-- Ответы ботов идут в обычный чат Roblox. Если чат у ребёнка выключен (до 9 лет это по умолчанию)
+-- или экран маленький, те же строки видны поверх игры. Кнопка «РАЦИЯ» — готовые фразы, печатать не нужно.
+task.spawn(function()
+	local chatEvent = Net:WaitForChild("BotChat", 120)
+	if not chatEvent then return end
+	local TextChatService = game:GetService("TextChatService")
+	local QUICK = { "Привет!", "Есть кто?", "Как дела?", "Летим вместе!", "Ты где?", "Помогите!", "Как взлететь?", "Пока!" } -- порядок как в BotPilots
+
+	local radio = Instance.new("ScreenGui")
+	radio.Name = "PilotRadio"
+	radio.ResetOnSpawn = false
+	radio.IgnoreGuiInset = true
+	radio.DisplayOrder = 91 -- видно и в лобби
+	radio.Parent = player:WaitForChild("PlayerGui")
+
+	local open = box("TextButton", UDim2.fromOffset(84, 28), UDim2.new(0.5, 188, 0, 4))
+	open.Font, open.TextSize, open.TextColor3, open.Text = Enum.Font.GothamBold, 12, TEXT, "РАЦИЯ"
+	open.Parent = radio
+	local menu = box("Frame", UDim2.fromOffset(250, 170), UDim2.new(0.5, 22, 0, 36))
+	menu.BackgroundTransparency = 0.05
+	menu.Visible = false
+	menu.Parent = radio
+
+	local log = Instance.new("Frame")
+	log.BackgroundTransparency = 1
+	log.AnchorPoint, log.Position, log.Size = Vector2.new(0.5, 0), UDim2.new(0.5, 0, 0, 96), UDim2.new(0.5, 0, 0, 100)
+	log.Parent = radio
+	local stack = Instance.new("UIListLayout")
+	stack.SortOrder, stack.HorizontalAlignment = Enum.SortOrder.LayoutOrder, Enum.HorizontalAlignment.Center
+	stack.Padding = UDim.new(0, 3)
+	stack.Parent = log
+
+	local canChat = false
+	task.spawn(function()
+		local ok, yes = pcall(function() return TextChatService:CanUserChatAsync(player.UserId) end)
+		canChat = ok and yes == true
+	end)
+
+	local COLORS = { "#FFB14A", "#5CC8FF", "#8BE36B", "#FF8FB1", "#C7A2FF", "#FFE066" }
+	local function escape(s)
+		s = string.gsub(s, "&", "&amp;")
+		s = string.gsub(s, "<", "&lt;")
+		s = string.gsub(s, ">", "&gt;")
+		return s
+	end
+	local n = 0
+	local lines = {}
+	local function show(name, text)
+		local sum = 0
+		for i = 1, #name do sum = sum + string.byte(name, i) end
+		local rich = ('<font color="%s"><b>%s:</b></font> %s'):format(COLORS[sum % #COLORS + 1], escape(name), escape(text))
+		local shown = false
+		if canChat then
+			local channels = TextChatService:FindFirstChild("TextChannels")
+			local general = channels and channels:FindFirstChild("RBXGeneral")
+			if general then shown = pcall(function() general:DisplaySystemMessage(rich) end) end
+		end
+		if shown and not touch then return end
+		n = n + 1
+		local l = Instance.new("TextLabel")
+		l.LayoutOrder = n
+		l.AutomaticSize = Enum.AutomaticSize.XY
+		l.BackgroundColor3, l.BackgroundTransparency = BG, 0.35
+		l.Font, l.TextSize, l.TextColor3 = Enum.Font.GothamBold, 14, TEXT
+		l.RichText = true
+		l.TextWrapped = true
+		l.Text = rich
+		local pad = Instance.new("UIPadding")
+		pad.PaddingLeft, pad.PaddingRight = UDim.new(0, 8), UDim.new(0, 8)
+		pad.PaddingTop, pad.PaddingBottom = UDim.new(0, 3), UDim.new(0, 3)
+		pad.Parent = l
+		Instance.new("UICorner").Parent = l
+		l.Parent = log
+		table.insert(lines, l)
+		if #lines > 4 then table.remove(lines, 1):Destroy() end
+		task.delay(9, function()
+			local i = table.find(lines, l)
+			if i then
+				table.remove(lines, i)
+				l:Destroy()
+			end
+		end)
+	end
+	chatEvent.OnClientEvent:Connect(show)
+
+	open.Activated:Connect(function() menu.Visible = not menu.Visible end)
+	for i, phrase in ipairs(QUICK) do
+		local b = box("TextButton", UDim2.fromOffset(117, 36), UDim2.fromOffset(6 + ((i - 1) % 2) * 121, 6 + math.floor((i - 1) / 2) * 40))
+		b.Font, b.TextSize, b.TextColor3, b.Text = Enum.Font.GothamBold, 13, TEXT, phrase
+		b.BackgroundTransparency = 0
+		b.Parent = menu
+		b.Activated:Connect(function()
+			menu.Visible = false
+			show(player.DisplayName, phrase)
+			chatEvent:FireServer(i)
+		end)
+	end
+end)
