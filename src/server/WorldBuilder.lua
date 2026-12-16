@@ -1153,6 +1153,8 @@ do
 			-- широкий вырез над плитой, чтобы холм не закрыл асфальт
 			-- неглубокий широкий вырез: асфальт виден, но берег не отвесный прямо у колеса
 			Terrain:FillBlock(cf * CFrame.new(0, 3.6, 0), Vector3.new(ROAD_W + 36, 5, len + 8), Enum.Material.Air)
+			-- и под плитой: иначе издали рельеф вылезает сквозь асфальт серыми пятнами
+			Terrain:FillBlock(cf * CFrame.new(0, -1.4, 0), Vector3.new(ROAD_W + 8, 6, len + 0.6), Enum.Material.Air)
 			part(roads, "Road", Vector3.new(ROAD_W, 1.6, len + 0.6), cf * CFrame.new(0, 0.5, 0), ASPHALT, { Material = Enum.Material.Asphalt })
 			local mid = (A + B) / 2
 			local under = workspace:Raycast(Vector3.new(mid.X, mid.Y + 2, mid.Z), Vector3.new(0, -120, 0), tparams)
@@ -2131,10 +2133,10 @@ local function buildTunnel(name, cx, cz, alongZ, length)
 	end
 	local y0 = surfaceAt(cx, cz)
 	local half = length / 2
-	for _, s in ipairs({ -1, 1 }) do
-		local x, z = cx, cz
-		if alongZ then z += s * (half - 8) else x += s * (half - 8) end
-		y0 = math.max(y0, surfaceAt(x, z))
+	local yLow = y0 -- дорога внутри идёт с уклоном: проход режем от самой низкой её точки
+	for a = -half - 12, half + 12, 8 do
+		local y = alongZ and surfaceAt(cx, cz + a) or surfaceAt(cx + a, cz)
+		y0, yLow = math.max(y0, y), math.min(yLow, y)
 	end
 
 	local function offset(across, along)
@@ -2166,8 +2168,10 @@ local function buildTunnel(name, cx, cz, alongZ, length)
 
 	-- проезд: только ландшафт над асфальтом, шириной с дорогу плюс запас
 	local boreW, boreH = ROAD_W + 10, 24
-	local bore = alongZ and Vector3.new(boreW, boreH, length) or Vector3.new(length, boreH, boreW)
-	Terrain:FillBlock(CFrame.new(cx, y0 + boreH / 2, cz), bore, Enum.Material.Air)
+	local bottom = yLow - 4 -- ниже плиты дороги, чтобы скала не торчала сквозь асфальт
+	local cutH = y0 + boreH - bottom
+	local bore = alongZ and Vector3.new(boreW, cutH, length + 24) or Vector3.new(length + 24, cutH, boreW)
+	Terrain:FillBlock(CFrame.new(cx, bottom + cutH / 2, cz), bore, Enum.Material.Air)
 
 	local model = Instance.new("Model")
 	model.Name = name
@@ -2178,8 +2182,8 @@ local function buildTunnel(name, cx, cz, alongZ, length)
 	local wallX = boreW / 2
 	for _, side in ipairs({ -1, 1 }) do
 		local c = offset(side * wallX, 0)
-		part(model, "Wall", alongZ and Vector3.new(wallT, boreH, shellL) or Vector3.new(shellL, boreH, wallT),
-			CFrame.new(c.X, y0 + boreH / 2, c.Z), CONC, { Material = Enum.Material.Concrete })
+		part(model, "Wall", alongZ and Vector3.new(wallT, cutH, shellL) or Vector3.new(shellL, cutH, wallT),
+			CFrame.new(c.X, bottom + cutH / 2, c.Z), CONC, { Material = Enum.Material.Concrete })
 	end
 	local ceilCf = CFrame.new(cx, y0 + boreH - 1, cz)
 	part(model, "Ceiling", alongZ and Vector3.new(boreW + 12, 6, shellL) or Vector3.new(shellL, 6, boreW + 12),
@@ -2416,7 +2420,7 @@ local function buildBaseTunnel()
 		local p = pts[i]
 		local open = i < first or i >= last
 		local up = open and math.max(p.g, p.gl, p.gr, p.y) - p.y + 14 or CLEAR + 1
-		Terrain:FillBlock(cf * CFrame.new(0, up / 2 - 1, 0), Vector3.new(HW * 2 + 4, up + 2, len + 3), Enum.Material.Air)
+		Terrain:FillBlock(cf * CFrame.new(0, up / 2 - 2.5, 0), Vector3.new(HW * 2 + 4, up + 5, len + 3), Enum.Material.Air)
 		if i % 40 == 0 then task.wait() end
 	end
 	-- деревья над выемкой и порталами убираем

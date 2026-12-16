@@ -589,7 +589,15 @@ task.spawn(function()
 		addLine(('<font color="#FFFFFF"><b>%s:</b></font> %s'):format(escape(who and who.DisplayName or msg.TextSource.Name), clean))
 	end)
 
-	open.Activated:Connect(function() menu.Visible = not menu.Visible end)
+	local opened = 0
+	open.Activated:Connect(function()
+		menu.Visible = not menu.Visible
+		opened = opened + 1
+		local mine = opened
+		task.delay(8, function() -- забыли выбрать фразу — меню не закрывает приборы
+			if mine == opened then menu.Visible = false end
+		end)
+	end)
 	for i, phrase in ipairs(QUICK) do
 		local b = box("TextButton", UDim2.fromOffset(117, 36), UDim2.fromOffset(6 + ((i - 1) % 2) * 121, 6 + math.floor((i - 1) / 2) * 40))
 		b.Font, b.TextSize, b.TextColor3, b.Text = Enum.Font.GothamBold, 13, TEXT, phrase

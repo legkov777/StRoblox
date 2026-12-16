@@ -799,6 +799,8 @@ end
 -- высота асфальта под колёсами: дороги лежат по рельефу
 local groundParams = RaycastParams.new()
 groundParams.FilterType = Enum.RaycastFilterType.Include
+local roadParams = RaycastParams.new()
+roadParams.FilterType = Enum.RaycastFilterType.Include
 local groundRoads, groundCity, groundAp
 local function groundY(p)
 	local roads = workspace:FindFirstChild("Roads")
@@ -811,6 +813,12 @@ local function groundY(p)
 		if city then table.insert(list, city) end
 		if ap then table.insert(list, ap) end
 		groundParams.FilterDescendantsInstances = list
+	end
+	-- сначала сама дорога: в тоннеле луч сверху упирался в холм, и машины ехали по нему
+	if roads then
+		if roadParams.FilterDescendantsInstances[1] ~= roads then roadParams.FilterDescendantsInstances = { roads } end
+		local onRoad = workspace:Raycast(Vector3.new(p.X, 400, p.Z), Vector3.new(0, -460, 0), roadParams)
+		if onRoad and onRoad.Instance.Name ~= "Pier" then return onRoad.Position.Y end
 	end
 	local hit = workspace:Raycast(Vector3.new(p.X, 400, p.Z), Vector3.new(0, -460, 0), groundParams)
 	return hit and hit.Position.Y or CFG.ROAD_Y

@@ -165,6 +165,10 @@ local function buildRoad(NT, C, root)
 			end
 			local ext = 0.6 + C.w * turn
 			-- плита выше травы: верх на +1.65, обочина остаётся съездом
+			if not a.tunnel and not b.tunnel and not a.viaduct and not b.viaduct then
+				-- земля под плитой заметно ниже асфальта: издали грубая сетка рельефа вылезала сквозь дорогу
+				Terrain:FillBlock(cf * CFrame.new(0, -0.4, 0), Vector3.new(C.w + 8, 7, len + ext), Mat.Air)
+			end
 			P(m, "Road", Vector3.new(C.w, 1.6, len + ext), cf * CFrame.new(0, 0.85, 0), C_ASPH, Mat.Asphalt)
 			for _, s in ipairs({ -1, 1 }) do
 				deco(m, "RoadEdge", Vector3.new(0.5, 0.06, len + ext), cf * CFrame.new(s * (hw - 1.2), 1.68, 0), C_LINE)
@@ -173,7 +177,7 @@ local function buildRoad(NT, C, root)
 				deco(m, "RoadDash", Vector3.new(0.5, 0.06, min(len, 6)), cf * CFrame.new(0, 1.68, 0), C_LINE)
 			end
 
-			local tun = a.tunnel and b.tunnel
+			local tun = (a.tunnel and b.tunnel) or false -- nil давал лишний портал в начале каждой дороги
 			local via = a.viaduct and b.viaduct
 			if tun then
 				tunnels = tunnels + 1
