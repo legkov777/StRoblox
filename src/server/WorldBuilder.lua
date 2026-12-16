@@ -2256,3 +2256,10 @@ do
 	end
 end
 buildTunnel("HillTunnel", -700, -1700, true, 140)
+
+-- вся карта стоит: лобби выпускает игроков только после этого, чтобы она не строилась у них на глазах
+task.spawn(function()
+	pcall(function() require(game:GetService("ServerScriptService"):WaitForChild("NaturalTerrain")).waitDone() end)
+	workspace:SetAttribute("MapDone", true)
+	print(("FlyCrash: карта готова целиком через %.0f с после старта сервера"):format(workspace.DistributedGameTime))
+end)

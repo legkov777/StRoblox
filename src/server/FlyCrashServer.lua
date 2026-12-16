@@ -5510,12 +5510,64 @@ local function publish(f)
 	end
 end
 
+-- самолёт бота разбился: вспышка, огонь и разлетающиеся куски, как у самолёта игрока
+local function wreckBot(model, vel)
+	if typeof(model) ~= "Instance" or not model.Parent then return end
+	vel = typeof(vel) == "Vector3" and vel or Vector3.zero
+	local pos = model:GetPivot().Position
+	playSoundAt("Crash", pos)
+	playSoundAt("Explosion", pos)
+	local ex = Instance.new("Explosion")
+	ex.Position = pos
+	ex.BlastRadius = 30
+	ex.BlastPressure = 0
+	ex.DestroyJointRadiusPercent = 0
+	ex.Parent = workspace
+	model:SetAttribute("EngineOn", false)
+	model:SetAttribute("State", "КРУШЕНИЕ") -- клиент убирает плавную копию и показывает обломки
+	local pilot = model:FindFirstChild("Pilot")
+	if pilot then pilot:Destroy() end
+	local parts = {}
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("BillboardGui") then
+			d:Destroy()
+		elseif d:IsA("BasePart") and d.Name ~= "Root" and d.Name ~= "Core" then
+			table.insert(parts, d)
+		end
+	end
+	table.sort(parts, function(a, b) return a.Size.Magnitude > b.Size.Magnitude end)
+	for i, p in ipairs(parts) do
+		if i > 60 then -- мелочь убираем сразу, чтобы взрыв не тормозил игру
+			p:Destroy()
+		else
+			p.Anchored = false
+			p.CanCollide = p.Transparency < 0.95
+			p.AssemblyLinearVelocity = vel * 0.5 + Vector3.new(math.random(-50, 50), math.random(20, 60), math.random(-50, 50))
+			p.AssemblyAngularVelocity = Vector3.new(math.random(-8, 8), math.random(-8, 8), math.random(-8, 8))
+			if i <= 14 then
+				local fire = Instance.new("Fire")
+				fire.Size = 10
+				fire.Parent = p
+			end
+		end
+	end
+	Debris:AddItem(model, 9)
+end
+
 ---------------------------------------------------------------- ПАССАЖИРЫ (API для OutbreakServer)
 local api = Instance.new("BindableFunction")
 api.Name = "FlyCrashAPI"
 api.Parent = ServerStorage
 api.OnInvoke = function(action, id, a, b)
-	if action == "bump" then
+	if action == "wreck" then
+		wreckBot(a, b)
+		return true
+	elseif action == "crash" then
+		local p = Players:GetPlayerByUserId(id)
+		local f = p and flights[p]
+		if f and not f.state.crashed then crash(f, type(a) == "string" and a or "Столкновение") end
+		return true
+	elseif action == "bump" then
 		if typeof(a) == "Vector3" and type(b) == "number" then carBump(id, a, b) end
 		return true
 	elseif action == "take" then

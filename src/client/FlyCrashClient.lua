@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v142"
+	vl.Text = "v143"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -2700,10 +2700,15 @@ local function clearVisual(cache)
 		end
 		cache.riders = nil
 	end
+	cache.dummies = nil
+	cache.hideAt = nil
 	cache.building = false
 end
 
 local function hideServerPlane(pl, cache)
+	-- полный перебор деталей раз в 0.4 с: каждый кадр по всем самолётам это съедало плавность
+	if os.clock() < (cache.hideAt or 0) then return end
+	cache.hideAt = os.clock() + 0.4
 	cache.hidden = cache.hidden or {}
 	cache.hiddenGui = cache.hiddenGui or {}
 	for _, d in ipairs(pl:GetDescendants()) do
@@ -2813,6 +2818,7 @@ local function ensureVisual(pl, cache)
 		clone:PivotTo(cache.shown or pl:GetPivot())
 		clone.Parent = visualsFolder
 		cache.visual = clone
+		cache.hideAt = nil
 		hideServerPlane(pl, cache)
 	end)
 end
@@ -2892,44 +2898,83 @@ Wg.setCharHidden = function(char, on)
 	end
 end
 
+-- Седок в полёте. Настоящий персонаж приварен к невидимому серверному самолёту и движется рывками сети,
+-- поэтому прячем его, а в плавную копию самолёта сажаем его же копию — она движется вместе с ней.
+Wg.seatDummy = function(char, seat, seatVis, visual)
+	local was = char.Archivable
+	char.Archivable = true
+	local ok, m = pcall(function() return char:Clone() end)
+	char.Archivable = was
+	if not ok or not m then return nil end
+	local delta = seatVis * seat.CFrame:Inverse()
+	for _, d in ipairs(m:GetDescendants()) do
+		if d:IsA("LuaSourceContainer") or d:IsA("Sound") or d:IsA("JointInstance") or d:IsA("Constraint")
+			or d:IsA("WeldConstraint") or d:IsA("ForceField") or d:IsA("BillboardGui") then
+			d:Destroy()
+		elseif d:IsA("Humanoid") then
+			d.RequiresNeck = false
+			d.BreakJointsOnDeath = false
+			d.EvaluateStateMachine = false
+			d.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+			d.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+		end
+	end
+	for _, d in ipairs(m:GetDescendants()) do
+		if d:IsA("BasePart") then
+			d.Anchored, d.CanCollide, d.CanQuery, d.CanTouch = true, false, false, false
+			d.CFrame = delta * d.CFrame
+			d.LocalTransparencyModifier = 0
+		end
+	end
+	m.Name = "Rider"
+	m.Parent = visual
+	return m
+end
+
 local function syncSeatedToVisual(pl, cache, shown)
-	cache.sitOff = cache.sitOff or {}
 	cache.riders = cache.riders or {}
+	cache.dummies = cache.dummies or {}
 	local seen = {}
 	local isCar = pl:GetAttribute("FCCar") == true
-	for _, d in ipairs(pl:GetDescendants()) do
-		if d:IsA("VehicleSeat") or d:IsA("Seat") then
-			local hum = d.Occupant
-			local char = hum and hum.Parent
-			local hrp = char and char:FindFirstChild("HumanoidRootPart")
-			-- машина/вертолёт: прячем седока — иначе он дёргается между сервером и визуалом
-			local hideRider = d:GetAttribute("FCHideRider") == true
-				or pl:GetAttribute("FCHeli") == true
-				or isCar
-			if hrp and hideRider then
+	-- кресла ищем раз в полсекунды, а не перебираем все детали самолёта каждый кадр
+	if not cache.seats or os.clock() > (cache.seatsAt or 0) then
+		cache.seatsAt = os.clock() + 0.5
+		cache.seats = {}
+		for _, d in ipairs(pl:GetDescendants()) do
+			if d:IsA("VehicleSeat") or d:IsA("Seat") then table.insert(cache.seats, d) end
+		end
+	end
+	for _, d in ipairs(cache.seats) do
+		local hum = d.Parent and d.Occupant
+		local char = hum and hum.Parent
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if hrp then
+			seen[char] = true
+			-- машина, вертолёт, открытая кабина: седока просто прячем
+			local hideRider = d:GetAttribute("FCHideRider") == true or pl:GetAttribute("FCHeli") == true or isCar
+			if hideRider then
 				Wg.setCharHidden(char, true)
-				cache.riders[char] = true
-				seen[char] = true
-			end
-			if hrp and not hideRider then
-				if not cache.sitOff[d] then
-					cache.sitOff[d] = d.CFrame:ToObjectSpace(hrp.CFrame)
+				cache.riders[char] = cache.riders[char] or os.clock()
+			else
+				cache.riders[char] = cache.riders[char] or os.clock()
+				local dummy = cache.dummies[char]
+				if dummy and dummy.Parent ~= cache.visual then dummy = nil end
+				-- даём анимации посадки закончиться, чтобы копия уже сидела
+				if not dummy and cache.visual and os.clock() - cache.riders[char] > 0.8 then
+					dummy = Wg.seatDummy(char, d, shown * pl:GetPivot():ToObjectSpace(d.CFrame), cache.visual)
 				end
-				local seatLocal = pl:GetPivot():ToObjectSpace(d.CFrame)
-				local sw = d:FindFirstChild("SeatWeld")
-				if sw and sw:IsA("Weld") and sw.Part1 == hrp then
-					hrp.CFrame = (shown * seatLocal) * sw.C0 * sw.C1:Inverse()
-				else
-					hrp.CFrame = (shown * seatLocal) * cache.sitOff[d]
-				end
-			elseif not hrp then
-				cache.sitOff[d] = nil
+				cache.dummies[char] = dummy
+				if dummy then Wg.setCharHidden(char, true) end
 			end
 		end
 	end
 	for char in pairs(cache.riders) do
 		if not seen[char] then
 			cache.riders[char] = nil
+			if cache.dummies[char] then
+				cache.dummies[char]:Destroy()
+				cache.dummies[char] = nil
+			end
 			if char.Parent then Wg.setCharHidden(char, false) end
 		end
 	end
@@ -4313,7 +4358,8 @@ do
 					along = along.Unit
 					local half = math.max(p.Size.X, p.Size.Z) / 2
 					local top = p.Position + Vector3.new(0, p.Size.Y / 2 + 0.4, 0)
-					local key = math.floor(p.Position.X / 120 + 0.5)
+					-- полоса острова лежит вдоль X: её куски собираем по Z, иначе рамки встанут посреди полосы
+					local key = math.abs(along.X) > 0.7 and ("x" .. math.floor(p.Position.Z / 120 + 0.5)) or math.floor(p.Position.X / 120 + 0.5)
 					local g = groups[key]
 					local function pull(grp, pt)
 						if (pt - grp.a):Dot(grp.axis) < 0 then grp.a = grp.a + grp.axis * (pt - grp.a):Dot(grp.axis) end

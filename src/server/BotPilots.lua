@@ -27,6 +27,7 @@ local CFG = {
 	HELP_PAUSE = 90,          -- пауза между просьбами (на весь сервер)
 	HELP_REWARD = 50,         -- сколько денег получает спаситель
 	POSE_STEP = 1 / 12,
+	RESPAWN = 8,              -- через сколько секунд разбившийся бот вернётся на стоянку
 	AMBIENT_MAX = 3,          -- декоративный трафик: мало копий, но всегда видны
 	AMBIENT_MAX_PARTS = 120,  -- упрощённые ambient-модели
 }
@@ -60,8 +61,10 @@ local SAY = {
 }
 
 -- запасная геометрия, если детали полос не нашлись
-local MAIN = { x = 0, z0 = -1200, z1 = 1200, top = 0.4, lane = 30 }
-local ISLE = { x = 4900, z0 = -700, z1 = 700, top = 4.4, lane = 25 }
+-- x, z — середина полосы; ux, uz — вдоль неё; half — половина длины; lane — сдвиг полосы взлёта/посадки
+local MAIN = { x = 0, z = 0, ux = 0, uz = 1, half = 1200, top = 0.4, lane = 30 }
+-- остров WorldBuilder разворачивает: его полоса идёт вдоль X
+local ISLE = { x = 4900, z = 0, ux = 1, uz = 0, half = 700, top = 4.4, lane = 25 }
 
 local rng = Random.new()
 local function pick(list) return list[rng:NextInteger(1, #list)] end
@@ -95,8 +98,13 @@ local function curve(p0, p1, p2, p3, u)
 end
 
 -- Полосы разделены пополам: из кабины взлёт всегда по ЛЕВОЙ половине, посадка — по ПРАВОЙ.
--- d — куда смотрит нос вдоль Z (-1 или 1), side: -1 левая, 1 правая
-local function laneX(rw, d, side) return rw.x - d * side * rw.lane end
+-- d — куда смотрит нос вдоль полосы (-1 или 1), side: -1 левая половина, 1 правая, 0 середина.
+-- along — место вдоль полосы от её середины
+local function onLane(rw, along, d, side)
+	local hx, hz = rw.ux * d, rw.uz * d
+	return rw.x + rw.ux * along - hz * rw.lane * side, rw.z + rw.uz * along + hx * rw.lane * side
+end
+local function alongOf(rw, x, z) return (x - rw.x) * rw.ux + (z - rw.z) * rw.uz end
 
 -- скорости бота в studs/с из тех же характеристик, что у игрока: цифры на приборах совпадают
 local function speedsOf(plane, kmh)
@@ -107,28 +115,41 @@ end
 local finishRoute
 -- ground(x, z, top) — высота земли рядом с полосой; terrain(x, z) — высота рельефа под полётом
 local function buildRoute(a, rwA, b, rwB, lane, ground, terrain, perf)
-	local d = (a.z - rwA.z0 > 420) and -1 or 1        -- куда взлетаем
-	local dir = sgn(rwB.x - rwA.x)
-	local tz = math.min(b.z + 330, rwB.z1 - 60)       -- точка касания, садимся всегда в сторону -Z
-	local L, R = laneX(rwA, d, -1), laneX(rwB, -1, 1)
-	return finishRoute({
-		{ a.x, a.z },
-		{ a.x + (L - a.x) * 0.6, a.z },
-		{ L, a.z + d * 50 },
-		{ L, a.z + d * 140 },
-		{ L, a.z + d * 300 },                           -- 5: отрыв
-		{ L, a.z + d * 900 },
-		{ L + dir * 260, a.z + d * 1500 },
-		{ L + dir * 900, a.z + d * 1950 },
-		{ (rwA.x + rwB.x) / 2, (a.z + d * 1950 + tz + 1950) / 2 + lane * 40 },
-		{ R - dir * 900, tz + 1950 },
-		{ R - dir * 260, tz + 1500 },
-		{ R, tz + 800 },
-		{ R, tz },                                      -- 13: касание
-		{ R, b.z + 60 },
-		{ R + (b.x - R) * 0.4, b.z },
-		{ b.x, b.z },
-	}, 5, 13, rwA.top, rwB.top, 240 + lane * 16, d, ground, terrain, perf)
+	local aa, ba = alongOf(rwA, a.x, a.z), alongOf(rwB, b.x, b.z)
+	local d = (aa + rwA.half > 420) and -1 or 1       -- куда взлетаем
+	local e = rwB.ux > 0.5 and 1 or -1                -- на остров садимся с материка, дома — в сторону -Z
+	local t = math.max(e * ba - 330, 60 - rwB.half)   -- касание, считая по ходу посадки
+	local pts = { { a.x, a.z } }
+	local function add(x, z) pts[#pts + 1] = { x, z } end
+	local lx, lz = onLane(rwA, aa, d, -1)
+	add(a.x + (lx - a.x) * 0.6, a.z + (lz - a.z) * 0.6)
+	for _, k in ipairs({ 50, 140, 300, 900 }) do add(onLane(rwA, aa + d * k, d, -1)) end -- 300: отрыв, точка 5
+	-- выход из аэропорта и вход к другому: вбок в ту сторону, где вторая точка
+	local ex, ez = onLane(rwA, aa + d * 1900, d, -1)
+	local fx, fz = onLane(rwB, e * (t - 1950), e, 1)
+	local function toward(rw, x, z, tx, tz)
+		local px, pz = -rw.uz, rw.ux
+		local s = sgn((tx - x) * px + (tz - z) * pz)
+		return px * s, pz * s
+	end
+	local sx, sz = toward(rwA, ex, ez, fx, fz)
+	local qx, qz = toward(rwB, fx, fz, ex, ez)
+	local x, z = onLane(rwA, aa + d * 1450, d, -1)
+	add(x + sx * 230, z + sz * 230)
+	add(ex + sx * 800, ez + sz * 800)
+	local ix, iz = fx + qx * 800, fz + qz * 800
+	add((ex + sx * 800 + ix) / 2, (ez + sz * 800 + iz) / 2 + (lane - 4) * 45)
+	add(ix, iz)
+	x, z = onLane(rwB, e * (t - 1450), e, 1)
+	add(x + qx * 230, z + qz * 230)
+	add(onLane(rwB, e * (t - 800), e, 1))
+	add(onLane(rwB, e * t, e, 1))                       -- 13: касание
+	local rx, rz = onLane(rwB, ba - e * 60, e, 1)
+	add(rx, rz)
+	rx, rz = onLane(rwB, ba, e, 1)
+	add(rx + (b.x - rx) * 0.4, rz + (b.z - rz) * 0.4)
+	add(b.x, b.z)
+	return finishRoute(pts, 5, 13, rwA.top, rwB.top, 240 + lane * 16, d, ground, terrain, perf)
 end
 
 -- по точкам строит гладкий путь с высотой и скоростью; LIFT и TOUCH — номера точек отрыва и касания
@@ -675,9 +696,14 @@ end
 
 local inLobby = {} -- [player] = true, пока игрок в зале
 local preloadFor   -- задаётся ниже: подгрузка карты по частям
+local wantGo = {}  -- кто нажал «В ИГРУ», пока карта ещё не готова
+local function mapReady(p)
+	if p:GetAttribute("FCMapReady") == true and workspace:GetAttribute("MapDone") then return true end
+	return os.clock() - (p:GetAttribute("FCLobbySince") or 0) > 75 -- дольше не держим ни при каких условиях
+end
 local function leaveLobby(p)
 	if not inLobby[p] then return end
-	inLobby[p] = nil
+	inLobby[p], wantGo[p] = nil, nil
 	p:SetAttribute("FCLobbyText", nil)
 	local root = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
 	local sp = workspace:FindFirstChild("Spawn") or workspace:FindFirstChildWhichIsA("SpawnLocation", true)
@@ -692,6 +718,7 @@ end
 local function enterLobby(p)
 	if inLobby[p] or p:GetAttribute("FCInLobby") ~= nil then return end
 	inLobby[p] = true
+	p:SetAttribute("FCLobbySince", os.clock())
 	p:SetAttribute("FCInLobby", true)
 	p:SetAttribute("FCLobbyText", "Встань на площадку")
 	local function seat(char)
@@ -716,9 +743,11 @@ local function startLobby()
 	local go = Instance.new("RemoteEvent")
 	go.Name = "LobbyGo"
 	go.Parent = Net
-	go.OnServerEvent:Connect(leaveLobby)
+	go.OnServerEvent:Connect(function(p)
+		if inLobby[p] then wantGo[p] = true end
+	end)
 	Players.PlayerAdded:Connect(enterLobby)
-	Players.PlayerRemoving:Connect(function(p) inLobby[p] = nil end)
+	Players.PlayerRemoving:Connect(function(p) inLobby[p], wantGo[p] = nil, nil end)
 	for _, p in ipairs(Players:GetPlayers()) do task.spawn(enterLobby, p) end
 
 	local walkers, templates_, nextIn, serial = {}, {}, 0, 0
@@ -815,10 +844,14 @@ local function startLobby()
 				pad.since, pad.go = nil, nil
 			else
 				pad.since = pad.since or os.clock()
-				if not pad.go and (n >= pad.cap or os.clock() - pad.since > 15) then pad.go = os.clock() + 4 end
+				local ready = true
+				for _, p in ipairs(people) do
+					if not mapReady(p) then ready = false end
+				end
+				if ready and not pad.go and (n >= pad.cap or os.clock() - pad.since > 15) then pad.go = os.clock() + 4 end
 				local left = pad.go and math.ceil(pad.go - os.clock())
 				for _, p in ipairs(people) do
-					p:SetAttribute("FCLobbyText", left and ("Вылет через " .. math.max(0, left)) or ("Набираем экипаж: " .. n .. " из " .. pad.cap))
+					p:SetAttribute("FCLobbyText", left and ("Вылет через " .. math.max(0, left)) or not ready and n >= pad.cap and "Экипаж готов. Готовим карту…" or ("Набираем экипаж: " .. n .. " из " .. pad.cap))
 				end
 				if left and left <= 0 then
 					for _, p in ipairs(people) do leaveLobby(p) end
@@ -829,13 +862,20 @@ local function startLobby()
 				end
 			end
 		end
+		for p in pairs(wantGo) do
+			if mapReady(p) then leaveLobby(p) end
+		end
 		for p in pairs(inLobby) do
 			local root = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
 			local on = false
 			for _, pad in ipairs(pads) do
 				if root and inside(pad, root.Position) then on = true end
 			end
-			if not on then p:SetAttribute("FCLobbyText", "Встань на площадку") end
+			if wantGo[p] then
+				p:SetAttribute("FCLobbyText", "Готовим карту…")
+			elseif not on then
+				p:SetAttribute("FCLobbyText", "Встань на площадку")
+			end
 			-- оказался не в зале (выбросило, провалился) — возвращаем на плиту
 			if root and not root.Anchored and (root.Position - HALL).Magnitude > 130 and os.clock() - (inLobby[p] == true and 0 or inLobby[p]) > 1.5 then
 				inLobby[p] = os.clock()
@@ -931,16 +971,23 @@ task.wait(2)
 local function readRunway(rw, name)
 	local model = workspace:FindFirstChild("Runway")
 	if not model then return end
-	local z0, z1, x, top = math.huge, -math.huge, nil, nil
+	local x0, x1, z0, z1 = math.huge, -math.huge, math.huge, -math.huge
 	for _, p in ipairs(model:GetDescendants()) do
 		if p:IsA("BasePart") and p.Name == name then
-			z0 = math.min(z0, p.Position.Z - p.Size.Z / 2)
-			z1 = math.max(z1, p.Position.Z + p.Size.Z / 2)
-			x, top = p.Position.X, p.Position.Y + p.Size.Y / 2
-			rw.lane = p.Size.X / 4
+			local look = p.CFrame.LookVector
+			local alongX = math.abs(look.X) > 0.7
+			local hx, hz = (alongX and p.Size.Z or p.Size.X) / 2, (alongX and p.Size.X or p.Size.Z) / 2
+			x0, x1 = math.min(x0, p.Position.X - hx), math.max(x1, p.Position.X + hx)
+			z0, z1 = math.min(z0, p.Position.Z - hz), math.max(z1, p.Position.Z + hz)
+			rw.top = p.Position.Y + p.Size.Y / 2
 		end
 	end
-	if x then rw.x, rw.top, rw.z0, rw.z1 = x, top, z0, z1 end
+	if x0 > x1 then return end
+	local alongX = x1 - x0 > z1 - z0
+	rw.x, rw.z = (x0 + x1) / 2, (z0 + z1) / 2
+	rw.ux, rw.uz = alongX and 1 or 0, alongX and 0 or 1
+	rw.half = (alongX and x1 - x0 or z1 - z0) / 2
+	rw.lane = (alongX and z1 - z0 or x1 - x0) / 4
 end
 readRunway(MAIN, "RunwaySeg")
 readRunway(ISLE, "SafeRunwaySeg")
@@ -996,7 +1043,9 @@ ray.FilterDescendantsInstances = movingThings()
 local mainCand, isleCand = {}, {}
 for _, z in ipairs({ 70, -30, -130, -230 }) do table.insert(mainCand, { x = MAIN.x + 125, z = z }) end
 for z = -230, -1000, -110 do table.insert(mainCand, { x = MAIN.x - 150, z = z }) end
-for z = 340, -560, -100 do table.insert(isleCand, { x = ISLE.x - 85, z = z }) end
+for along = -240, 460, 100 do -- сторона полосы напротив терминала
+	table.insert(isleCand, ISLE.ux > 0.5 and { x = ISLE.x + along, z = ISLE.z + 88 } or { x = ISLE.x - 88, z = ISLE.z + along })
+end
 local mainSpots = freeSpots(mainCand, MAIN.top)
 local isleSpots = freeSpots(isleCand, ISLE.top)
 if #mainSpots < CFG.BOTS_MIN then mainSpots = mainCand end
@@ -1257,7 +1306,7 @@ local function askHelp(bot)
 	local saver = nil
 	prompt.Triggered:Connect(function(p) saver = saver or p end)
 	local t = os.clock()
-	while not saver and os.clock() - t < CFG.HELP_TIME do task.wait(0.2) end
+	while not saver and not bot.crashed and os.clock() - t < CFG.HELP_TIME do task.wait(0.2) end
 	prompt:Destroy()
 	smoke:Destroy()
 	if saver then
@@ -1272,26 +1321,38 @@ end
 
 ---------------------------------------------------------------- ПОЛЁТ
 local function sendPose(bot, cf, vel)
+	if bot.crashed then return end
+	bot.vel = vel
 	bot.cf = cf
 	PoseEvent:FireAllClients(bot.plane, cf, vel)
 end
 -- настоящую модель двигаем редко: игрок видит плавную копию, а сеть не забивается
 local function place(bot, cf)
+	if bot.crashed then return end
 	bot.plane:PivotTo(cf)
 	sendPose(bot, cf, Vector3.new(0, 0, 0))
 end
 
 local lastStart = {}
-local function runwayBusy(rw, z, d)
+local function runwayBusy(rw, along, d)
 	if os.clock() - (lastStart[rw] or -100) < 8 then return true end
 	for _, m in ipairs(flights:GetChildren()) do
 		if m:GetAttribute("FCOwner") and m:GetAttribute("FCCar") ~= true then -- самолёт живого игрока
 			local p = m:GetPivot().Position
-			local along = (p.Z - z) * d
-			if math.abs(p.X - rw.x) < 70 and p.Y < rw.top + 60 and along > -250 and along < 700 then return true end
+			local ahead = (alongOf(rw, p.X, p.Z) - along) * d
+			local side = math.abs((p.X - rw.x) * rw.uz + (p.Z - rw.z) * rw.ux)
+			local moving = (m:GetAttribute("Speed") or 0) > 25
+			if side < 70 and p.Y < rw.top + 60 and ((moving and ahead > -1000 and ahead < 700) or math.abs(ahead) < 150) then return true end
 		end
 	end
 	return false
+end
+
+-- куда смотреть на стоянке: носом к полосе
+local function yawToRunway(rw, x, z)
+	local along = alongOf(rw, x, z)
+	local dx, dz = rw.x + rw.ux * along - x, rw.z + rw.uz * along - z
+	return math.atan2(-dx, -dz)
 end
 
 local function angle(d) return (d + math.pi) % (2 * math.pi) - math.pi end
@@ -1332,13 +1393,14 @@ local function fly(bot, rwA, rwB, target)
 	local route = buildRoute(from, rwA, target, rwB, bot.id, ground, terrain, speedsOf(plane, Shared.KMH))
 	-- уступаем полосу, но не вечно
 	local t = os.clock()
-	while runwayBusy(rwA, from.z, route.dir) and os.clock() - t < 30 do task.wait(0.5) end
+	while not bot.crashed and runwayBusy(rwA, alongOf(rwA, from.x, from.z), route.dir) and os.clock() - t < 30 do task.wait(0.5) end
 	lastStart[rwA] = os.clock()
 
 	plane:SetAttribute("EngineOn", true)
 	plane:SetAttribute("Throttle", 60)
 	local synced, air, gear, stat = os.clock(), false, "DOWN", 0
-	local yaw = follow(route, function() return plane.Parent ~= nil end, function(cf, v, inAir, s, now)
+	local yaw = follow(route, function() return plane.Parent ~= nil and not bot.crashed end, function(cf, v, inAir, s, now)
+		bot.air = inAir
 		sendPose(bot, cf, cf.LookVector * v)
 		if inAir ~= air then
 			air = inAir
@@ -1360,6 +1422,8 @@ local function fly(bot, rwA, rwB, target)
 			plane:PivotTo(cf)
 		end
 	end)
+	bot.air = false
+	if bot.crashed then return end
 	local last = route.pts[#route.pts]
 	plane:SetAttribute("Speed", 0)
 	plane:SetAttribute("EngineOn", false)
@@ -1370,7 +1434,7 @@ end
 -- разворот на месте носом к полосе
 local function turnAround(bot, rw)
 	local from = math.atan2(-bot.cf.LookVector.X, -bot.cf.LookVector.Z)
-	local to = math.atan2(-(rw.x - bot.cf.X), 0)
+	local to = yawToRunway(rw, bot.cf.X, bot.cf.Z)
 	local delta = angle(to - from)
 	if math.abs(delta) < 0.1 then return end
 	local base = CFrame.new(bot.cf.X, bot.cf.Y, bot.cf.Z)
@@ -1390,7 +1454,7 @@ local function parkAirport(bot, sec)
 	local goal = rng:NextInteger(math.max(1, math.ceil(bot.capacity * 0.4)), bot.capacity)
 	if rng:NextNumber() < 0.6 then bubble(bot, pick(SAY.board)) end
 	if rng:NextNumber() < CFG.HELP_CHANCE then askHelp(bot) end
-	while os.clock() - t < sec or load < goal do
+	while not bot.crashed and (os.clock() - t < sec or load < goal) do
 		sendPose(bot, bot.cf, Vector3.new(0, 0, 0)) -- чтобы самолёт увидели и только что вошедшие
 		if load < goal and os.clock() > nextLoad then
 			nextLoad = os.clock() + 1.2
@@ -1414,7 +1478,7 @@ local function parkIsland(bot)
 	end
 	turnAround(bot, ISLE)
 	local t, sec = os.clock(), wait_(CFG.WAIT_ISLAND)
-	while os.clock() - t < sec do
+	while not bot.crashed and os.clock() - t < sec do
 		sendPose(bot, bot.cf, Vector3.new(0, 0, 0))
 		task.wait(1)
 	end
@@ -1434,7 +1498,18 @@ end
 local function wanted() return math.min(#mainSpots, wantedRaw()) end
 
 local function spotCF(c, rw)
-	return CFrame.new(c.x, ground(c.x, c.z, rw.top), c.z) * CFrame.Angles(0, math.atan2(-(rw.x - c.x), 0), 0)
+	return CFrame.new(c.x, ground(c.x, c.z, rw.top), c.z) * CFrame.Angles(0, yawToRunway(rw, c.x, c.z), 0)
+end
+
+local function respawn(bot)
+	task.wait(CFG.RESPAWN)
+	bot.load = 0
+	bot.plane = makePlane(bot)
+	bot.crashed = false
+	bot.cf = spotCF(bot.home, MAIN)
+	bot.plane:PivotTo(bot.cf)
+	bot.plane.Parent = flights
+	place(bot, bot.cf)
 end
 
 local function live(bot)
@@ -1443,11 +1518,14 @@ local function live(bot)
 	while not bot.leaving do
 		parkAirport(bot, first and rng:NextNumber(8, 70) or wait_(CFG.WAIT_AIRPORT))
 		first = false
-		local isle = takeIsle()
-		fly(bot, MAIN, ISLE, isle)
-		parkIsland(bot)
-		fly(bot, ISLE, MAIN, bot.home)
-		isleBusy[isle] = nil
+		if not bot.crashed then
+			local isle = takeIsle()
+			fly(bot, MAIN, ISLE, isle)
+			if not bot.crashed then parkIsland(bot) end
+			if not bot.crashed then fly(bot, ISLE, MAIN, bot.home) end
+			isleBusy[isle] = nil
+		end
+		if bot.crashed and not bot.leaving then respawn(bot) end
 	end
 end
 
@@ -1489,6 +1567,7 @@ end
 
 ---------------------------------------------------------------- АМБИЕНТ: самолёты взлетают/садятся как NPC-машины на дорогах
 -- Не участвуют в гонке: декоративный трафик. Persistent + урезанные детали — не пропадают.
+local ambient = {} -- [самолёт] = { cf, vel, air }
 local function startAmbientAir()
 	if #templates == 0 then
 		warn("BotPilots: ambient air — нет шаблонов")
@@ -1550,7 +1629,7 @@ local function startAmbientAir()
 	-- коробочка вокруг аэропорта: взлёт по левой половине полосы, круг, посадка по правой, снова на стоянку
 	local function flyCircuit(plane, i)
 		local perf = speedsOf(plane, Shared.KMH)
-		local L, R = laneX(MAIN, -1, -1), laneX(MAIN, -1, 1)
+		local L, R = MAIN.x - MAIN.lane, MAIN.x + MAIN.lane
 		local px, pz = MAIN.x + 100, 320 + i * 90
 		local tz, wide = pz + 340, 900 + i * 160
 		ray.FilterDescendantsInstances = movingThings()
@@ -1561,7 +1640,7 @@ local function startAmbientAir()
 			{ R + wide, tz + 1950 }, { R + 260, tz + 1500 }, { R, tz + 800 }, { R, tz },
 			{ R, pz + 60 }, { R + (px - R) * 0.4, pz }, { px, pz },
 		}, 5, 13, MAIN.top, MAIN.top, 170 + i * 35, -1, ground, terrain, perf)
-		local function alive() return plane.Parent ~= nil end
+		local function alive() return plane.Parent ~= nil and not plane:GetAttribute("Crashed") end
 		local y0 = route.pts[1].y
 		local base = CFrame.new(px, y0, pz)
 		plane:PivotTo(base * CFrame.Angles(0, math.pi / 2, 0)) -- носом к полосе
@@ -1574,6 +1653,7 @@ local function startAmbientAir()
 			local shown, stat = nil, 0
 			local yaw = follow(route, alive, function(cf, v, inAir, _, now)
 				plane:PivotTo(cf)
+				ambient[plane] = { cf = cf, vel = cf.LookVector * v, air = inAir }
 				if inAir ~= shown then
 					shown = inAir
 					plane:SetAttribute("State", inAir and "В ВОЗДУХЕ" or "НА ЗЕМЛЕ")
@@ -1583,6 +1663,7 @@ local function startAmbientAir()
 					plane:SetAttribute("Speed", math.floor(v * Shared.KMH))
 				end
 			end)
+			if not alive() then return end
 			plane:SetAttribute("Speed", 0)
 			local turn = angle(math.pi / 2 - yaw)
 			for k = 1, 48 do
@@ -1598,11 +1679,18 @@ local function startAmbientAir()
 	local n = math.min(CFG.AMBIENT_MAX, #templates)
 	for i = 1, n do
 		local tmpl = templates[((i - 1) % #templates) + 1]
-		local plane = makeGhost(tmpl)
-		plane.Parent = folder
 		task.spawn(function()
-			local ok, err = pcall(flyCircuit, plane, i)
-			if not ok then warn("BotPilots: ambient: " .. tostring(err)) end
+			while true do
+				local plane = makeGhost(tmpl)
+				plane.Parent = folder
+				local ok, err = pcall(flyCircuit, plane, i)
+				ambient[plane] = nil
+				if not ok then
+					warn("BotPilots: ambient: " .. tostring(err))
+					return
+				end
+				task.wait(15) -- разбился: новый прилетит позже
+			end
 		end)
 		task.wait(0.4)
 	end
@@ -1637,17 +1725,19 @@ local function paintLanes()
 	end
 	for _, rw in ipairs({ MAIN, ISLE }) do
 		for _, d in ipairs({ -1, 1 }) do -- с какого торца смотрим
-			local zEnd = d < 0 and rw.z1 or rw.z0
-			local face = CFrame.Angles(0, d < 0 and 0 or math.pi, 0)
+			local face = CFrame.lookAt(Vector3.new(0, 0, 0), Vector3.new(rw.ux * d, 0, rw.uz * d))
+			local start = -d * rw.half
 			for _, side in ipairs({ -1, 1 }) do
-				local x, color = laneX(rw, d, side), side < 0 and GREEN or BLUE
+				local color = side < 0 and GREEN or BLUE
 				for k = 0, 2 do -- стрелки по ходу движения
-					local at = CFrame.new(x, rw.top + 0.12, zEnd + d * (150 + k * 60)) * face
+					local x, z = onLane(rw, start + d * (150 + k * 60), d, side)
+					local at = CFrame.new(x, rw.top + 0.12, z) * face
 					for _, s in ipairs({ -1, 1 }) do
 						part(Vector3.new(2.4, 0.1, 18), at * CFrame.Angles(0, s * math.rad(35), 0) + (at.RightVector * s * 5), color)
 					end
 				end
-				local post = CFrame.new(rw.x - d * side * (rw.lane * 2 + 16), rw.top + 9, zEnd + d * 60) * face
+				local x, z = onLane(rw, start + d * 60, d, 0)
+				local post = CFrame.new(x, rw.top + 9, z) * face * CFrame.new(side * (rw.lane * 2 + 16), 0, 0)
 				part(Vector3.new(1, 14, 1), post * CFrame.new(0, -3, -0.8), Color3.fromRGB(70, 78, 98))
 				local board = part(Vector3.new(24, 6, 0.6), post, color)
 				local g = Instance.new("SurfaceGui")
@@ -1667,22 +1757,141 @@ local function paintLanes()
 	folder.Parent = workspace
 end
 
--- порядок подгрузки: аэропорт (пока игрок в лобби) -> остров, куда летим -> город и база потом
+-- Пока игрок в лобби: ждём, когда сервер достроит карту, и заранее качаем аэропорт, путь и остров.
+-- Город и база докачиваются уже в игре.
 preloadFor = function(p)
 	task.spawn(function()
-		local function around(pos)
-			if p.Parent then pcall(function() p:RequestStreamAroundAsync(pos, 20) end) end
+		local function around(x, y, z)
+			if p.Parent then pcall(function() p:RequestStreamAroundAsync(Vector3.new(x, y, z), 10) end) end
 		end
-		around(Vector3.new(-150, 10, 330))
 		local t = os.clock()
-		while p.Parent and not flights:FindFirstChild(p.Name) and os.clock() - t < 600 do task.wait(1) end
-		around(Vector3.new(ISLE.x, ISLE.top + 10, 0))
-		task.wait(20)
+		while not workspace:GetAttribute("MapDone") and os.clock() - t < 60 do task.wait(0.5) end
+		around(-150, 10, 330)
+		around(ISLE.x, ISLE.top + 10, ISLE.z)
+		p:SetAttribute("FCMapReady", true)
+		for _, x in ipairs({ 1200, 2400, 3600 }) do around(x, 60, -600) end
 		local city = workspace:FindFirstChild("CityAirport")
-		if city and city:IsA("Model") then around(city:GetPivot().Position) end
+		if city and city:IsA("Model") then
+			local c = city:GetPivot().Position
+			around(c.X, c.Y, c.Z)
+		end
+		around(-2400, 20, -2200)
 	end)
 end
 for p in pairs(inLobby) do preloadFor(p) end
+
+---------------------------------------------------------------- СТОЛКНОВЕНИЯ
+-- Самолёт считаем двумя отрезками: фюзеляж и крыло. Ближе суммы толщин — удар, взрываются оба.
+local function segDistance(p1, q1, p2, q2)
+	local d1, d2, r = q1 - p1, q2 - p2, p1 - p2
+	local a, e, f = d1:Dot(d1), d2:Dot(d2), d2:Dot(r)
+	local c, b = d1:Dot(r), d1:Dot(d2)
+	local den = a * e - b * b
+	local s = den > 1e-6 and math.max(0, math.min(1, (b * f - c * e) / den)) or 0
+	local t = (b * s + f) / e
+	if t < 0 then
+		t = 0
+		s = math.max(0, math.min(1, -c / a))
+	elseif t > 1 then
+		t = 1
+		s = math.max(0, math.min(1, (b - c) / a))
+	end
+	return ((p1 + d1 * s) - (p2 + d2 * t)).Magnitude
+end
+local function bodyOf(plane, cf)
+	local L = math.max(8, plane:GetAttribute("FCLength") or 40)
+	local S = math.max(8, plane:GetAttribute("FCSpan") or 40)
+	local h = (plane:GetAttribute("FCHeight") or 12) * 0.4
+	local thick = math.max(2, math.min(L, S) * 0.06)
+	return {
+		c = cf * Vector3.new(0, h, 0), r = math.max(L, S) / 2,
+		{ cf * Vector3.new(0, h, -L / 2), cf * Vector3.new(0, h, L / 2), thick },
+		{ cf * Vector3.new(-S / 2, h, 0), cf * Vector3.new(S / 2, h, 0), thick * 0.6 },
+	}
+end
+local function touching(a, b)
+	if (a.c - b.c).Magnitude > a.r + b.r + 8 then return false end
+	for i = 1, 2 do
+		for j = 1, 2 do
+			if segDistance(a[i][1], a[i][2], b[j][1], b[j][2]) < a[i][3] + b[j][3] then return true end
+		end
+	end
+	return false
+end
+
+local function watchCollisions()
+	local api = ServerStorage:WaitForChild("FlyCrashAPI", 60)
+	if not api then return end
+	local function call(...)
+		local args = { ... }
+		pcall(function() api:Invoke(args[1], args[2], args[3], args[4]) end)
+	end
+	local function blow(o) -- бот или самолёт из массовки
+		if o.bot then
+			if o.bot.crashed then return end
+			o.bot.crashed = true
+			o.bot.load = 0
+			o.plane:PivotTo(o.cf) -- настоящая модель могла отстать от плавной копии
+		else
+			if o.plane:GetAttribute("Crashed") then return end
+			o.plane:SetAttribute("Crashed", true)
+			ambient[o.plane] = nil
+		end
+		call("wreck", 0, o.plane, o.vel)
+	end
+	while true do
+		task.wait()
+		local list, people = {}, {}
+		for _, b in ipairs(bots) do
+			if not b.crashed and b.plane and b.plane.Parent then
+				table.insert(list, { bot = b, plane = b.plane, cf = b.cf, vel = b.vel or Vector3.new(0, 0, 0), air = b.air, name = b.name })
+			end
+		end
+		for plane, a in pairs(ambient) do
+			if plane.Parent then table.insert(list, { plane = plane, cf = a.cf, vel = a.vel, air = a.air, name = "встречный борт" }) end
+		end
+		for _, m in ipairs(flights:GetChildren()) do
+			local uid = m:GetAttribute("FCOwner")
+			if uid and m:GetAttribute("FCCar") ~= true and m:GetAttribute("State") ~= "КРУШЕНИЕ" then
+				table.insert(people, { uid = uid, plane = m, cf = m:GetPivot(), speed = (m:GetAttribute("Speed") or 0) / Shared.KMH,
+					air = m:GetAttribute("State") ~= "НА ЗЕМЛЕ", name = m.Name })
+			end
+		end
+		for _, o in ipairs(list) do o.body = bodyOf(o.plane, o.cf) end
+		for i, p in ipairs(people) do
+			p.body = bodyOf(p.plane, p.cf)
+			for _, o in ipairs(list) do
+				-- на земле виноват тот, кто едет носом вперёд: стоящего игрока боты не взрывают
+				local fair = p.air or (p.speed > 10 and (o.body.c - p.body.c):Dot(p.cf.LookVector) > 0)
+				if fair and touching(p.body, o.body) then
+					call("crash", p.uid, "Столкновение: " .. o.name)
+					blow(o)
+				end
+			end
+			for j = 1, i - 1 do -- два живых игрока
+				local q = people[j]
+				if (p.speed > 10 or q.speed > 10) and touching(p.body, q.body) then
+					call("crash", p.uid, "Столкновение: " .. q.name)
+					call("crash", q.uid, "Столкновение: " .. p.name)
+				end
+			end
+		end
+		-- боты между собой — только в воздухе
+		for i, a in ipairs(list) do
+			for j = 1, i - 1 do
+				local b = list[j]
+				if a.air and b.air and a.cf.Y > 40 and b.cf.Y > 40 and touching(a.body, b.body) then
+					blow(a)
+					blow(b)
+				end
+			end
+		end
+	end
+end
+task.spawn(function()
+	local ok, err = xpcall(watchCollisions, debug.traceback)
+	if not ok then warn("BotPilots: столкновения: " .. tostring(err)) end
+end)
 
 ---------------------------------------------------------------- СТАРТ
 print(("BotPilots: моделей самолётов %d, стоянок %d + %d"):format(#templates, #mainSpots, #isleSpots))
