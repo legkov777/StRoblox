@@ -160,21 +160,21 @@ task.spawn(function()
 	end
 end)
 
----------------------------------------------------------------- ЛОББИ (HUD поверх мира — площадки у Spawn видны)
+---------------------------------------------------------------- ЛОББИ (компактный HUD — мир и Neon-пады у Spawn не перекрываем)
 local lobby = Instance.new("ScreenGui")
 lobby.Name = "PilotLobby"
 lobby.ResetOnSpawn = false
 lobby.IgnoreGuiInset = true
-lobby.DisplayOrder = 150 -- под заставкой (220), но над ангаром
+lobby.DisplayOrder = 140 -- ниже ангара/заставки, не блокирует «лететь»
 lobby.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 lobby.Parent = player:WaitForChild("PlayerGui")
 
--- без тёмной заливки на весь экран: игрок видит Spawn, светящиеся пады и ботов
+-- узкая плашка сверху: не полноэкранный оверлей, игрок ходит к падам
 local frame = Instance.new("Frame")
-frame.AnchorPoint, frame.Position = Vector2.new(0.5, 0), UDim2.new(0.5, 0, 0, 42)
-frame.Size = UDim2.fromOffset(720, 210)
+frame.AnchorPoint, frame.Position = Vector2.new(0.5, 0), UDim2.new(0.5, 0, 0, 40)
+frame.Size = UDim2.fromOffset(560, 128)
 frame.BackgroundColor3 = Color3.fromRGB(9, 16, 28)
-frame.BackgroundTransparency = 0.28
+frame.BackgroundTransparency = 0.35
 frame.BorderSizePixel = 0
 frame.Parent = lobby
 Instance.new("UICorner").Parent = frame
@@ -185,7 +185,7 @@ local scale = Instance.new("UIScale")
 scale.Parent = frame
 local function fit()
 	local v = lobby.AbsoluteSize
-	if v.X > 0 then scale.Scale = math.min(1.2, (v.X - 24) / 720) end
+	if v.X > 0 then scale.Scale = math.min(1.15, (v.X - 24) / 560) end
 end
 lobby:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
 fit()
@@ -198,36 +198,36 @@ local function text(parent, pos, size, px, color, str)
 	l.Parent = parent
 	return l
 end
-text(frame, UDim2.fromOffset(12, 6), UDim2.new(1, -24, 0, 28), 24, YELLOW, "НАБОР ПИЛОТОВ").Font = Enum.Font.GothamBlack
-local info = text(frame, UDim2.fromOffset(12, 34), UDim2.new(1, -24, 0, 20), 15, TEXT, "Встань на светящуюся площадку у спавна")
+text(frame, UDim2.fromOffset(12, 4), UDim2.new(1, -120, 0, 22), 18, YELLOW, "НАБОР ПИЛОТОВ").Font = Enum.Font.GothamBlack
+local info = text(frame, UDim2.fromOffset(12, 26), UDim2.new(1, -120, 0, 18), 13, TEXT, "Светящиеся площадки у Spawn — встань на Neon-пол")
 local grid = Instance.new("Frame")
-grid.BackgroundTransparency, grid.Position, grid.Size = 1, UDim2.fromOffset(8, 58), UDim2.new(1, -16, 0, 92)
+grid.BackgroundTransparency, grid.Position, grid.Size = 1, UDim2.fromOffset(8, 48), UDim2.new(1, -100, 0, 72)
 grid.Parent = frame
 local layout = Instance.new("UIListLayout")
 layout.FillDirection = Enum.FillDirection.Horizontal
-layout.Padding = UDim.new(0, 8)
-layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+layout.Padding = UDim.new(0, 6)
+layout.HorizontalAlignment = Enum.HorizontalAlignment.Left
 layout.SortOrder = Enum.SortOrder.LayoutOrder
 layout.Parent = grid
 local go = Instance.new("TextButton")
-go.AnchorPoint, go.Position, go.Size = Vector2.new(0.5, 1), UDim2.new(0.5, 0, 1, -8), UDim2.fromOffset(220, 40)
+go.AnchorPoint, go.Position, go.Size = Vector2.new(1, 0.5), UDim2.new(1, -10, 0.5, 0), UDim2.fromOffset(88, 56)
 go.BackgroundColor3, go.TextColor3 = Color3.fromRGB(40, 180, 90), Color3.new(1, 1, 1)
-go.Font, go.TextSize, go.Text = Enum.Font.GothamBlack, 18, "В ИГРУ"
+go.Font, go.TextSize, go.Text = Enum.Font.GothamBlack, 16, "В ИГРУ"
 Instance.new("UICorner").Parent = go
 go.Parent = frame
 
 local cards, count = {}, 0
 local function card(key, name, order, me)
 	local c = Instance.new("Frame")
-	c.Size = UDim2.fromOffset(72, 88)
+	c.Size = UDim2.fromOffset(56, 68)
 	c.BackgroundColor3, c.LayoutOrder = Color3.fromRGB(24, 40, 66), order
 	c.BackgroundTransparency = 0.1
 	Instance.new("UICorner").Parent = c
 	local stroke = Instance.new("UIStroke")
 	stroke.Color, stroke.Thickness = me and YELLOW or LINE, me and 2 or 1
 	stroke.Parent = c
-	text(c, UDim2.new(0, 2, 1, -28), UDim2.new(1, -4, 0, 14), 11, me and YELLOW or TEXT, name)
-	text(c, UDim2.new(0, 2, 1, -14), UDim2.new(1, -4, 0, 12), 10, GREEN, "на паде")
+	text(c, UDim2.new(0, 2, 1, -22), UDim2.new(1, -4, 0, 12), 9, me and YELLOW or TEXT, name)
+	text(c, UDim2.new(0, 2, 1, -10), UDim2.new(1, -4, 0, 10), 9, GREEN, "на паде")
 	local pop = Instance.new("UIScale")
 	pop.Scale = 0.4
 	pop.Parent = c
@@ -237,7 +237,7 @@ local function card(key, name, order, me)
 	count = count + 1
 	return c
 end
-local PIC_POS, PIC_SIZE = UDim2.new(0.5, -24, 0, 2), UDim2.fromOffset(48, 48)
+local PIC_POS, PIC_SIZE = UDim2.new(0.5, -18, 0, 2), UDim2.fromOffset(36, 36)
 local function addPlayer(p)
 	if cards[p] then return end
 	local c = card(p, p.DisplayName, p == player and 0 or 1, p == player)
@@ -253,6 +253,8 @@ local function addPlayer(p)
 end
 local function addPilot(rig)
 	if cards[rig] then return end
+	-- не раздуваем плашку: только первые карточки видны
+	if count >= 8 then return end
 	local c = card(rig, rig.Name, 10 + (rig:GetAttribute("Order") or 0), false)
 	local view = Instance.new("ViewportFrame")
 	view.BackgroundTransparency, view.Position, view.Size = 1, PIC_POS, PIC_SIZE
@@ -278,15 +280,15 @@ local SINK = "PilotLobbyKeys"
 local function close()
 	if closed then return end
 	closed = true
-	ContextActionService:UnbindAction(SINK)
+	pcall(function() ContextActionService:UnbindAction(SINK) end)
 	lobby:Destroy()
 end
 go.Activated:Connect(close)
--- Enter / A на геймпаде — «В ИГРУ»; без этого Enter нажал бы «ЛЕТЕТЬ» в ангаре под лобби
+-- Esc / B — сразу в игру; Enter не глотаем навсегда (ломало «лететь» в ангаре)
 ContextActionService:BindActionAtPriority(SINK, function(_, state)
 	if state == Enum.UserInputState.Begin then task.defer(close) end
 	return Enum.ContextActionResult.Sink
-end, false, 10000, Enum.KeyCode.Return, Enum.KeyCode.ButtonA)
+end, false, 2000, Enum.KeyCode.Escape, Enum.KeyCode.ButtonB)
 
 task.spawn(function()
 	local roster = ReplicatedStorage:WaitForChild("BotRoster", 20)
@@ -295,24 +297,25 @@ task.spawn(function()
 		for _, p in ipairs(Players:GetPlayers()) do addPlayer(p) end
 		for _, rig in ipairs(roster and roster:GetChildren() or {}) do addPilot(rig) end
 		for key, c in pairs(cards) do
-			if not key.Parent then
+			if typeof(key) == "Instance" and not key.Parent then
 				c:Destroy()
 				cards[key] = nil
 				count = count - 1
 			end
 		end
-		local need = math.max(count, (Net:GetAttribute("LobbyNeed") or 10) + 1)
+		local need = math.max(count, Net:GetAttribute("LobbyNeed") or 7)
 		local splash = player.PlayerGui:FindFirstChild("FlyCrashSplash")
-		if splash then started = os.clock() end -- пока заставка на экране, отсчёт не идёт
-		if not countdown and not splash and (Net:GetAttribute("LobbyFull") or os.clock() - started > 40) then
-			countdown = os.clock() + 6
+		if splash then started = os.clock() end
+		-- не держим игрока: LobbyFull → 2с, иначе максимум ~12с после заставки
+		if not countdown and not splash and (Net:GetAttribute("LobbyFull") or os.clock() - started > 12) then
+			countdown = os.clock() + 2
 		end
 		if countdown then
 			local left = math.ceil(countdown - os.clock())
-			info.Text = "Экипажи собраны: " .. count .. ". Вылет через " .. math.max(0, left)
+			info.Text = "Готово: " .. count .. ". Игра через " .. math.max(0, left) .. " — или жми В ИГРУ"
 			if left <= 0 then close() end
 		else
-			info.Text = "В лобби " .. count .. " из " .. need .. ". Боты идут на площадки у спавна…"
+			info.Text = "Пилотов " .. count .. "/" .. need .. ". Neon-пады у Spawn (не кнопка «вызвать»)"
 		end
 		task.wait(0.2)
 	end

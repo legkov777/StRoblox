@@ -139,6 +139,7 @@ if rwObj then
 end
 
 -- точки старта: все детали с именем, начинающимся на PlaneSpawn (первая — на полосе)
+-- Neon-полы оставляем видимыми (референс ангара) — это НЕ GUI «Площадка спавна»
 local spawns = {}
 for _, p in ipairs(workspace:GetChildren()) do
 	if p:IsA("BasePart") and string.sub(p.Name, 1, 10) == "PlaneSpawn" then
@@ -148,9 +149,11 @@ for _, p in ipairs(workspace:GetChildren()) do
 			pos = Vector3.new(p.Position.X, p.Position.Y + p.Size.Y / 2, p.Position.Z),
 			yaw = math.atan2(-look.X, -look.Z),
 		})
-		p.Transparency = 1
+		p.Material = Enum.Material.Neon
+		p.Transparency = 0.25
 		p.CanCollide = false
-		p.CanQuery = false
+		p.CanQuery = false -- маркер, не мешает кликам
+		p.CanTouch = false
 	end
 end
 table.sort(spawns, function(a, b) return a.name < b.name end)
@@ -6310,20 +6313,30 @@ task.spawn(function()
 		print("FlyCrash: ангар для базы [" .. table.concat(names, ", ") .. "]")
 		print(("FlyCrash: танков=%d jet=%s heli=%s"):format(#tanks, tostring(jet and jet.Name), tostring(heli and heli.Name)))
 	end
+	-- запасные самолёты из ангара, если танков/jet нет — база не должна быть пустой
+	local anyPlane = jet
+	if not anyPlane then
+		anyPlane = findInHangar(function(m)
+			return m:GetAttribute("FCCar") ~= true and m:GetAttribute("FCHeli") ~= true
+				and m:GetAttribute("FCTank") ~= true
+				and m:FindFirstChildWhichIsA("VehicleSeat", true) ~= nil
+		end)
+	end
+	local filler = anyPlane or jet
 	-- танковый двор справа, самолёты у ВПП (ox=-50 ≈ RW_X+70), вертолёт у хелипада
 	local spots = {
-		{ tanks[1] or nthTank(1), 200, 170, math.rad(180) },
-		{ tanks[2] or nthTank(2), 250, 170, math.rad(180) },
-		{ tanks[3] or nthTank(3), 300, 170, math.rad(180) },
-		{ tanks[4] or nthTank(4), 200, 230, math.rad(180) },
-		{ tanks[5] or nthTank(5), 250, 230, math.rad(180) },
-		{ tanks[6] or nthTank(1), 300, 230, math.rad(180) },
-		{ jet, -50, -180, 0 },
-		{ jet, -50, -110, 0 },
-		{ jet, -50, -40, 0 },
-		{ jet, -50, 30, 0 },
-		{ heli, 340, -200, math.rad(20) },
-		{ truck, 40, 220, math.rad(90) },
+		{ tanks[1] or nthTank(1) or filler, 200, 170, math.rad(180) },
+		{ tanks[2] or nthTank(2) or filler, 250, 170, math.rad(180) },
+		{ tanks[3] or nthTank(3) or filler, 300, 170, math.rad(180) },
+		{ tanks[4] or nthTank(4) or filler, 200, 230, math.rad(180) },
+		{ tanks[5] or nthTank(5) or filler, 250, 230, math.rad(180) },
+		{ tanks[6] or nthTank(1) or filler, 300, 230, math.rad(180) },
+		{ jet or filler, -50, -180, 0 },
+		{ jet or filler, -50, -110, 0 },
+		{ jet or filler, -50, -40, 0 },
+		{ jet or filler, -50, 30, 0 },
+		{ heli or filler, 340, -200, math.rad(20) },
+		{ truck or filler, 40, 220, math.rad(90) },
 		{ police, 120, 300, math.rad(180) },
 		{ police, 200, 300, 0 },
 	}

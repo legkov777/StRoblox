@@ -31,11 +31,11 @@ local CFG = {
 	POSE_STEP = 1 / 12,
 }
 
--- площадки у Spawn: вместимость как на референсе (2 / 4 / 6)
+-- площадки у Spawn: квадратные Neon-полы как PlaneSpawn в ангаре (2 / 4 / 6)
 local LOBBY_PAD_SPECS = {
-	{ name = "LobbyPad2", cap = 2, color = Color3.fromRGB(70, 190, 255), off = Vector3.new(22, 0, 8) },
-	{ name = "LobbyPad4", cap = 4, color = Color3.fromRGB(90, 230, 120), off = Vector3.new(42, 0, -6) },
-	{ name = "LobbyPad6", cap = 6, color = Color3.fromRGB(255, 200, 70), off = Vector3.new(28, 0, -28) },
+	{ name = "LobbyPad2", cap = 2, color = Color3.fromRGB(70, 190, 255), off = Vector3.new(18, 0, 14), size = 16 },
+	{ name = "LobbyPad4", cap = 4, color = Color3.fromRGB(90, 230, 120), off = Vector3.new(38, 0, -4), size = 20 },
+	{ name = "LobbyPad6", cap = 6, color = Color3.fromRGB(255, 200, 70), off = Vector3.new(20, 0, -26), size = 24 },
 }
 
 -- анимации R15 для живых ботов в лобби (сервер крутит Animator сам)
@@ -398,82 +398,110 @@ local function findSpawnPart()
 	return nil
 end
 
+local function groundYAt(x, z, fallback)
+	local hit = workspace:Raycast(Vector3.new(x, (fallback or 4) + 60, z), Vector3.new(0, -140, 0))
+	if hit then return hit.Position.Y end
+	return fallback or 1
+end
+
 local function buildLobbyPads()
 	local old = workspace:FindFirstChild("LobbyPads")
 	if old then old:Destroy() end
+	for i = #lobbyPads, 1, -1 do
+		lobbyPads[i] = nil
+	end
 	local folder = Instance.new("Folder")
 	folder.Name = "LobbyPads"
 	folder.Parent = workspace
+	-- ждём мир: иначе пады уезжают под рельеф / асфальт
+	local t0 = os.clock()
+	while not workspace:GetAttribute("WorldReady") and os.clock() - t0 < 25 do
+		task.wait(0.2)
+	end
 	local sp = findSpawnPart()
 	local base = sp and sp.Position or Vector3.new(-330, 1, 330)
-	local gy = base.Y
-	-- чуть приподнять над асфальтом ангара
-	local hit = workspace:Raycast(Vector3.new(base.X, base.Y + 40, base.Z), Vector3.new(0, -80, 0))
-	if hit then gy = hit.Position.Y end
 	for i, spec in ipairs(LOBBY_PAD_SPECS) do
-		local pos = Vector3.new(base.X + spec.off.X, gy + 0.15, base.Z + spec.off.Z)
+		local gx = base.X + spec.off.X
+		local gz = base.Z + spec.off.Z
+		local gy = groundYAt(gx, gz, base.Y)
+		local side = spec.size or (14 + (i - 1) * 4)
+		-- квадратный Neon-пол как PlaneSpawn у полосы (не GUI!)
 		local disk = Instance.new("Part")
 		disk.Name = spec.name
-		disk.Shape = Enum.PartType.Cylinder
-		disk.Size = Vector3.new(0.4, 14 + (i - 1) * 2, 14 + (i - 1) * 2) -- ось X у цилиндра
-		disk.CFrame = CFrame.new(pos) * CFrame.Angles(0, 0, math.rad(90))
+		disk.Size = Vector3.new(side, 0.35, side)
+		disk.CFrame = CFrame.new(gx, gy + 0.22, gz)
 		disk.Anchored = true
-		disk.CanCollide = false
+		disk.CanCollide = true -- можно встать
 		disk.CanQuery = true
 		disk.CanTouch = true
 		disk.Material = Enum.Material.Neon
 		disk.Color = spec.color
-		disk.Transparency = 0.35
+		disk.Transparency = 0.12
 		disk:SetAttribute("LobbyCap", spec.cap)
 		disk.Parent = folder
 		local ring = Instance.new("Part")
 		ring.Name = "Glow"
-		ring.Shape = Enum.PartType.Cylinder
-		ring.Size = Vector3.new(0.15, disk.Size.Y + 1.2, disk.Size.Z + 1.2)
-		ring.CFrame = disk.CFrame
+		ring.Size = Vector3.new(side + 2.4, 0.12, side + 2.4)
+		ring.CFrame = disk.CFrame * CFrame.new(0, -0.12, 0)
 		ring.Anchored = true
 		ring.CanCollide = false
 		ring.CanQuery = false
 		ring.CanTouch = false
 		ring.Material = Enum.Material.Neon
 		ring.Color = spec.color
-		ring.Transparency = 0.55
+		ring.Transparency = 0.45
 		ring.Parent = disk
 		local light = Instance.new("PointLight")
 		light.Color = spec.color
-		light.Brightness = 1.4
-		light.Range = 22
+		light.Brightness = 2.2
+		light.Range = 28
 		light.Parent = disk
 		local gui = Instance.new("BillboardGui")
 		gui.Name = "Count"
-		gui.Size = UDim2.fromOffset(90, 36)
-		gui.StudsOffset = Vector3.new(0, 6, 0)
+		gui.Size = UDim2.fromOffset(120, 48)
+		gui.StudsOffset = Vector3.new(0, 7, 0)
 		gui.AlwaysOnTop = true
-		gui.MaxDistance = 220
+		gui.MaxDistance = 320
 		gui.Parent = disk
 		local label = Instance.new("TextLabel")
 		label.Size = UDim2.fromScale(1, 1)
 		label.BackgroundColor3 = Color3.fromRGB(12, 18, 28)
-		label.BackgroundTransparency = 0.25
+		label.BackgroundTransparency = 0.15
 		label.TextColor3 = Color3.new(1, 1, 1)
 		label.Font = Enum.Font.GothamBlack
-		label.TextSize = 22
+		label.TextSize = 26
 		label.Text = "0/" .. spec.cap
 		label.Parent = gui
 		Instance.new("UICorner").Parent = label
 		local stroke = Instance.new("UIStroke")
 		stroke.Color = spec.color
-		stroke.Thickness = 2
+		stroke.Thickness = 2.5
 		stroke.Parent = label
+		local capTag = Instance.new("BillboardGui")
+		capTag.Name = "CapTag"
+		capTag.Size = UDim2.fromOffset(90, 28)
+		capTag.StudsOffset = Vector3.new(0, 4.2, 0)
+		capTag.AlwaysOnTop = true
+		capTag.MaxDistance = 320
+		capTag.Parent = disk
+		local capL = Instance.new("TextLabel")
+		capL.Size = UDim2.fromScale(1, 1)
+		capL.BackgroundTransparency = 1
+		capL.TextColor3 = spec.color
+		capL.Font = Enum.Font.GothamBlack
+		capL.TextSize = 20
+		capL.TextStrokeTransparency = 0.4
+		capL.Text = tostring(spec.cap) .. " МЕСТА"
+		capL.Parent = capTag
 		lobbyPads[i] = {
 			part = disk,
 			label = label,
 			cap = spec.cap,
-			radius = disk.Size.Y * 0.45,
+			radius = side * 0.48,
 			color = spec.color,
 		}
 	end
-	print(("BotPilots: лобби-площадки %d у Spawn"):format(#lobbyPads))
+	print(("BotPilots: лобби-площадки %d у Spawn (%.0f,%.0f)"):format(#lobbyPads, base.X, base.Z))
 	return folder
 end
 
@@ -501,7 +529,7 @@ local function refreshPadLabels()
 		local n = math.min(pad.cap, padOccupants(pad))
 		pad.label.Text = n .. "/" .. pad.cap
 		pad.label.TextColor3 = n >= pad.cap and Color3.fromRGB(255, 220, 80) or Color3.new(1, 1, 1)
-		pad.part.Transparency = n >= pad.cap and 0.15 or 0.35
+		pad.part.Transparency = n >= pad.cap and 0.05 or 0.12
 	end
 end
 
@@ -665,17 +693,17 @@ task.spawn(function()
 			enlist(id)
 			task.wait(rng:NextNumber(CFG.LOBBY_JOIN[1], CFG.LOBBY_JOIN[2]))
 		end
-		-- дать ботам дойти до падов
+		-- дать ботам дойти до падов (коротко — не держим игрока в UI)
 		local t = os.clock()
-		while os.clock() - t < 8 do
+		while os.clock() - t < 3.5 do
 			refreshPadLabels()
-			task.wait(0.4)
+			task.wait(0.35)
 		end
 	end)
 	if not ok then warn("BotPilots: лобби: " .. tostring(err)) end
 	lobbyDone = true
 	Net:SetAttribute("LobbyFull", true)
-	-- убрать живых ботов с площадок перед вылетом
+	-- убрать живых ботов с площадок перед вылетом; сами Neon-пады оставляем
 	for _, r in pairs(roster) do
 		if r.walker then
 			r.walker:Destroy()
@@ -1304,6 +1332,119 @@ local function add()
 	end)
 end
 
+---------------------------------------------------------------- АМБИЕНТ: самолёты взлетают/садятся как NPC-машины на дорогах
+-- Не участвуют в гонке: декоративный трафик на главной ВПП и военной базе.
+local function startAmbientAir()
+	if #templates == 0 then
+		warn("BotPilots: ambient air — нет шаблонов")
+		return
+	end
+	local folder = workspace:FindFirstChild("AmbientAir") or Instance.new("Folder")
+	folder.Name = "AmbientAir"
+	folder.Parent = workspace
+	for _, c in ipairs(folder:GetChildren()) do c:Destroy() end
+
+	-- маршруты: главная полоса (x≈0) и военная ВПП (BX-120=-2520, вдоль Z)
+	local circuits = {
+		{ name = "MainRW", x = MAIN.x, z0 = -900, z1 = 900, yCruise = 180, top = MAIN.top },
+		{ name = "MainRW2", x = MAIN.x - 40, z0 = 900, z1 = -900, yCruise = 210, top = MAIN.top },
+		{ name = "MilRW", x = -2520, z0 = -2680, z1 = -1800, yCruise = 160, top = 4.5 },
+		{ name = "MilRW2", x = -2520, z0 = -1800, z1 = -2680, yCruise = 190, top = 4.5 },
+	}
+
+	local function makeGhost(tmpl)
+		local plane = tmpl:Clone()
+		plane.Name = "Ambient_" .. tmpl.Name
+		plane:SetAttribute("IsBot", true)
+		plane:SetAttribute("FCBot", true)
+		plane:SetAttribute("IsAmbient", true)
+		plane:SetAttribute("State", "В ВОЗДУХЕ")
+		plane:SetAttribute("EngineOn", true)
+		plane:SetAttribute("Passengers", 0)
+		plane:SetAttribute("Capacity", 0)
+		local root = plane:FindFirstChild("Root")
+		if root then plane.PrimaryPart = root end
+		for _, d in ipairs(plane:GetDescendants()) do
+			if d:IsA("Seat") or d:IsA("VehicleSeat") or d:IsA("ProximityPrompt")
+				or d:IsA("Sound") or d:IsA("LuaSourceContainer") or d:IsA("Humanoid") then
+				d:Destroy()
+			elseif d:IsA("BasePart") then
+				d.Anchored = true
+				d.CanCollide = false
+				d.CanTouch = false
+				d.CastShadow = false
+				d.CanQuery = (d.Name == "Root" or d.Name == "Core")
+			end
+		end
+		return plane
+	end
+
+	local function flyCircuit(plane, circ, lane)
+		local dir = circ.z1 >= circ.z0 and 1 or -1
+		local zA, zB = circ.z0, circ.z1
+		local x = circ.x + (lane or 0)
+		local gy0 = ground(x, zA, circ.top)
+		local gy1 = ground(x, zB, circ.top)
+		-- стоянка у порога → разбег → набор → крейсер → снижение → посадка → руление
+		local pts = {
+			{ x = x + 90, y = gy0 + 2, z = zA - dir * 40 },
+			{ x = x, y = gy0 + 2, z = zA },
+			{ x = x, y = gy0 + 2, z = zA + dir * 180 }, -- отрыв
+			{ x = x, y = circ.yCruise, z = zA + dir * 500 },
+			{ x = x + lane * 30, y = circ.yCruise + 20, z = (zA + zB) / 2 },
+			{ x = x, y = circ.yCruise, z = zB - dir * 500 },
+			{ x = x, y = gy1 + 2, z = zB - dir * 160 }, -- глиссада
+			{ x = x, y = gy1 + 2, z = zB },
+			{ x = x + 70, y = gy1 + 2, z = zB + dir * 30 },
+		}
+		local speed = rng:NextNumber(110, 160)
+		while plane.Parent do
+			for i = 1, #pts - 1 do
+				if not plane.Parent then return end
+				local a, b = pts[i], pts[i + 1]
+				local dist = math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2 + (b.z - a.z) ^ 2)
+				local steps = math.max(8, math.ceil(dist / (speed * CFG.POSE_STEP)))
+				local airborne = (a.y + b.y) * 0.5 > circ.top + 20
+				plane:SetAttribute("State", airborne and "В ВОЗДУХЕ" or "НА ЗЕМЛЕ")
+				plane:SetAttribute("EngineOn", true)
+				for s = 0, steps do
+					if not plane.Parent then return end
+					local u = s / steps
+					local x0 = a.x + (b.x - a.x) * u
+					local y0 = a.y + (b.y - a.y) * u
+					local z0 = a.z + (b.z - a.z) * u
+					local look = Vector3.new(b.x - a.x, (b.y - a.y) * 0.35, b.z - a.z)
+					if look.Magnitude < 0.1 then look = Vector3.new(0, 0, dir) end
+					plane:PivotTo(CFrame.lookAt(Vector3.new(x0, y0, z0), Vector3.new(x0, y0, z0) + look.Unit))
+					plane:SetAttribute("Speed", speed)
+					plane:SetAttribute("Altitude", math.max(0, y0 - circ.top))
+					task.wait(CFG.POSE_STEP)
+				end
+			end
+			-- пауза на перроне, потом круг заново
+			plane:SetAttribute("EngineOn", false)
+			plane:SetAttribute("State", "НА ЗЕМЛЕ")
+			task.wait(rng:NextNumber(4, 10))
+			plane:SetAttribute("EngineOn", true)
+		end
+	end
+
+	local n = math.min(4, #templates)
+	for i = 1, n do
+		local circ = circuits[((i - 1) % #circuits) + 1]
+		local tmpl = templates[((i - 1) % #templates) + 1]
+		local plane = makeGhost(tmpl)
+		plane.Parent = folder
+		local lane = (i % 3) - 1
+		task.spawn(function()
+			local ok, err = pcall(flyCircuit, plane, circ, lane * 12)
+			if not ok then warn("BotPilots: ambient: " .. tostring(err)) end
+		end)
+		task.wait(0.4)
+	end
+	print(("BotPilots: ambient air %d самолётов (ВПП + база)"):format(n))
+end
+
 ---------------------------------------------------------------- СТАРТ
 print(("BotPilots: моделей самолётов %d, стоянок %d + %d"):format(#templates, #mainSpots, #isleSpots))
 while not lobbyDone do task.wait(0.2) end
@@ -1311,6 +1452,7 @@ for _ = 1, wanted() do
 	add()
 	task.wait(0.15)
 end
+task.spawn(startAmbientAir)
 while true do
 	publish()
 	local active, last = 0, nil
