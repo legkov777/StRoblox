@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v145"
+	vl.Text = "v146"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -900,10 +900,10 @@ corner(Wg.callBtn, 12)
 label(Wg.callCard, {
 	Position = UDim2.new(0, 14, 0, 94), Size = UDim2.new(1, -28, 0, 18),
 	Font = Enum.Font.Gotham, TextSize = 13, TextColor3 = C.dim,
-	TextXAlignment = Enum.TextXAlignment.Center, Text = "Ты пилот. Neon-пады у Spawn — отдельно", ZIndex = 71,
+	TextXAlignment = Enum.TextXAlignment.Center, Text = "Выбери самолёт и взлетай", ZIndex = 71,
 })
 Wg.callGrip = make("TextButton", {
-	Text = "⋮⋮", Font = Enum.Font.GothamBlack, TextSize = 16, TextColor3 = C.cyan,
+	Text = "=", Font = Enum.Font.GothamBlack, TextSize = 16, TextColor3 = C.cyan,
 	BackgroundColor3 = C.bg, BackgroundTransparency = 0.15, AutoButtonColor = false,
 	Size = UDim2.fromOffset(40, 28), Position = UDim2.new(1, -50, 0, 8), ZIndex = 72,
 }, Wg.callCard)

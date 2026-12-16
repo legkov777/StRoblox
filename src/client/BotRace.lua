@@ -42,10 +42,20 @@ bar.Text = "ГОНКА СПАСАТЕЛЕЙ"
 bar.AutoButtonColor = true
 
 local touch = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
-local ROWS = 8
-local panel = box("Frame", UDim2.fromOffset(200, 26 + ROWS * 16),
-	touch and UDim2.new(0.5, -100, 0, 36) or UDim2.new(0, 12, 0, 300))
-panel.Visible = false -- по умолчанию скрыт; открывается тапом по полоске
+-- Список «В ИГРЕ»: игроки и пилоты-боты вместе. Встроенный список Roblox показывает только живых людей,
+-- FlyCrashClient его прячет. Виден в лобби и пешком; в самолёте и ангаре открывается тапом по верхней полоске.
+local ROWS = 10
+local listGui = Instance.new("ScreenGui")
+listGui.Name = "PilotList"
+listGui.ResetOnSpawn = false
+listGui.IgnoreGuiInset = true
+listGui.DisplayOrder = 26
+listGui.Parent = player:WaitForChild("PlayerGui")
+local panel = box("Frame", UDim2.fromOffset(230, 34 + ROWS * 20), UDim2.new(1, -12, 0, 96))
+panel.AnchorPoint = Vector2.new(1, 0)
+panel.Visible = false
+panel.Parent = listGui
+local punchShown = false -- на телефоне список уступает место кнопке «УДАР»
 local rows = {}
 local function label(y, h, size, text)
 	local l = Instance.new("TextLabel")
@@ -58,15 +68,41 @@ local function label(y, h, size, text)
 	l.Parent = panel
 	return l
 end
-label(4, 16, 12, "КТО БОЛЬШЕ СПАС").TextColor3 = YELLOW
+local head = label(6, 18, 14, "В ИГРЕ")
+head.TextColor3 = YELLOW
+local headR = label(6, 18, 11, "спасено")
+headR.TextXAlignment = Enum.TextXAlignment.Right
 for i = 1, ROWS do
-	local name = label(6 + i * 16, 15, 12, "")
-	name.Size = UDim2.new(1, -52, 0, 15)
-	local val = label(6 + i * 16, 15, 12, "")
+	local name = label(8 + i * 20, 19, 14, "")
+	name.Size = UDim2.new(1, -56, 0, 19)
+	local val = label(8 + i * 20, 19, 14, "")
 	val.TextXAlignment = Enum.TextXAlignment.Right
 	rows[i] = { name, val }
 end
-bar.Activated:Connect(function() panel.Visible = not panel.Visible end)
+local forced, autoWas = nil, nil
+local function listView()
+	local c = player.Character
+	local h = c and c:FindFirstChildOfClass("Humanoid")
+	local cam = workspace.CurrentCamera
+	local onFoot = h ~= nil and h.SeatPart == nil and cam ~= nil and cam.CameraType ~= Enum.CameraType.Scriptable
+	local auto = player:GetAttribute("FCInLobby") == true or onFoot
+	if auto ~= autoWas then
+		autoWas, forced = auto, nil
+	end
+	local on = auto
+	if forced ~= nil then on = forced end
+	panel.Visible = on and not (touch and punchShown)
+end
+bar.Activated:Connect(function()
+	forced = not panel.Visible
+	listView()
+end)
+task.spawn(function()
+	while true do
+		listView()
+		task.wait(0.3)
+	end
+end)
 
 -- зомби: справа сверху, не над ангаром
 local zBtn = box("TextButton", UDim2.fromOffset(132, 28), UDim2.new(0.5, 50, 0, 4))
@@ -103,9 +139,11 @@ local status, sayUntil = "ГОНКА СПАСАТЕЛЕЙ", 0
 local function render()
 	local list = string.split(Net:GetAttribute("BotRace") or "", "\n")
 	for i = 1, ROWS do rows[i][1].Text, rows[i][2].Text = "", "" end
+	local count = 0
 	for i, line in ipairs(list) do
 		local f = string.split(line, "\t")
 		if #f == 3 then
+			count = count + 1
 			local me = f[3] == tostring(player.UserId)
 			if me then status = "Ты на " .. i .. " месте, спасено: " .. f[2] end
 			if rows[i] then
@@ -116,6 +154,8 @@ local function render()
 			end
 		end
 	end
+	head.Text = count > 0 and ("В ИГРЕ: " .. count) or "В ИГРЕ"
+	panel.Size = UDim2.fromOffset(230, 34 + math.max(1, math.min(count, ROWS)) * 20)
 	if os.clock() > sayUntil then bar.Text = status end
 end
 Net:GetAttributeChangedSignal("BotRace"):Connect(render)
@@ -229,6 +269,7 @@ task.spawn(function()
 		task.wait(0.2)
 		local h, r = fighter()
 		btn.Visible = h ~= nil and nearZombie(r, 30)
+		punchShown = btn.Visible
 	end
 end)
 
@@ -329,6 +370,17 @@ task.spawn(function()
 	stack.SortOrder, stack.HorizontalAlignment = Enum.SortOrder.LayoutOrder, Enum.HorizontalAlignment.Center
 	stack.Padding = UDim.new(0, 3)
 	stack.Parent = log
+
+	-- на большом экране сверху слева деньги и табличка «Система»: окно чата — ниже, посередине
+	if not touch then
+		local window = TextChatService:FindFirstChildOfClass("ChatWindowConfiguration")
+		if window then
+			pcall(function()
+				window.VerticalAlignment = Enum.VerticalAlignment.Center
+				window.HeightScale = 0.8
+			end)
+		end
+	end
 
 	local canChat = false
 	task.spawn(function()

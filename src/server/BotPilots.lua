@@ -2002,6 +2002,14 @@ task.spawn(function()
 		{ "Я сегодня первый в гонке!", "Это ненадолго!" },
 		{ "Какой самолёт самый быстрый?", "Реактивный! Но сажать его трудно" },
 		{ "Красиво сверху!", "Ага, город как игрушечный" },
+		{ "Я сейчас петлю сделаю!", "Только не над аэропортом!" },
+		{ "Кто-нибудь видел гусей?", "Да, чуть в мотор не залетели" },
+		{ "Пассажиры сегодня шумные", "Зато живые!" },
+		{ "Коплю на большой самолёт", "А мне маленький нравится, он шустрый" },
+		{ "Сел ровно, как по линейке!", "Видел, красиво!" },
+		{ "Следите за скоростью, а то упадёте", "Есть, капитан!" },
+		{ "Маяк на острове ночью классный", "Ага, его издалека видно" },
+		{ "Орда идёт!", "Взлетаем, взлетаем!" },
 		{ "{p}, ты как там?" },
 		{ "{p}, летишь с нами?" },
 		{ "{p}, догоняй!" },
@@ -2127,11 +2135,15 @@ task.spawn(function()
 		if intent then answer(p, intent, " ", "ru") end
 	end)
 
+	local deck = {} -- пока не прозвучат все разговоры, ни один не повторяется
 	while true do
-		task.wait(rng:NextNumber(45, 80))
+		task.wait(rng:NextNumber(80, 150))
 		local list, people = ready(), Players:GetPlayers()
 		if #list > 1 and #people > 0 and #people < 4 and os.clock() - lastHuman > 25 then
-			local t, p = choose(TALK, "talk"), pick(people)
+			if #deck == 0 then
+				for _, t in ipairs(TALK) do table.insert(deck, t) end
+			end
+			local t, p = table.remove(deck, rng:NextInteger(1, #deck)), pick(people)
 			local a = rng:NextInteger(1, #list)
 			speak(list[a], t[1], p)
 			if t[2] then
