@@ -2,6 +2,10 @@
 -- Довёз до их остановки и остановился — выходят и платят.
 -- На маршрутке иногда садится преступник, и за ней едет полиция.
 
+-- Остановки выключены: стояли не там, где надо. Вернуть — поставить true (и поправить точки в SPECS).
+local ENABLED = false
+if not ENABLED then return end
+
 local ServerStorage = game:GetService("ServerStorage")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Debris = game:GetService("Debris")

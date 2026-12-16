@@ -1918,11 +1918,11 @@ do
 		end
 		m:SetAttribute("FCCategory", carLabel)
 		m:SetAttribute("FCTaxi", routeBus and "route" or (taxiCab and "cab" or nil))
-		m:SetAttribute("FCDescription", routeBus and "Маршрутка. Жёлтые остановки в городе: стой — люди сядут, довези до их остановки."
+		m:SetAttribute("FCDescription", routeBus and "Маршрутка. Катайся по городу и дави зомби. S / LT — тормоз и задний ход, A — выйти."
 			or ((tank and string.find(lnCar, "btr", 1, true)) and "БТР. Едет как машина. Правый стик крутит только башню. На планшете вверх — дуло вверх. Выстрел — кнопка ОГОНЬ или правый курок."
 			or (tank and "Танк. Едет как машина. Правый стик крутит башню вместе со стволом. На планшете вверх — дуло вверх, вниз — вниз. Выстрел — кнопка ОГОНЬ или правый курок."
 			or (string.find(lnCar, "btr", 1, true) and "Бронетранспортёр. Стоит на военной базе: угони из-под зомби."
-			or (taxiCab and "Такси. Подъедь к жёлтой остановке и стой — пассажиры сядут и заплатят на своей."
+			or (taxiCab and "Такси. Катайся по городу и дави зомби. S / LT — тормоз и задний ход, A — выйти."
 			or "Давит зомби. S / LT — тормоз и задний ход. LB — мигалка, A — выйти.")))))
 		m:SetAttribute("FCTopSpeed", topSpeed)
 		m:SetAttribute("FCEngines", "1 × V8 twin-turbo")
@@ -5565,6 +5565,11 @@ api.OnInvoke = function(action, id, a, b)
 		if not p then return false end
 		if a then addZombieKills(p, 1) end
 		addMoney(p, a and CFG.ZOMBIE_REWARD or CFG.ZOMBIE_HIT_REWARD, a and "Зомби убит" or "Удар")
+		return true
+	elseif action == "coins" then -- подобрал монеты, выпавшие из прохожего
+		local p = Players:GetPlayerByUserId(id)
+		local sum = math.clamp(math.floor(tonumber(a) or 0), 0, 100)
+		if p and sum > 0 then addMoney(p, sum, "Монеты") end
 		return true
 	elseif action == "wreck" then
 		wreckBot(a, b)

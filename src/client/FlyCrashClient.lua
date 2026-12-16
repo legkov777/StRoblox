@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v146"
+	vl.Text = "v147"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -3561,7 +3561,7 @@ RunService.RenderStepped:Connect(function(dt)
 			elseif pax > 0 then
 				Wg.goalL.Text = where ~= "" and ("Вези на остановку «" .. where .. "» и остановись.") or "Вези пассажиров до их остановки и остановись."
 			else
-				Wg.goalL.Text = "Жёлтые остановки на улицах. Подъедь и стой — люди сядут."
+				Wg.goalL.Text = "Катайся по городу и дави зомби — за них платят."
 			end
 		elseif dist < 900 then
 			Wg.goalL.Text = pax > 0 and "Ты в убежище! Сядь и остановись — пассажиры выйдут и заплатят." or "Ты в убежище. Лети обратно в аэропорт за новыми пассажирами."
@@ -4018,7 +4018,7 @@ RunService.RenderStepped:Connect(function(dt)
 		if tankTurret then
 			local tx, ty = 0, 0
 			if math.abs(lookX) > 0.18 then tx = lookX end
-			if math.abs(lookY) > 0.18 then ty = lookY end
+			if math.abs(lookY) > 0.18 then ty = -lookY end -- стик от себя — дуло вверх, на себя — вниз
 			if Wg.touchLookHeld then
 				tx, ty = Wg.touchLookX or 0, -(Wg.touchLookY or 0)
 			end

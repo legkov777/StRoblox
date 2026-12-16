@@ -22,6 +22,9 @@ local CFG = {
 	PUNCH_HITS = 2,            -- со скольких ударов игрока зомби умирает
 	PUNCH_RANGE = 10,          -- с какого расстояния достаёт удар
 	PUNCH_COOLDOWN = 0.4,      -- не чаще одного удара за столько секунд
+	CIV_COINS = { 2, 4 },      -- сколько монет выпадает из прохожего с первого и второго удара
+	COIN_VALUE = 2,            -- сколько денег в монете
+	CIV_WALLET = 40,           -- через сколько секунд у прохожего снова есть деньги
 	PUNCH_STUN = 0.9,          -- сколько секунд зомби приходит в себя после удара
 	ZOMBIE_RESPAWN = 8,
 	CIV_RESPAWN = 5,
@@ -441,7 +444,98 @@ local function punchTarget(root)
 			end
 		end
 	end
+	if best then return best end -- зомби рядом важнее: по своим случайно не попадёшь
+	for _, c in ipairs(civFolder:GetChildren()) do
+		local h = c:FindFirstChildOfClass("Humanoid")
+		local r = rootOf(c)
+		if h and r and h.Health > 0 then
+			local to = r.Position - root.Position
+			local d = to.Magnitude
+			if d < CFG.PUNCH_RANGE and to:Dot(root.CFrame.LookVector) > 0 and (not best or d < bestScore) then
+				best, bestScore = { m = c, hum = h, root = r, civ = true }, d
+			end
+		end
+	end
 	return best
+end
+
+-- монеты из прохожего: падают на землю, подбирает тот, кто подошёл
+local coinFolder = Instance.new("Folder")
+coinFolder.Name = "FlyCrashDebris" -- под этим именем сканеры карты их пропускают
+coinFolder.Parent = workspace
+local function dropCoins(pos, count)
+	local coins = {}
+	for i = 1, count do
+		local c = Instance.new("Part")
+		c.Name = "Coin"
+		c.Shape = Enum.PartType.Cylinder
+		c.Size = Vector3.new(0.3, 1.5, 1.5)
+		c.Color = Color3.fromRGB(255, 205, 50)
+		c.Material = Enum.Material.Neon
+		c.CanTouch, c.CanQuery = false, false
+		local a = math.random() * math.pi * 2
+		c.CFrame = CFrame.new(pos + Vector3.new(math.cos(a), 2, math.sin(a))) * CFrame.Angles(0, a, math.rad(90))
+		c.AssemblyLinearVelocity = Vector3.new(math.cos(a) * 9, 26, math.sin(a) * 9)
+		c.Parent = coinFolder
+		coins[i] = c
+	end
+	task.spawn(function()
+		task.wait(1) -- пусть сначала видно, как они сыплются
+		for i = 1, count do -- дальше просто лежат: самолёты и лучи их не замечают
+			coins[i].Anchored = true
+			coins[i].CanCollide = false
+		end
+		local t0 = os.clock()
+		while os.clock() - t0 < 20 do
+			local left = 0
+			for _, p in ipairs(Players:GetPlayers()) do
+				local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+				local got = 0
+				for i = 1, count do
+					local c = coins[i]
+					if r and c and c.Parent and (c.Position - r.Position).Magnitude < 7 then
+						c:Destroy()
+						got += 1
+					end
+				end
+				if got > 0 and api then
+					pcall(function() api:Invoke("coins", p.UserId, got * CFG.COIN_VALUE) end)
+				end
+			end
+			for i = 1, count do
+				if coins[i].Parent then left += 1 end
+			end
+			if left == 0 then return end
+			task.wait(0.15)
+		end
+		for i = 1, count do coins[i]:Destroy() end
+	end)
+end
+
+-- прохожий не погибает: падает, роняет монеты, встаёт и убегает
+local function punchCivilian(c, from, now)
+	if now > (c.m:GetAttribute("WalletAt") or 0) then
+		c.m:SetAttribute("PunchHits", 0)
+		c.m:SetAttribute("WalletAt", now + CFG.CIV_WALLET)
+	end
+	local hits = (c.m:GetAttribute("PunchHits") or 0) + 1
+	c.m:SetAttribute("PunchHits", hits)
+	local down = hits >= 2 and 3 or 1.5
+	c.m:SetAttribute("StunUntil", now + down)
+	c.m:SetAttribute("FearFrom", from.Position)
+	c.m:SetAttribute("FearUntil", now + down + 6)
+	local away = Vector3.new(c.root.Position.X - from.Position.X, 0, c.root.Position.Z - from.Position.Z)
+	away = away.Magnitude > 0.1 and away.Unit or from.CFrame.LookVector
+	c.hum.PlatformStand = true
+	pcall(function() c.root.AssemblyLinearVelocity = away * 24 + Vector3.new(0, 18, 0) end)
+	task.delay(down, function()
+		if c.m.Parent and c.hum.Health > 0 and os.clock() >= (c.m:GetAttribute("StunUntil") or 0) - 0.05 then
+			c.hum.PlatformStand = false
+			pcall(function() c.hum:ChangeState(Enum.HumanoidStateType.GettingUp) end)
+		end
+	end)
+	local n = CFG.CIV_COINS[hits]
+	if n then dropCoins(c.root.Position, n) end
 end
 
 punchEvent.OnServerEvent:Connect(function(player)
@@ -454,6 +548,10 @@ punchEvent.OnServerEvent:Connect(function(player)
 	if not (h and r and h.Health > 0) or h.SeatPart or player:GetAttribute("FCInLobby") == true then return end
 	local z = punchTarget(r)
 	if not z then return end
+	if z.civ then
+		punchCivilian(z, r, now)
+		return
+	end
 
 	local hits = (z.m:GetAttribute("PunchHits") or 0) + 1
 	local dead = hits >= CFG.PUNCH_HITS
@@ -551,6 +649,19 @@ local function civBrain(m, hum, root, area)
 	while m.Parent and hum.Health > 0 do
 		local now = os.clock()
 		local pos = root.Position
+		if now < (m:GetAttribute("StunUntil") or 0) then -- сбит с ног
+			task.wait(0.2)
+			continue
+		end
+		local fear = m:GetAttribute("FearFrom")
+		if fear and now < (m:GetAttribute("FearUntil") or 0) then -- убегает от обидчика
+			local away = Vector3.new(pos.X - fear.X, 0, pos.Z - fear.Z)
+			if away.Magnitude < 0.1 then away = Vector3.new(1, 0, 0) end
+			hum.WalkSpeed = CFG.CIV_RUN
+			hum:MoveTo(pos + away.Unit * 40)
+			task.wait(0.4)
+			continue
+		end
 		-- ищем ближайший самолёт со свободными местами
 		local best, bestD = nil, CFG.BOARD_SEARCH
 		if api then

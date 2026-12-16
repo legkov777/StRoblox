@@ -201,7 +201,7 @@ task.spawn(function()
 	end
 end)
 
----------------------------------------------------------------- УДАР ПО ЗОМБИ
+---------------------------------------------------------------- УДАР ПО ЗОМБИ И ПРОХОЖИМ
 -- Левая кнопка мыши, R2 на геймпаде или кнопка «УДАР» на экране. Попадание и очки считает сервер.
 task.spawn(function()
 	local punchEvent = Net:WaitForChild("ZombiePunch", 120)
@@ -225,8 +225,8 @@ task.spawn(function()
 		local r = c and c:FindFirstChild("HumanoidRootPart")
 		if h and r and h.Health > 0 and not h.SeatPart and player:GetAttribute("FCInLobby") ~= true then return h, r end
 	end
-	local function nearZombie(r, dist)
-		local zf = workspace:FindFirstChild("ZombiesLive")
+	local function nearAny(folderName, r, dist)
+		local zf = workspace:FindFirstChild(folderName)
 		for _, z in ipairs(zf and zf:GetChildren() or {}) do
 			local h = z:FindFirstChildOfClass("Humanoid")
 			local zr = z:FindFirstChild("HumanoidRootPart") or z:FindFirstChild("Torso")
@@ -235,11 +235,13 @@ task.spawn(function()
 		return false
 	end
 
+	local function canPunch(r) return nearAny("ZombiesLive", r, 30) or nearAny("Civilians", r, 13) end
+
 	local track, trackFor
 	local last = 0
 	local function punch()
 		local h, r = fighter()
-		if not h or os.clock() - last < 0.45 or not nearZombie(r, 30) then return end
+		if not h or os.clock() - last < 0.45 or not canPunch(r) then return end
 		last = os.clock()
 		if trackFor ~= h then
 			trackFor, track = h, nil
@@ -268,7 +270,7 @@ task.spawn(function()
 	while true do
 		task.wait(0.2)
 		local h, r = fighter()
-		btn.Visible = h ~= nil and nearZombie(r, 30)
+		btn.Visible = h ~= nil and canPunch(r)
 		punchShown = btn.Visible
 	end
 end)
