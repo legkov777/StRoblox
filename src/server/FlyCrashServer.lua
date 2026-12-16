@@ -972,7 +972,10 @@ do
 	local function prepFlyingCar(m)
 		-- MeshPart-гиперкары ломаются на полном prepPlane — мягкий паспорт + кресло
 		for _, d in ipairs(m:GetDescendants()) do
-			if d:IsA("LuaSourceContainer") or d:IsA("BodyMover") or d:IsA("ProximityPrompt") or d:IsA("ClickDetector") or d:IsA("Humanoid") then
+			-- сварку тоже убираем: скрипт башни БТР успевает на старте намертво приварить её к корпусу,
+			-- и поворот башни не работал. Все детали и так закреплены и двигаются вместе с моделью.
+			if d:IsA("LuaSourceContainer") or d:IsA("BodyMover") or d:IsA("ProximityPrompt") or d:IsA("ClickDetector") or d:IsA("Humanoid")
+				or d:IsA("JointInstance") or d:IsA("WeldConstraint") or d:IsA("Constraint") or d:IsA("NoCollisionConstraint") then
 				d:Destroy()
 			elseif d:IsA("BasePart") then
 				d.Anchored = true
@@ -7083,131 +7086,184 @@ task.spawn(function()
 	else
 		print("FlyCrash: на военной базе стоит техника: " .. parkedN)
 	end
-	-- танк-патруль: плавно едет за нарушителями (не телепортами)
-	task.spawn(function()
-		local function pickChaseTank()
-			local btr, car, tank = nil, nil, nil
-			for _, m in ipairs(folder:GetChildren()) do
-				if m:IsA("Model") and m:GetAttribute("FCWrecked") ~= true then
-					local n = string.lower(m.Name)
-					if string.find(n, "btr", 1, true) then
-						btr = btr or m
-					elseif string.find(n, "truck", 1, true) or string.find(n, "car", 1, true)
-						or string.find(n, "politie", 1, true) or string.find(n, "police", 1, true) then
-						car = car or m
-					elseif string.find(n, "tank", 1, true) or string.find(n, "танк", 1, true) or string.find(n, "bradley", 1, true) then
-						tank = tank or m
-					end
+	-- патруль базы: БТР ездит по кругу, заметив пешего нарушителя — не спеша едет за ним.
+	-- Нарочно слабый: медленнее бегущего игрока, бьёт редко, сам отстаёт, технику игрока не трогает.
+	local PATROL = {
+		SPEED = 15, CHASE = 17,      -- по кругу / в погоне (игрок идёт 26, бежит 46)
+		SEE = 110, LOSE = 170,       -- с какого расстояния замечает и теряет
+		HIT_DIST = 24, HIT = 5, HIT_EVERY = 2, -- урон 5 раз в 2 секунды: было 14 почти каждую секунду
+		CHASE_TIME = 15, REST = 20,  -- столько гонится, потом столько не обращает внимания
+	}
+	-- круг по дорогам базы в обход зданий, башни и стоянки танков
+	local ROUTE = {}
+	for _, p in ipairs({ { 160, 330 }, { 160, 135 }, { 205, 120 }, { 205, 50 }, { 172, -10 }, { 160, -120 }, { 392, -120 }, { 392, 330 } }) do
+		table.insert(ROUTE, Vector3.new(BX + p[1], 0, BZ + p[2]))
+	end
+	local solid = RaycastParams.new()
+	solid.FilterType = Enum.RaycastFilterType.Include
+	solid.FilterDescendantsInstances = milBase and { workspace.Terrain, milBase } or { workspace.Terrain }
+	solid.RespectCanCollide = true
+	solid.IgnoreWater = true
+
+	local function pickPatrol()
+		local btr, other = nil, nil
+		for _, m in ipairs(folder:GetChildren()) do
+			if m:IsA("Model") and m.PrimaryPart and m:GetAttribute("FCWrecked") ~= true and m:GetAttribute("FCBlown") ~= true then
+				local n = string.lower(m.Name)
+				if string.find(n, "btr", 1, true) then
+					btr = btr or m
+				elseif string.find(n, "tank", 1, true) or string.find(n, "military car", 1, true) then
+					other = other or m
 				end
 			end
-			return btr or car or tank
 		end
-		local tank = pickChaseTank()
-		if not tank then
-			warn("FlyCrash: нет танка для патруля на базе")
-			return
-		end
-		tank:SetAttribute("FCChaseTank", true)
-		tank:SetAttribute("FCTank", true)
-		tank:SetAttribute("Hull", tank:GetAttribute("Hull") or 100)
-		-- Патруль никогда не ездил: ToOrientation возвращает три числа, четвёртого (homeYaw) не было,
-		-- и скрипт падал каждый кадр. Ошибку исправил, а сам патруль пока выключен: он давит игрока.
-		local PATROL_ON = false
-		if not PATROL_ON then return end
-		local home = tank:GetPivot()
-		local _, homeYaw = home:ToOrientation()
-		local yaw = homeYaw
-		local pos = home.Position
-		local speed = 0
-		local bottomOff = pos.Y - visibleBottom(tank)
-		local lastHit = 0
-		print("FlyCrash: патрульный танк — " .. tank.Name)
-		local function groundYAt(x, z)
-			local hit = workspace:Raycast(Vector3.new(x, 80, z), Vector3.new(0, -160, 0), groundParams)
-			return hit and hit.Position.Y or (home.Position.Y - bottomOff)
-		end
-		local function nearestIntruder()
-			local best, bestD = nil, 240
-			local tp = pos
-			for _, plr in ipairs(Players:GetPlayers()) do
-				local ch = plr.Character
-				local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
-				local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-				if hrp and hum and hum.Health > 0 then
-					local p = hrp.Position
-					if math.abs(p.X - BX) < 480 and p.Z > BZ - 900 and p.Z < BZ + 860 then
-						local seat = hum.SeatPart
-						local inPark = seat and seat:IsDescendantOf(folder)
-						if not inPark then
-							local d = (Vector3.new(p.X, 0, p.Z) - Vector3.new(tp.X, 0, tp.Z)).Magnitude
-							if d < bestD then best, bestD = hrp, d end
-						end
-					end
+		return btr or other
+	end
+	local function onFoot(near, dist)
+		local best, bd = nil, dist
+		for _, plr in ipairs(Players:GetPlayers()) do
+			local ch = plr.Character
+			local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+			local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+			if hrp and hum and hum.Health > 0 and not hum.SeatPart and plr:GetAttribute("FCInLobby") ~= true then
+				local p = hrp.Position
+				if math.abs(p.X - BX) < 416 and p.Z > BZ - 856 and p.Z < BZ + 796 and p.Y < near.Y + 30 then
+					local d = Vector3.new(p.X - near.X, 0, p.Z - near.Z).Magnitude
+					if d < bd then best, bd = plr, d end
 				end
 			end
-			return best, bestD
 		end
-		local function angDiff(a, b)
-			local d = (b - a + math.pi) % (math.pi * 2) - math.pi
-			return d
+		return best, bd
+	end
+	local function anyoneNear()
+		for _, plr in ipairs(Players:GetPlayers()) do
+			local hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+			if hrp and Vector3.new(hrp.Position.X - BX, 0, hrp.Position.Z - BZ).Magnitude < 1600 then return true end
 		end
-		local route = {
-			Vector3.new(BX + 160, 0, BZ + 500),
-			Vector3.new(BX + 160, 0, BZ - 200),
-			Vector3.new(BX + 340, 0, BZ - 200),
-			Vector3.new(BX + 340, 0, BZ + 360),
-			Vector3.new(BX + 160, 0, BZ + 620),
-		}
-		local wp = 1
-		local conn
-		conn = RunService.Heartbeat:Connect(function(dt)
-			if not tank.Parent or tank:GetAttribute("FCWrecked") == true then
-				if conn then conn:Disconnect() end
-				return
+		return false
+	end
+
+	local function patrol(car)
+		car:SetAttribute("FCChaseTank", true)
+		car:SetAttribute("FCTank", true)
+		car:SetAttribute("Hull", car:GetAttribute("Hull") or 100)
+		local low = car:GetPivot().Position.Y - visibleBottom(car)
+		local half = (car:GetAttribute("FCLength") or 26) / 2
+		-- закреплён только корень, остальное приварено к нему: по сети летит одна деталь, а не сотня
+		local root = car.PrimaryPart
+		for _, d in ipairs(car:GetDescendants()) do
+			if d:IsA("BasePart") and d ~= root then
+				if d.Transparency >= 0.95 and d.Name ~= "Core" and not d:FindFirstChildWhichIsA("ProximityPrompt") then
+					d.CanCollide, d.CanQuery = false, false
+				end
+				local w = Instance.new("WeldConstraint")
+				w.Part0, w.Part1 = root, d
+				w.Parent = root
+				d.Massless = true
+				d.Anchored = false
 			end
-			dt = math.min(dt, 0.05)
-			local target, dist = nearestIntruder()
-			local goal = home.Position
-			local wantSpeed = 0
-			if target then
-				goal = target.Position
-				wantSpeed = (dist > 14) and 26 or 0
-				if dist < 30 and os.clock() - lastHit > 0.9 then
-					lastHit = os.clock()
-					local hum = target.Parent and target.Parent:FindFirstChildOfClass("Humanoid")
-					if hum then hum:TakeDamage(14) end
+		end
+		root.Anchored = true
+		local wp, pos, speed = 2, ROUTE[1], 0
+		local function floorY(p, y)
+			local hit = workspace:Raycast(Vector3.new(p.X, y, p.Z), Vector3.new(0, -60, 0), solid)
+			return hit and hit.Position.Y
+		end
+		pos = Vector3.new(pos.X, (floorY(pos, 30) or 4.5) + low + 0.05, pos.Z)
+		local d0 = ROUTE[2] - ROUTE[1]
+		local yaw = math.atan2(-d0.X, -d0.Z)
+		car:PivotTo(CFrame.new(pos) * CFrame.Angles(0, yaw, 0))
+		print("FlyCrash: патруль базы — " .. car.Name)
+		local prey, since, restTill, lastHit, stuck = nil, 0, 0, 0, 0
+		while car.Parent == folder and car:GetAttribute("FCWrecked") ~= true do
+			local dt = math.min(RunService.Heartbeat:Wait(), 0.1)
+			if not anyoneNear() then
+				prey = nil
+				task.wait(1)
+				continue
+			end
+			local now = os.clock()
+			-- кого видим
+			if Net:GetAttribute("EnemyMode") == "off" or now < restTill then
+				prey = nil
+			elseif prey then
+				local who = onFoot(pos, PATROL.LOSE)
+				if who ~= prey or now - since > PATROL.CHASE_TIME then
+					prey = nil
+					restTill = now + PATROL.REST
 				end
 			else
-				local mark = route[wp]
-				goal = Vector3.new(mark.X, pos.Y, mark.Z)
-				wantSpeed = 20
-				local left = (Vector3.new(mark.X, 0, mark.Z) - Vector3.new(pos.X, 0, pos.Z)).Magnitude
-				if left < 16 then wp = wp % #route + 1 end
-			end
-			local flat = Vector3.new(goal.X - pos.X, 0, goal.Z - pos.Z)
-			if flat.Magnitude > 0.4 then
-				local dir = flat.Unit
-				local wantYaw = math.atan2(-dir.X, -dir.Z)
-				local dy = angDiff(yaw, wantYaw)
-				local turn = math.clamp(dy, -1.6 * dt, 1.6 * dt)
-				-- на месте крутится медленнее, на ходу — быстрее
-				local turnMul = (math.abs(speed) > 2) and 1.35 or 0.85
-				yaw += turn * turnMul
-				-- не едет боком: пока нос не развернут — режем газ
-				if math.abs(dy) > 0.55 then
-					wantSpeed *= 0.25
+				prey = onFoot(pos, PATROL.SEE)
+				if prey then
+					since = now
+					HangarEvent:FireClient(prey, "toast", "Патруль тебя заметил! Беги или садись в технику")
 				end
-			elseif not target then
-				local dy = angDiff(yaw, homeYaw)
-				yaw += math.clamp(dy, -1.1 * dt, 1.1 * dt)
 			end
-			speed += (wantSpeed - speed) * math.min(1, dt * 2.4)
+			local goal, want = ROUTE[wp], PATROL.SPEED
+			if prey then
+				local hrp = prey.Character and prey.Character:FindFirstChild("HumanoidRootPart")
+				if hrp then
+					goal = hrp.Position
+					local d = Vector3.new(goal.X - pos.X, 0, goal.Z - pos.Z).Magnitude
+					want = d > half + 5 and PATROL.CHASE or 0
+					if d < PATROL.HIT_DIST and now - lastHit > PATROL.HIT_EVERY then
+						lastHit = now
+						local hum = prey.Character:FindFirstChildOfClass("Humanoid")
+						if hum then hum:TakeDamage(PATROL.HIT) end
+					end
+				end
+			elseif Vector3.new(goal.X - pos.X, 0, goal.Z - pos.Z).Magnitude < 14 then
+				wp = wp % #ROUTE + 1
+				goal = ROUTE[wp]
+			end
+			local to = Vector3.new(goal.X - pos.X, 0, goal.Z - pos.Z)
+			if to.Magnitude > 0.5 then
+				local dy = (math.atan2(-to.X, -to.Z) - yaw + math.pi) % (math.pi * 2) - math.pi
+				yaw += math.clamp(dy, -1.1 * dt, 1.1 * dt)
+				if math.abs(dy) > 0.5 then want *= 0.3 end -- сначала разворот, потом газ
+			end
 			local look = CFrame.Angles(0, yaw, 0).LookVector
-			pos = pos + look * speed * dt
-			local gy = groundYAt(pos.X, pos.Z)
-			local wantY = gy + bottomOff + 0.05
-			pos = Vector3.new(pos.X, pos.Y + (wantY - pos.Y) * math.min(1, dt * 10), pos.Z)
-			tank:PivotTo(CFrame.new(pos) * CFrame.Angles(0, yaw, 0))
-		end)
+			-- здание или стена впереди: стоим, погоню бросаем, к маршруту возвращаемся
+			local wall = want > 0 and workspace:Raycast(pos + Vector3.new(0, 4 - low, 0), look * (half + 5), solid)
+			if wall and wall.Normal.Y < 0.5 then
+				want = 0
+				speed = 0
+				stuck += dt
+				if prey then
+					prey = nil
+					restTill = now + PATROL.REST
+				elseif stuck > 5 then -- сам не выбрался: ставим на ближайшую точку круга
+					stuck = 0
+					local best, bd = 1, math.huge
+					for i, p in ipairs(ROUTE) do
+						local d = Vector3.new(p.X - pos.X, 0, p.Z - pos.Z).Magnitude
+						if d < bd then best, bd = i, d end
+					end
+					pos = Vector3.new(ROUTE[best].X, pos.Y, ROUTE[best].Z)
+					wp = best % #ROUTE + 1
+				end
+			else
+				stuck = 0
+			end
+			speed += (want - speed) * math.min(1, dt * 2)
+			pos += look * speed * dt
+			local gy = floorY(pos, pos.Y - low + 6)
+			if gy then pos = Vector3.new(pos.X, pos.Y + (gy + low + 0.05 - pos.Y) * math.min(1, dt * 8), pos.Z) end
+			car:PivotTo(CFrame.new(pos) * CFrame.Angles(0, yaw, 0))
+		end
+	end
+	task.spawn(function()
+		while true do
+			local car = pickPatrol()
+			if car then
+				local ok, err = pcall(patrol, car)
+				if not ok then
+					warn("FlyCrash: патруль базы: " .. tostring(err))
+					return
+				end
+				task.wait(60) -- угнали или подбили: новый выедет не сразу
+			end
+			task.wait(10)
+		end
 	end)
 end)
