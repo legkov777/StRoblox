@@ -194,6 +194,12 @@ local function prepPlane(model)
 		if old and old:IsA("BasePart") and old.Transparency >= 0.95 then old:Destroy() end
 	end
 
+	-- стояночный комплект Cessna (RBF — «снять перед полётом»): колодки под колёсами, грузы на тросах
+	-- под крыльями, красные заглушки. В игре самолёт всегда готов к вылету, поэтому снимаем.
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("Model") and d.Name == "RBF" then d:Destroy() end
+	end
+
 	-- 2. Габариты по видимым деталям
 	local parts, visible = {}, {}
 	for _, d in ipairs(model:GetDescendants()) do
@@ -701,6 +707,38 @@ local function prepPlane(model)
 			for _, q in ipairs(visible) do
 				if okPart(q) and q.Position.Y >= cut then tag(q, "main") end
 			end
+		end
+		-- лопасти и кок одного винта — одна группа. Иначе каждая лопасть крутится вокруг
+		-- своей середины и выглядит отдельным винтом (так было у Cessna).
+		if model:GetAttribute("FCHeli") ~= true then
+			local blades = {}
+			for _, q in ipairs(parts) do
+				if q:GetAttribute("FCProp") and not q:GetAttribute("FCPropKey") then
+					local c, s = rootCF:ToObjectSpace(q.CFrame), q.Size / 2
+					local ex = math.abs(c.RightVector.X) * s.X + math.abs(c.UpVector.X) * s.Y + math.abs(c.LookVector.X) * s.Z
+					local ey = math.abs(c.RightVector.Y) * s.X + math.abs(c.UpVector.Y) * s.Y + math.abs(c.LookVector.Y) * s.Z
+					table.insert(blades, { q = q, x = c.X, y = c.Y, z = c.Z, r = math.max(ex, ey) })
+				end
+			end
+			local nGroup = 0
+			for _, first in ipairs(blades) do
+				if not first.g then
+					nGroup += 1
+					first.g = nGroup
+					local queue = { first }
+					while #queue > 0 do
+						local a = table.remove(queue)
+						for _, b in ipairs(blades) do
+							if not b.g and math.abs(a.z - b.z) <= math.max(1.5, math.max(a.r, b.r) * 0.6)
+								and math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) <= a.r + b.r then
+								b.g = nGroup
+								table.insert(queue, b)
+							end
+						end
+					end
+				end
+			end
+			for _, b in ipairs(blades) do b.q:SetAttribute("FCPropKey", "g" .. b.g) end
 		end
 		model:SetAttribute("FCPropCount", nProp)
 	end)
@@ -3717,7 +3755,7 @@ local function seatCovered(all, seat)
 end
 
 -- свободное место рядом с машиной: слева, справа, сзади, спереди; если всё занято — на крышу
-local function stepOut(char, plane, inAir)
+local function stepOut(char, plane, inAir, seatPos)
 	local cf = plane:GetPivot()
 	local _, yaw = cf:ToOrientation()
 	local base = CFrame.new(cf.Position) * CFrame.Angles(0, yaw, 0)
@@ -3747,6 +3785,34 @@ local function stepOut(char, plane, inAir)
 	near.FilterType = Enum.RaycastFilterType.Exclude
 	near.FilterDescendantsInstances = { plane, char }
 	near.RespectCanCollide = true
+	if seatPos then -- самолёт: не за конец крыла, а на землю рядом с кабиной, где уже нет фюзеляжа, стоек и шасси
+		if inAir then -- на лету — ниже и позади хвоста, чтобы не задеть свой же самолёт
+			local p = base * Vector3.new(mid.X, 0, mid.Z + hl + 4)
+			local hit = workspace:Raycast(p, Vector3.new(0, -14, 0), ray)
+			char:PivotTo(CFrame.new(p.X, hit and hit.Position.Y + 3.4 or p.Y - 8, p.Z) * CFrame.Angles(0, yaw, 0))
+			return
+		end
+		local clear = OverlapParams.new()
+		clear.FilterType = Enum.RaycastFilterType.Exclude
+		clear.FilterDescendantsInstances = { char }
+		clear.RespectCanCollide = true
+		local seat = base:PointToObjectSpace(seatPos)
+		for off = 4, hw, 2 do
+			for _, dz in ipairs({ 0, -3, 3 }) do
+				for _, side in ipairs({ -1, 1 }) do
+					local p = base * Vector3.new(seat.X + side * off, 8, seat.Z + dz)
+					local hit = workspace:Raycast(p, Vector3.new(0, -18, 0), ray)
+					if hit and hit.Material ~= Enum.Material.Water then
+						local spot = hit.Position + Vector3.new(0, 3.4, 0)
+						if #workspace:GetPartBoundsInBox(CFrame.new(spot + Vector3.new(0, 0.4, 0)) * CFrame.Angles(0, yaw, 0), Vector3.new(3, 4.5, 3), clear) == 0 then
+							char:PivotTo(CFrame.new(spot) * CFrame.Angles(0, yaw, 0))
+							return
+						end
+					end
+				end
+			end
+		end
+	end
 	if inAir then -- выпрыгнул из летящего вертолёта: сбоку и ниже винта, а не внутри кабины
 		char:PivotTo(base * CFrame.new(mid.X - hw - 2, 0, mid.Z))
 		return
@@ -4071,8 +4137,8 @@ spawnFlight = function(owner, planeName, livery, at)
 			if f.state.onGround then f.state.throttle = 0 end
 		end
 	end)
-	-- вышел из танка, машины или вертолёта: ставим рядом, иначе игрок остаётся внутри корпуса и не может выбраться
-	if f.isCar or f.isHeli then
+	-- вышел из любой техники, в том числе из самолёта: ставим рядом, иначе игрок остаётся внутри корпуса и не может выбраться
+	do
 		for _, seat in ipairs(f.seats) do
 			local rider = seat.Occupant
 			seat:GetPropertyChangedSignal("Occupant"):Connect(function()
@@ -4084,7 +4150,9 @@ spawnFlight = function(owner, planeName, livery, at)
 				task.wait(0.1)
 				local char = left.Parent
 				if not char or not plane.Parent or left.Health <= 0 or left.SeatPart then return end
-				stepOut(char, plane, f.isHeli and not f.state.onGround)
+				-- игрока уже перенесли в другое место (лобби, возрождение): назад не тащим
+				if (char:GetPivot().Position - plane:GetPivot().Position).Magnitude > f.length + f.span + 60 then return end
+				stepOut(char, plane, not f.isCar and not f.state.onGround, not (f.isCar or f.isHeli) and seat.Position or nil)
 			end)
 		end
 	end
