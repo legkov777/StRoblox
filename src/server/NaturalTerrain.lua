@@ -73,7 +73,7 @@ M.CORRIDORS = {
 
 -- не считаем площадками: их двигают/строят отдельно
 local SKIP = { Vegetation = true, Roads = true, WorldBounds = true, Zombies = true, Birds = true, Drones = true,
-	Boats = true, Flights = true, FlyCrashDebris = true, LastFlightMap = true }
+	Boats = true, Flights = true, FlyCrashDebris = true, LastFlightMap = true, LobbyHall = true }
 
 ---------------------------------------------------------------- МАТЕМАТИКА
 local function clamp01(t) if t < 0 then return 0 elseif t > 1 then return 1 end return t end

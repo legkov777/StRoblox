@@ -411,16 +411,40 @@ local PADS = {
 local PAD_Z, PAD_W, PAD_D = -24, 30, 22
 
 local function buildHall()
+	local lobbyBots = Instance.new("Folder")
+	lobbyBots.Name = "LobbyBots"
+	lobbyBots.Parent = workspace
+	-- зал уже лежит в файле места (Workspace/LobbyHall) — берём его как есть
 	local old = workspace:FindFirstChild("LobbyHall")
-	if old then old:Destroy() end
+	if old then
+		local pads = {}
+		for i, spec in ipairs(PADS) do
+			local board = old:FindFirstChild("PadSign" .. i, true)
+			local label = board and board:FindFirstChildWhichIsA("TextLabel", true)
+			if label then
+				pads[i] = { cap = spec.cap, idle = spec.idle, center = HALL + Vector3.new(spec.x, 0, PAD_Z), label = label }
+			end
+		end
+		if #pads == #PADS then
+			print("BotPilots: зал-лобби взят из места")
+			return pads, lobbyBots
+		end
+		old:Destroy()
+	end
+	warn("BotPilots: зала нет в месте, строю его скриптом")
+	-- папка, а не модель: сборщики самолётов и машин перебирают модели в Workspace и могли бы забрать зал
+	local holder = Instance.new("Folder")
+	holder.Name = "LobbyHall"
 	local hall = Instance.new("Model")
-	hall.Name = "LobbyHall"
+	hall.Name = "Zal"
+	hall.Parent = holder
 	local rgb = Color3.fromRGB
 	local BLUE, STEEL, ORANGE, CREAM = rgb(52, 78, 122), rgb(70, 78, 98), rgb(240, 120, 40), rgb(236, 222, 196)
 	local WALL, FLOOR, DARK = rgb(104, 136, 134), rgb(112, 112, 120), rgb(34, 38, 48)
 	local M = Enum.Material
 	local function box(size, at, color, mat, rot, solid)
 		local p = Instance.new("Part")
+		p.Name = "ZalPart"
 		p.Size = size
 		p.CFrame = CFrame.new(HALL + at) * (rot or CFrame.new())
 		p.Color = color
@@ -552,7 +576,7 @@ local function buildHall()
 			if x ~= 0 or z < 0 then -- передняя средняя лампа закрывала бы вид
 				box(v(0.3, 6, 0.3), v(x, 32, z), DARK)
 				cyl(2.2, 6.5, v(x, 28.4, z), DARK, M.Metal)
-				light(cyl(0.5, 5.4, v(x, 27.1, z), rgb(255, 226, 170), M.Neon), 48, 1.5)
+				light(cyl(0.5, 5.4, v(x, 27.1, z), rgb(255, 226, 170), M.Neon), 60, 2)
 			end
 		end
 	end
@@ -584,6 +608,7 @@ local function buildHall()
 		end
 		box(v(PAD_W - 2, 0.06, PAD_D - 2), c + v(0, 0.05, 0), rgb(94, 96, 106), M.Concrete)
 		local board = box(v(17, 7, 1), v(spec.x, 8, -42.6), DARK)
+		board.Name = "PadSign" .. i
 		box(v(18, 8, 0.6), v(spec.x, 8, -43.2), rgb(58, 64, 78), M.Metal)
 		for _, s in ipairs({ -1, 1 }) do box(v(1.6, 5, 1.6), v(spec.x + s * 9.4, 8, -42.6), ORANGE, M.Metal) end
 		light(box(v(11, 0.6, 0.8), v(spec.x, 12.4, -42.2), rgb(255, 214, 140), M.Neon), 16, 1.4)
@@ -592,11 +617,21 @@ local function buildHall()
 	local logo = box(v(19, 4, 0.3), v(-20, 8, -43.8), WALL, M.Metal)
 	logo.Transparency = 1
 	sign(logo, "Last Flight", rgb(38, 56, 92), Enum.Font.GothamBlack)
+	for k = 0, 6 do -- оранжевый росчерк под названием
+		box(v(2.8, 0.45, 0.2), v(-28 + k * 2.5, 5.2 + k * k * 0.05, -43.75), ORANGE, nil, rad(0, 0, 1 + k * 3))
+	end
 
 	-- линии на полу от места старта к площадкам
 	box(v(0.7, 0.05, 28), v(0, 0.04, 1), rgb(240, 240, 240))
-	box(v(80, 0.05, 0.7), v(0, 0.04, -6), rgb(240, 240, 240))
-	for _, s in ipairs({ -1, 1 }) do box(v(0.7, 0.05, 6), v(s * 40, 0.04, -9), rgb(240, 240, 240)) end
+	box(v(0.7, 0.05, 2.6), v(0, 0.04, -11.8), rgb(240, 240, 240))
+	for _, s in ipairs({ -1, 1 }) do
+		box(v(28, 0.05, 0.7), v(s * 20, 0.04, -7), rgb(240, 240, 240))
+		for k = 0, 5 do -- скругления, как на схеме
+			local a = math.rad(7.5 + k * 15)
+			box(v(0.7, 0.05, 1.8), v(s * (34 + 6 * math.sin(a)), 0.04, -13 + 6 * math.cos(a)), rgb(240, 240, 240), nil, CFrame.Angles(0, s * (math.pi / 2 + a), 0))
+			box(v(0.7, 0.05, 1.8), v(s * (6 - 6 * math.sin(a)), 0.04, -1 - 6 * math.cos(a)), rgb(240, 240, 240), nil, CFrame.Angles(0, s * (math.pi / 2 + a), 0))
+		end
+	end
 	-- плита, где появляется игрок
 	box(v(14, 0.3, 14), v(0, 0.1, 24), rgb(150, 152, 160), M.DiamondPlate)
 	cyl(0.1, 11, v(0, 0.3, 24), rgb(235, 235, 240))
@@ -619,7 +654,7 @@ local function buildHall()
 	box(v(0.6, 8, 0.6), v(-57, 6, 5), rgb(245, 190, 50), M.Metal)
 	box(v(0.6, 0.6, 6.6), v(-57, 10, 2), rgb(245, 190, 50), M.Metal)
 	for _, a in ipairs({ -4, 4 }) do
-		for _, b in ipairs({ -2.8, 2.8 }) do cyl(0.8, 2, v(-52 + a, 1, 2 + b), DARK, M.Rubber, rad(0, 90, 0)) end
+		for _, b in ipairs({ -2.8, 2.8 }) do cyl(0.8, 2, v(-52 + a, 1, 2 + b), DARK, M.SmoothPlastic, rad(0, 90, 0)) end
 	end
 	box(v(4, 6, 3), v(-53.6, 5.4, 0.6), rgb(34, 122, 142), nil, nil, true)
 	box(v(4.4, 4.6, 3), v(-49.4, 4.7, 3.2), ORANGE, nil, nil, true)
@@ -633,11 +668,8 @@ local function buildHall()
 		box(v(3.5, 1.6, 3.5), v(61, 12 + k * 1.6, 24), k % 2 == 0 and rgb(250, 190, 30) or DARK)
 	end
 
-	local lobbyBots = Instance.new("Folder")
-	lobbyBots.Name = "LobbyBots"
-	lobbyBots.Parent = workspace
 	markPersistent(hall)
-	hall.Parent = workspace
+	holder.Parent = workspace
 	return pads, lobbyBots
 end
 
@@ -804,6 +836,11 @@ local function startLobby()
 				if root and inside(pad, root.Position) then on = true end
 			end
 			if not on then p:SetAttribute("FCLobbyText", "Встань на площадку") end
+			-- оказался не в зале (выбросило, провалился) — возвращаем на плиту
+			if root and not root.Anchored and (root.Position - HALL).Magnitude > 130 and os.clock() - (inLobby[p] == true and 0 or inLobby[p]) > 1.5 then
+				inLobby[p] = os.clock()
+				p.Character:PivotTo(CFrame.new(HALL + Vector3.new(0, 4, 24)))
+			end
 		end
 	end
 end

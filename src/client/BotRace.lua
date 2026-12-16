@@ -190,8 +190,17 @@ go.Activated:Connect(function()
 	if ev then ev:FireServer() end
 end)
 
+local Lighting = game:GetService("Lighting")
+local outside = nil -- свет карты: в закрытом зале темнее, поэтому там свой
 local function lobbyView()
 	local inside = player:GetAttribute("FCInLobby") == true
+	if inside and not outside then
+		outside = Lighting.Ambient
+		Lighting.Ambient = Color3.fromRGB(165, 152, 138)
+	elseif not inside and outside then
+		Lighting.Ambient = outside
+		outside = nil
+	end
 	lobby.Enabled = inside
 	gui.Enabled = not inside -- табло гонки в лобби не нужно
 	if inside then

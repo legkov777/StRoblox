@@ -849,7 +849,8 @@ task.spawn(function()
 		for _, p in ipairs(Players:GetPlayers()) do
 			local char = p.Character
 			local root = char and char:FindFirstChild("HumanoidRootPart")
-			if root and root.Position.Y < -90 then
+			-- зал-лобби стоит глубоко под аэропортом: игрок в нём не «упал»
+			if root and root.Position.Y < -90 and p:GetAttribute("FCInLobby") ~= true then
 				local sp = workspace:FindFirstChild("Spawn") or workspace:FindFirstChildWhichIsA("SpawnLocation", true)
 				local pos = sp and sp.Position or Vector3.new(-300, 8, 300)
 				root.CFrame = CFrame.new(pos + Vector3.new(0, 6, 0))
