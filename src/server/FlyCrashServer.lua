@@ -5137,6 +5137,11 @@ end
 local function carGround(p, fromY)
 	local hit = workspace:Raycast(Vector3.new(p.X, fromY, p.Z), Vector3.new(0, -400, 0), carRay)
 	if not hit then return -math.huge, nil end
+	-- крыша тоннеля — не дорога: ищем асфальт под ней
+	if hit.Instance.Name == "Ceiling" and hit.Instance.Parent and hit.Instance.Parent.Name == "BaseTunnel" then
+		local under = workspace:Raycast(Vector3.new(p.X, hit.Position.Y - 4, p.Z), Vector3.new(0, -60, 0), carRay)
+		if under then return under.Position.Y, under.Material end
+	end
 	return hit.Position.Y, hit.Material
 end
 
@@ -5228,6 +5233,22 @@ local function stepCar(f, dt, now)
 		local hH = f.plane:GetAttribute("FCHeight") or 4
 		for _, hgt in ipairs({ 1.6, math.max(2.4, hH * 0.55) }) do
 			local hit = workspace:Raycast(cur:PointToWorldSpace(Vector3.new(0, hgt, 0)), dirW * reach, rayParams)
+			-- стена тоннеля: не отскакиваем, а скользим вдоль неё
+			if hit and hit.Instance.Name == "Wall" and hit.Instance.Parent and hit.Instance.Parent.Name == "BaseTunnel" then
+				local nrm = Vector3.new(hit.Normal.X, 0, hit.Normal.Z)
+				local along = Vector3.new(dirW.X, 0, dirW.Z)
+				along -= nrm * along:Dot(nrm)
+				if nrm.Magnitude > 0.5 and along.Magnitude > 0.3 then
+					local way = (along.Unit + nrm * 0.12).Unit * math.sign(fwd)
+					st.yaw = math.atan2(-way.X, -way.Z)
+					yawCF = CFrame.Angles(0, st.yaw, 0)
+					look = yawCF.LookVector
+					pos += nrm * 0.8
+					fwd *= 0.93
+					moveLen = fwd * dt
+					break
+				end
+			end
 			if hit and hit.Normal.Y < 0.6 and hit.Material ~= Enum.Material.Water then
 				local strength = math.abs(fwd)
 				local meTank = f.plane:GetAttribute("FCTank") == true

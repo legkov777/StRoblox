@@ -2266,10 +2266,10 @@ buildTunnel("HillTunnel", -700, -1700, true, 140)
 -- Съезд в открытой выемке с подпорными стенками, потом портал и закрытая часть на глубине.
 local function buildBaseTunnel()
 	clearNamed("BaseTunnel")
-	local DEPTH = -23            -- верх дороги в закрытой части
-	local RAMP = 300             -- длина съезда
-	local HW = 18                -- полуширина проезда от стены до стены
-	local CLEAR = 16             -- высота свода над дорогой
+	local DEPTH = -34            -- верх дороги в закрытой части
+	local RAMP = 430             -- длина съезда
+	local HW = 21                -- полуширина проезда от стены до стены
+	local CLEAR = 27             -- высота свода над дорогой
 	local R = 150                -- радиус поворотов
 	local CORNERS = { { -711, 175 }, { -960, 175 }, { -1560, -1330 }, { -1900.5, -1330 } }
 	local root = Instance.new("Folder")
@@ -2366,15 +2366,15 @@ local function buildBaseTunnel()
 		p.gl = ground(p.x + p.tz * (HW + 6), p.z - p.tx * (HW + 6))
 		p.gr = ground(p.x - p.tz * (HW + 6), p.z + p.tx * (HW + 6))
 	end
-	-- портал там, где над сводом уже есть гора, или где дорога ушла на 9 вниз
+	-- портал там, где над сводом уже есть гора, или где дорога ушла на 20 вниз
 	local first, last
 	for i = 1, n do
 		local p = pts[i]
-		if p.s > 50 and (math.min(p.g, p.gl, p.gr) > p.y + CLEAR + 8 or p.y < yA - 9) then first = i break end
+		if p.s > 50 and (math.min(p.g, p.gl, p.gr) > p.y + CLEAR + 8 or p.y < yA - 20) then first = i break end
 	end
 	for i = n, 1, -1 do
 		local p = pts[i]
-		if total - p.s > 50 and (math.min(p.g, p.gl, p.gr) > p.y + CLEAR + 8 or p.y < yB - 9) then last = i break end
+		if total - p.s > 50 and (math.min(p.g, p.gl, p.gr) > p.y + CLEAR + 8 or p.y < yB - 20) then last = i break end
 	end
 
 	local function seg(i, j)
@@ -2393,6 +2393,17 @@ local function buildBaseTunnel()
 				Terrain:FillBlock(CFrame.new(cf.X, p.y - 1.4 - h / 2, cf.Z) * CFrame.Angles(0, math.atan2(-p.tx, -p.tz), 0),
 					Vector3.new(HW * 2 + 14, h, len + 4), Enum.Material.Ground)
 			end
+		end
+	end
+	-- рельеф — тонкая корка, под ней пусто: вокруг тоннеля набиваем скалу, чтобы в пустоту не попасть
+	for i = 1, n - 1 do
+		local p = pts[i]
+		local cf, len = seg(i, i + 1)
+		local topY = math.min(math.min(p.g, p.gl, p.gr) - 3, p.y + CLEAR + 16)
+		local h = topY - (p.y - 6)
+		if h > 2 then
+			Terrain:FillBlock(CFrame.new(cf.X, topY - h / 2, cf.Z) * CFrame.Angles(0, math.atan2(-p.tx, -p.tz), 0),
+				Vector3.new(HW * 2 + 56, h, len + 6), Enum.Material.Rock)
 		end
 	end
 	-- 1) насыпь: над закрытой частью всегда есть земля. У порталов — холмик
@@ -2457,7 +2468,7 @@ local function buildBaseTunnel()
 		local a, b = pts[i], pts[j]
 		local cf, len = seg(i, j)
 		local bend = math.abs(a.tx * b.tz - a.tz * b.tx)
-		local ext = 0.4 + HW * 2 * bend
+		local ext = 1 + HW * 3 * bend
 		part(root, "Road", Vector3.new(HW * 2, 2, len + ext), cf * CFrame.new(0, -1, 0), ASPH, { Material = Enum.Material.Asphalt })
 		for _, s in ipairs({ -1, 1 }) do
 			part(root, "Edge", Vector3.new(0.5, 0.08, len + ext), cf * CFrame.new(s * 11, 0.04, 0), WHITE, GHOST)
@@ -2485,7 +2496,7 @@ local function buildBaseTunnel()
 				local l = part(root, "TunnelLamp", Vector3.new(10, 0.3, 1.4), cf * CFrame.new(0, CLEAR - 0.2, 0), WARM, GLOW)
 				if count % 2 == 1 then
 					local light = Instance.new("PointLight")
-					light.Color, light.Range, light.Brightness, light.Shadows = WARM, 48, 1.3, false
+					light.Color, light.Range, light.Brightness, light.Shadows = WARM, 60, 1.6, false
 					light.Parent = l
 				end
 			end
