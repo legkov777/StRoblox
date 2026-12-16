@@ -1,9 +1,11 @@
--- BotRace: табло «кто больше спас» (игроки и боты) + переключатель зомби.
+-- BotRace: лобби «набор пилотов», табло «кто больше спас», звук моторов, переключатель зомби.
 -- Куда: StarterPlayer > StarterPlayerScripts -> LocalScript с именем BotRace.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
+local ContextActionService = game:GetService("ContextActionService")
+local TweenService = game:GetService("TweenService")
 local player = Players.LocalPlayer
 local Net = ReplicatedStorage:WaitForChild("FlyCrash")
 local ZombieMode = Net:WaitForChild("ZombieMode", 30)
@@ -105,7 +107,7 @@ local function render()
 			local me = f[3] == tostring(player.UserId)
 			if me then status = "Ты на " .. i .. " месте, спасено: " .. f[2] end
 			if rows[i] then
-				rows[i][1].Text = i .. ". " .. f[1] .. (f[3] == "0" and " [бот]" or "")
+				rows[i][1].Text = i .. ". " .. f[1]
 				rows[i][2].Text = f[2]
 				rows[i][1].TextColor3 = me and YELLOW or TEXT
 				rows[i][2].TextColor3 = GREEN
@@ -125,3 +127,187 @@ Net:GetAttributeChangedSignal("BotSay"):Connect(function()
 	end)
 end)
 render()
+
+---------------------------------------------------------------- ЗВУК МОТОРОВ
+-- слышимая копия самолёта живёт в FlyCrashVisuals, звук вешаем на неё
+task.spawn(function()
+	local flights = workspace:WaitForChild("Flights", 120)
+	local lib = ReplicatedStorage:WaitForChild("FlyCrashSounds", 30)
+	local src = lib and lib:WaitForChild("EngineSmall", 30)
+	if not flights or not src then return end
+	while true do
+		task.wait(0.5)
+		local vis = workspace:FindFirstChild("FlyCrashVisuals")
+		for _, pl in ipairs(flights:GetChildren()) do
+			local copy = vis and pl:GetAttribute("IsBot") and vis:FindFirstChild(pl.Name .. "_Vis")
+			local core = copy and copy:FindFirstChild("Core")
+			if core then
+				local snd = core:FindFirstChild("BotEngine")
+				if not snd then
+					snd = src:Clone()
+					snd.Name = "BotEngine"
+					snd.Looped = true
+					snd.Volume = 0.35
+					snd.RollOffMinDistance = 25
+					snd.RollOffMaxDistance = 500
+					snd.Parent = core
+				end
+				local on = pl:GetAttribute("EngineOn") == true
+				if on and not snd.IsPlaying then snd:Play() elseif not on and snd.IsPlaying then snd:Stop() end
+			end
+		end
+	end
+end)
+
+---------------------------------------------------------------- ЛОББИ
+local lobby = Instance.new("ScreenGui")
+lobby.Name = "PilotLobby"
+lobby.ResetOnSpawn = false
+lobby.IgnoreGuiInset = true
+lobby.DisplayOrder = 150 -- под заставкой (220), но над ангаром
+lobby.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+lobby.Parent = player:WaitForChild("PlayerGui")
+
+local back = Instance.new("TextButton") -- кнопка, чтобы нажатия не проваливались в ангар
+back.Size, back.BackgroundColor3, back.BorderSizePixel = UDim2.fromScale(1, 1), Color3.fromRGB(9, 16, 28), 0
+back.Text, back.AutoButtonColor, back.Selectable = "", false, false
+back.Parent = lobby
+
+-- макет 900 x 460, целиком уменьшается под экран телефона
+local frame = Instance.new("Frame")
+frame.AnchorPoint, frame.Position = Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5)
+frame.Size, frame.BackgroundTransparency = UDim2.fromOffset(900, 460), 1
+frame.Parent = back
+local scale = Instance.new("UIScale")
+scale.Parent = frame
+local function fit()
+	local v = lobby.AbsoluteSize
+	if v.X > 0 then scale.Scale = math.min(1.5, (v.X - 24) / 900, (v.Y - 24) / 460) end
+end
+lobby:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+fit()
+
+local function text(parent, pos, size, px, color, str)
+	local l = Instance.new("TextLabel")
+	l.BackgroundTransparency, l.Position, l.Size = 1, pos, size
+	l.Font, l.TextSize, l.TextColor3, l.Text = Enum.Font.GothamBold, px, color, str
+	l.TextTruncate = Enum.TextTruncate.AtEnd
+	l.Parent = parent
+	return l
+end
+text(frame, UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 40), 32, YELLOW, "НАБОР ПИЛОТОВ").Font = Enum.Font.GothamBlack
+local info = text(frame, UDim2.fromOffset(0, 42), UDim2.new(1, 0, 0, 24), 18, TEXT, "")
+local grid = Instance.new("Frame")
+grid.BackgroundTransparency, grid.Position, grid.Size = 1, UDim2.fromOffset(0, 80), UDim2.fromOffset(900, 310)
+grid.Parent = frame
+local layout = Instance.new("UIGridLayout")
+layout.CellSize, layout.CellPadding = UDim2.fromOffset(140, 148), UDim2.fromOffset(12, 12)
+layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+layout.SortOrder = Enum.SortOrder.LayoutOrder
+layout.Parent = grid
+local go = Instance.new("TextButton")
+go.AnchorPoint, go.Position, go.Size = Vector2.new(0.5, 1), UDim2.new(0.5, 0, 1, 0), UDim2.fromOffset(280, 54)
+go.BackgroundColor3, go.TextColor3 = Color3.fromRGB(40, 180, 90), Color3.new(1, 1, 1)
+go.Font, go.TextSize, go.Text = Enum.Font.GothamBlack, 22, "В ИГРУ"
+Instance.new("UICorner").Parent = go
+go.Parent = frame
+
+local cards, count = {}, 0
+local function card(key, name, order, me)
+	local c = Instance.new("Frame")
+	c.BackgroundColor3, c.LayoutOrder = Color3.fromRGB(24, 40, 66), order
+	Instance.new("UICorner").Parent = c
+	local edge = Instance.new("UIStroke")
+	edge.Color, edge.Thickness = me and YELLOW or LINE, me and 3 or 1
+	edge.Parent = c
+	text(c, UDim2.new(0, 6, 1, -42), UDim2.new(1, -12, 0, 20), 15, me and YELLOW or TEXT, name)
+	text(c, UDim2.new(0, 6, 1, -22), UDim2.new(1, -12, 0, 16), 12, GREEN, "готов к вылету")
+	local pop = Instance.new("UIScale")
+	pop.Scale = 0.4
+	pop.Parent = c
+	c.Parent = grid
+	TweenService:Create(pop, TweenInfo.new(0.35, Enum.EasingStyle.Back), { Scale = 1 }):Play()
+	cards[key] = c
+	count = count + 1
+	return c
+end
+local PIC_POS, PIC_SIZE = UDim2.new(0.5, -49, 0, 4), UDim2.fromOffset(98, 98)
+local function addPlayer(p)
+	if cards[p] then return end
+	local c = card(p, p.DisplayName, p == player and 0 or 1, p == player)
+	local img = Instance.new("ImageLabel")
+	img.BackgroundTransparency, img.Position, img.Size = 1, PIC_POS, PIC_SIZE
+	img.Parent = c
+	task.spawn(function()
+		local ok, url = pcall(function()
+			return Players:GetUserThumbnailAsync(p.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
+		end)
+		if ok then img.Image = url end
+	end)
+end
+local function addPilot(rig)
+	if cards[rig] then return end
+	local c = card(rig, rig.Name, 10 + (rig:GetAttribute("Order") or 0), false)
+	local view = Instance.new("ViewportFrame")
+	view.BackgroundTransparency, view.Position, view.Size = 1, PIC_POS, PIC_SIZE
+	view.Ambient, view.LightColor = Color3.fromRGB(190, 190, 200), Color3.fromRGB(255, 255, 255)
+	local world = Instance.new("WorldModel")
+	world.Parent = view
+	local copy = rig:Clone()
+	copy.Parent = world
+	local cam = Instance.new("Camera")
+	cam.FieldOfView = 30
+	local head = copy:FindFirstChild("Head")
+	if head then
+		local at = head.Position + Vector3.new(0, 0.1, 0)
+		cam.CFrame = CFrame.lookAt(at + head.CFrame.LookVector * 6 + Vector3.new(1.2, 0.5, 0), at)
+	end
+	cam.Parent = view
+	view.CurrentCamera = cam
+	view.Parent = c
+end
+
+local closed = false
+local SINK = "PilotLobbyKeys"
+local function close()
+	if closed then return end
+	closed = true
+	ContextActionService:UnbindAction(SINK)
+	lobby:Destroy()
+end
+go.Activated:Connect(close)
+-- Enter / A на геймпаде — «В ИГРУ»; без этого Enter нажал бы «ЛЕТЕТЬ» в ангаре под лобби
+ContextActionService:BindActionAtPriority(SINK, function(_, state)
+	if state == Enum.UserInputState.Begin then task.defer(close) end
+	return Enum.ContextActionResult.Sink
+end, false, 10000, Enum.KeyCode.Return, Enum.KeyCode.ButtonA)
+
+task.spawn(function()
+	local roster = ReplicatedStorage:WaitForChild("BotRoster", 20)
+	local started, countdown = os.clock(), nil
+	while not closed do
+		for _, p in ipairs(Players:GetPlayers()) do addPlayer(p) end
+		for _, rig in ipairs(roster and roster:GetChildren() or {}) do addPilot(rig) end
+		for key, c in pairs(cards) do
+			if not key.Parent then
+				c:Destroy()
+				cards[key] = nil
+				count = count - 1
+			end
+		end
+		local need = math.max(count, (Net:GetAttribute("LobbyNeed") or 10) + 1)
+		local splash = player.PlayerGui:FindFirstChild("FlyCrashSplash")
+		if splash then started = os.clock() end -- пока заставка на экране, отсчёт не идёт
+		if not countdown and not splash and (Net:GetAttribute("LobbyFull") or os.clock() - started > 40) then
+			countdown = os.clock() + 6
+		end
+		if countdown then
+			local left = math.ceil(countdown - os.clock())
+			info.Text = "Экипажи собраны: " .. count .. ". Вылет через " .. math.max(0, left)
+			if left <= 0 then close() end
+		else
+			info.Text = "В лобби " .. count .. " из " .. need .. ". Ждём остальных…"
+		end
+		task.wait(0.2)
+	end
+end)

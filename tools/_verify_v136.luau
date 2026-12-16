@@ -1,0 +1,20 @@
+local fs = require("@lune/fs")
+local roblox = require("@lune/roblox")
+local game = roblox.deserializePlace(fs.readFile("C:/stROBLOX/ПоследнийРейс_v136.rbxl"))
+local sss = game:FindFirstChildOfClass("ServerScriptService")
+local sps = game:FindFirstChildOfClass("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
+local bot = sss.BotPilots
+local race = sps.BotRace
+print("BotPilots len", #bot.Source, "Disabled", bot.Disabled)
+print("BotRace len", #race.Source, "Disabled", race.Disabled)
+print("ensurePose", string.find(bot.Source, "ensurePose", 1, true) ~= nil)
+print("Max_Flyer12", string.find(bot.Source, "Max_Flyer12", 1, true) ~= nil)
+print("BotRoster", string.find(bot.Source, "BotRoster", 1, true) ~= nil)
+print("lobby UI", string.find(race.Source, "НАБОР ПИЛОТОВ", 1, true) ~= nil)
+print("zombie", string.find(race.Source, "Зомби:", 1, true) ~= nil)
+print("engine", string.find(race.Source, "BotEngine", 1, true) ~= nil)
+-- Outbreak + FCS from v135 should still be present
+local outbreak = sss:FindFirstChild("OutbreakServer")
+local fcs = sss:FindFirstChild("FlyCrashServer")
+print("Outbreak ZombiesEnabled", outbreak and string.find(outbreak.Source, "ZombiesEnabled", 1, true) ~= nil)
+print("FCS early Flights", fcs and (string.find(fcs.Source, "Flights сразу", 1, true) ~= nil or string.find(fcs.Source, 'FindFirstChild("Flights")', 1, true) ~= nil))
