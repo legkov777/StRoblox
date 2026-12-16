@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v154"
+	vl.Text = "v155"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -534,6 +534,10 @@ local PAD_ARMED = {
 	{ "LS", "На себя — нос вверх" }, { "RS", "Камера" }, { "RT/LT", "Газ" },
 	{ "✚ ◀▶ / RB", "Пулемёт" }, { "✚ ▼", "Бомба" }, { "✚ ▲", "Атомка" },
 	{ "B", "Шасси" }, { "A", "Выйти" }, { "Y", "Камера" },
+}
+Wg.PAD_HELI = {
+	{ "LS", "Лететь и поворот" }, { "RS", "Осмотр камерой" }, { "RT", "Вверх" }, { "LT", "Вниз" },
+	{ "A", "Выйти" }, { "Y", "Камера" }, { "Menu", "Ангар / ТОП" },
 }
 setControlRows(PC_ROWS)
 
@@ -2609,7 +2613,7 @@ local function runwayInfo(pos, look)
 end
 
 local function updateLanding(pl, st, spd, alt, vs)
-	if pl:GetAttribute("FCCar") == true then
+	if pl:GetAttribute("FCCar") == true or pl:GetAttribute("FCHeli") == true then -- вертолёту полоса не нужна
 		landPanel.Visible = false
 		return false
 	end
@@ -2669,6 +2673,12 @@ local function updateCoach(pl, st, spd, alt)
 	elseif pl:GetAttribute("FCCar") == true then
 		if spd < 3 then
 			setCoach("АВТО", padUI and (pl:GetAttribute("FCTank") == true and "Стик — езда, правый стик — башня, RT/RB — огонь, LT — назад, LB — мигалка, A — выйти." or "RT — газ, LT — тормоз и назад, стик — руль, LB — мигалка, A — выйти.") or (touch and "Слева джойстик под палец: вверх газ, вниз тормоз, в стороны руль. Справа веди палец — обзор." or "W — газ, S — тормоз и задний ход, A / D — руль, G — мигалка."), nil)
+		else
+			coach.Visible = false
+		end
+	elseif pl:GetAttribute("FCHeli") == true then
+		if st == "НА ЗЕМЛЕ" or airTime < 8 then
+			setCoach("ВЕРТОЛЁТ", padUI and "RT — вверх, LT — вниз. Левый стик — лететь вперёд, назад и поворачивать." or (touch and "Правый джойстик — вверх и вниз. Левый — лететь и поворачивать." or "W — вверх, S — вниз. Стрелки — лететь и поворачивать."), nil)
 		else
 			coach.Visible = false
 		end
@@ -3837,10 +3847,11 @@ RunService.RenderStepped:Connect(function(dt)
 		Wg.gunBtn.Position = UDim2.new(0.5, -80, 0.68, 0)
 		Wg.gunBtn.Size = UDim2.fromOffset(160, 76)
 	end
-	if Wg.armedHint ~= armed then
-		Wg.armedHint = armed
+	local hint = pl:GetAttribute("FCHeli") == true and "heli" or armed
+	if Wg.armedHint ~= hint then
+		Wg.armedHint = hint
 		if isPadUI() then
-			setControlRows(armed and PAD_ARMED or PAD_ROWS)
+			setControlRows(hint == "heli" and Wg.PAD_HELI or (armed and PAD_ARMED or PAD_ROWS))
 		elseif not isTouch() then
 			-- подсказка на ПК: B бомба, N атомка, пробел пулемёт
 		end

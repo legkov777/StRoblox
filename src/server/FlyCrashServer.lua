@@ -3839,7 +3839,7 @@ spawnFlight = function(owner, planeName, livery, at)
 	end
 	f.isHeli = plane:GetAttribute("FCHeli") == true and not f.isCar
 	if f.isHeli then
-		f.perf.max = math.min(f.perf.max, 180 / Shared.KMH)
+		f.perf.max = 420 / Shared.KMH -- км/ч на приборе
 		f.perf.accel = f.perf.max * 0.45
 		f.perf.takeoff = 0
 		f.perf.stall = 0
@@ -4886,10 +4886,11 @@ local function stepHeli(f, dt, now)
 		f.engineSound.Volume = f.engineStarted and (0.4 + st.throttle * 0.5) or 0
 		f.engineSound.PlaybackSpeed = 0.9 + st.throttle * 0.35
 	end
-	-- вперёд — нос вниз, назад — нос вверх. Высота с курков набирается плавно.
+	-- стик — только ход вперёд и назад на той же высоте, нос наклоняется чуть-чуть для вида.
+	-- высоту меняют только курки: правый вверх, левый вниз
 	local axis = math.clamp(pitchIn, -1, 1)
 	local vert = math.clamp(f.input.vert or 0, -1, 1)
-	local wantPitch = math.clamp(-axis * 0.38, -0.42, 0.42)
+	local wantPitch = -axis * 0.16
 	st.pitch += (wantPitch - st.pitch) * math.min(dt * 2.4, 1)
 	st.yaw -= steerIn * 1.15 * dt
 	-- влево крен влево, вправо вправо
@@ -4904,13 +4905,13 @@ local function stepHeli(f, dt, now)
 	elseif math.abs(vert) < 0.05 then
 		targetClimb = 0
 	else
-		targetClimb = vert * 26
+		targetClimb = vert * 36
 	end
 	st.climb = st.climb or 0
 	st.climb += (targetClimb - st.climb) * math.min(dt * 1.05, 1)
 	local climb = st.climb
 	local rot = CFrame.Angles(0, st.yaw, 0) * CFrame.Angles(st.pitch, 0, 0)
-	local vel = rot.LookVector * st.speed + Vector3.new(0, climb, 0)
+	local vel = CFrame.Angles(0, st.yaw, 0).LookVector * st.speed + Vector3.new(0, climb, 0)
 	st.vel = vel
 	local oldPos = st.pos
 	local newPos = oldPos + vel * dt
