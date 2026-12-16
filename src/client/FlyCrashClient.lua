@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v148"
+	vl.Text = "v149"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -1480,6 +1480,8 @@ ContextActionService:BindActionAtPriority("FCGearB", function(_, state)
 	if not (seat and HangarEvent) then return Enum.ContextActionResult.Pass end
 	local car = seatVehicleFlags(seat)
 	if car then return Enum.ContextActionResult.Pass end
+	-- только что угнал самолёт и ещё по инерции жмёт B: шасси не трогаем
+	if player:GetAttribute("FCStole") == true then return Enum.ContextActionResult.Sink end
 	HangarEvent:FireServer("gear")
 	return Enum.ContextActionResult.Sink
 end, false, 4000, Enum.KeyCode.ButtonB)

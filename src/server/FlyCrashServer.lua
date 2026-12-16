@@ -4034,7 +4034,7 @@ spawnFlight = function(owner, planeName, livery, at)
 end
 
 -- сесть в стоящую или чужую NPC-машину: игрок должен быть пешком
-local function takeVehicle(p, planeName, cf)
+local function takeVehicle(p, planeName, cf, livery)
 	if typeof(planeName) ~= "string" or typeof(cf) ~= "CFrame" then return false end
 	local tmpl = hangarStore:FindFirstChild(planeName)
 	if not tmpl then return false end
@@ -4044,7 +4044,7 @@ local function takeVehicle(p, planeName, cf)
 		HangarEvent:FireClient(p, "toast", "Сначала выйди на землю")
 		return false
 	end
-	spawnFlight(p, planeName, 1, cf)
+	spawnFlight(p, planeName, Shared.LIVERIES[livery] and livery or 1, cf)
 	return flights[p] ~= nil
 end
 
@@ -5534,6 +5534,18 @@ api.OnInvoke = function(action, id, a, b)
 		if not p then return false end
 		if a then addZombieKills(p, 1) end
 		addMoney(p, a and CFG.ZOMBIE_REWARD or CFG.ZOMBIE_HIT_REWARD, a and "Зомби убит" or "Удар")
+		return true
+	elseif action == "steal" then -- угнал самолёт у бота: a = { name, cf, livery, pax }
+		local p = Players:GetPlayerByUserId(id)
+		if not p or type(a) ~= "table" or not takeVehicle(p, a.name, a.cf, a.livery) then return false end
+		local f = flights[p]
+		f.passengers = math.clamp(math.floor(tonumber(a.pax) or 0), 0, f.capacity)
+		f.plane:SetAttribute("Passengers", f.passengers)
+		if f.passengers > 0 then
+			f.pickupZone = zoneOf(a.cf.Position) or "field"
+			f.plane:SetAttribute("PickupZone", f.pickupZone)
+		end
+		msg(f, "Самолёт твой! Газ на полную, пока хозяин не опомнился!")
 		return true
 	elseif action == "coins" then -- подобрал монеты, выпавшие из прохожего
 		local p = Players:GetPlayerByUserId(id)

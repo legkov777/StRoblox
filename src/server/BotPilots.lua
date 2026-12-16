@@ -27,6 +27,8 @@ local CFG = {
 	HELP_PAUSE = 90,          -- пауза между просьбами (на весь сервер)
 	HELP_REWARD = 50,         -- сколько денег получает спаситель
 	POSE_STEP = 1 / 12,
+	STEAL_PRESSES = 12,       -- сколько раз нажать, чтобы угнать самолёт бота
+	STEAL_DECAY = 1.5,        -- сколько нажатий «забывается» за секунду: жать надо часто
 	RESPAWN = 8,              -- через сколько секунд разбившийся бот вернётся на стоянку
 	AMBIENT_MAX = 3,          -- декоративный трафик: мало копий, но всегда видны
 	AMBIENT_MAX_PARTS = 120,  -- упрощённые ambient-модели
@@ -1115,7 +1117,9 @@ local function covered(model, seat)
 end
 
 local function makePlane(bot)
-	local plane = pick(templates):Clone()
+	local tmpl = pick(templates)
+	local plane = tmpl:Clone()
+	bot.model, bot.livery = tmpl.Name, 1 -- по ним угонщик получит такой же самолёт
 	plane.Name = bot.name
 	plane:SetAttribute("IsBot", true)
 	plane:SetAttribute("FCBot", true)
@@ -1124,7 +1128,8 @@ local function makePlane(bot)
 	plane.PrimaryPart = root
 	local livers = Shared.LIVERIES
 	if type(livers) == "table" and #livers > 0 then
-		pcall(Shared.applyLivery, plane, rng:NextInteger(1, #livers))
+		bot.livery = rng:NextInteger(1, #livers)
+		pcall(Shared.applyLivery, plane, bot.livery)
 	end
 	local seat = plane:FindFirstChild("PilotSeat", true)
 	local pilot = nil
@@ -1503,9 +1508,22 @@ end
 
 local function respawn(bot)
 	task.wait(CFG.RESPAWN)
+	-- угнанный самолёт может ещё стоять на этой стоянке: ждём, пока место освободится
+	local t = os.clock()
+	local function busy()
+		for _, m in ipairs(flights:GetChildren()) do
+			if m:GetAttribute("FCOwner") then
+				local p = m:GetPivot().Position
+				if Vector3.new(p.X - bot.home.x, 0, p.Z - bot.home.z).Magnitude < 70 then return true end
+			end
+		end
+		return false
+	end
+	while busy() and os.clock() - t < 120 and not bot.leaving do task.wait(1) end
 	bot.load = 0
 	bot.plane = makePlane(bot)
 	bot.crashed = false
+	bot.air, bot.vel = false, Vector3.new(0, 0, 0)
 	bot.cf = spotCF(bot.home, MAIN)
 	bot.plane:PivotTo(bot.cf)
 	bot.plane.Parent = flights
@@ -1893,6 +1911,115 @@ task.spawn(function()
 	if not ok then warn("BotPilots: столкновения: " .. tostring(err)) end
 end)
 
+---------------------------------------------------------------- УГОН
+-- Подошёл к стоящему самолёту бота и часто жмёшь кнопку: полоска набирается, пилот вылетает, самолёт твой.
+local stealSay -- задаётся в чате: реплика обиженного пилота
+task.spawn(function()
+	local ev = Instance.new("RemoteEvent")
+	ev.Name = "StealBot"
+	ev.Parent = Net
+	local tries = {} -- [игрок] = { bot, n, at, last }
+
+	local function stealable(bot)
+		return bot.plane and bot.plane.Parent and bot.cf and not bot.crashed and not bot.leaving and not bot.air
+			and (bot.vel == nil or bot.vel.Magnitude < 1)
+	end
+	local function reach(bot)
+		return math.max(bot.plane:GetAttribute("FCLength") or 40, bot.plane:GetAttribute("FCSpan") or 40) / 2 + 12
+	end
+	local function target(root)
+		local best, bd
+		for _, b in ipairs(bots) do
+			if stealable(b) then
+				local d = (b.cf.Position - root.Position).Magnitude
+				if d < reach(b) and (not bd or d < bd) then best, bd = b, d end
+			end
+		end
+		return best
+	end
+
+	-- пилот вылетает из кабины и отряхивается
+	local function eject(plane)
+		local pilot = plane:FindFirstChild("Pilot")
+		if not pilot then return end
+		pilot.Parent = workspace:FindFirstChild("FlyCrashDebris") or workspace
+		local core = pilot:FindFirstChild("HumanoidRootPart") or pilot:FindFirstChildWhichIsA("BasePart", true)
+		if not core then
+			pilot:Destroy()
+			return
+		end
+		for _, d in ipairs(pilot:GetDescendants()) do
+			if d:IsA("BasePart") and d ~= core then
+				local w = Instance.new("WeldConstraint")
+				w.Part0, w.Part1 = core, d
+				w.Parent = core
+			end
+		end
+		for _, d in ipairs(pilot:GetDescendants()) do
+			if d:IsA("BasePart") then
+				d.Anchored = false
+				d.CanCollide = d.Transparency < 0.95
+			end
+		end
+		core.AssemblyLinearVelocity = plane:GetPivot().RightVector * -30 + Vector3.new(0, 45, 0)
+		core.AssemblyAngularVelocity = Vector3.new(4, 2, 5)
+		game:GetService("Debris"):AddItem(pilot, 5)
+	end
+
+	local function steal(p, bot)
+		local api = ServerStorage:FindFirstChild("FlyCrashAPI")
+		if not api then return end
+		local plane = bot.plane
+		local pax = plane:GetAttribute("Passengers") or 0
+		bot.crashed = true -- рейс отменён, новый самолёт бот получит как после аварии
+		bot.load = 0
+		p:SetAttribute("FCStole", true)
+		task.delay(3, function() if p.Parent then p:SetAttribute("FCStole", nil) end end)
+		plane:PivotTo(bot.cf)
+		eject(plane)
+		plane:Destroy()
+		local ok, err = pcall(function()
+			return api:Invoke("steal", p.UserId, { name = bot.model, cf = bot.cf, livery = bot.livery, pax = pax })
+		end)
+		if not ok then warn("BotPilots: угон: " .. tostring(err)) end
+		local text = pick({ "Эй! Это мой самолёт!", "Стой! Верни самолёт!", "Меня ограбили! Держи вора!", "Ну всё, " .. p.DisplayName .. ", я тебя догоню!" })
+		announce(bot, text, true)
+		if stealSay then stealSay(bot, text) end
+	end
+
+	Players.PlayerRemoving:Connect(function(p) tries[p] = nil end)
+	ev.OnServerEvent:Connect(function(p)
+		local now = os.clock()
+		local t = tries[p]
+		if t and now - t.last < 0.05 then return end -- быстрее 20 раз в секунду не нажать
+		local c = p.Character
+		local h = c and c:FindFirstChildOfClass("Humanoid")
+		local r = c and c:FindFirstChild("HumanoidRootPart")
+		if not (h and r and h.Health > 0) or h.SeatPart or p:GetAttribute("FCInLobby") == true then return end
+		local bot = target(r)
+		if not bot then return end
+		if not t or t.bot ~= bot then t = { bot = bot, n = 0, at = now } end
+		t.n = math.max(0, t.n - (now - t.at) * CFG.STEAL_DECAY) + 1
+		t.at, t.last = now, now
+		tries[p] = t
+		if t.n >= CFG.STEAL_PRESSES then
+			tries[p] = nil
+			p:SetAttribute("FCSteal", nil)
+			steal(p, bot)
+		else
+			p:SetAttribute("FCSteal", t.n / CFG.STEAL_PRESSES)
+		end
+	end)
+	while true do -- полоска сползает, если перестал жать
+		task.wait(0.15)
+		for p, t in pairs(tries) do
+			local n = math.max(0, t.n - (os.clock() - t.at) * CFG.STEAL_DECAY)
+			if n <= 0 then tries[p] = nil end
+			p:SetAttribute("FCSteal", n > 0 and n / CFG.STEAL_PRESSES or nil)
+		end
+	end
+end)
+
 ---------------------------------------------------------------- ЧАТ: боты отвечают игрокам
 -- Слова игрока нужны только чтобы понять вопрос: на экран они не попадают, все ответы готовые.
 -- Если у ребёнка чат Roblox выключен, работает кнопка «РАЦИЯ»: она шлёт номер готовой фразы.
@@ -2056,6 +2183,7 @@ task.spawn(function()
 		text = string.gsub(text, "{(%a)}", vals)
 		chatEvent:FireAllClients(bot.name, text)
 	end
+	stealSay = function(bot, text) chatEvent:FireAllClients(bot.name, text) end
 	local function ready()
 		local list = {}
 		for _, b in ipairs(bots) do

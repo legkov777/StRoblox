@@ -278,6 +278,74 @@ task.spawn(function()
 	end
 end)
 
+---------------------------------------------------------------- УГОН САМОЛЁТА У БОТА
+-- Рядом со стоящим самолётом бота: часто жать Б / B, на геймпаде B, на планшете — саму кнопку «СИЛА».
+task.spawn(function()
+	local ev = Net:WaitForChild("StealBot", 120)
+	local flights = workspace:WaitForChild("Flights", 120)
+	if not ev or not flights then return end
+	local btn = box("TextButton", UDim2.fromOffset(300, 74), UDim2.new(0.5, 0, 0.5, 0))
+	btn.AnchorPoint = Vector2.new(0.5, 1)
+	btn.BackgroundColor3, btn.BackgroundTransparency = Color3.fromRGB(190, 70, 30), 0.05
+	btn.Text = ""
+	btn.Visible = false
+	local function line(y, h, size, color)
+		local l = Instance.new("TextLabel")
+		l.BackgroundTransparency = 1
+		l.Position, l.Size = UDim2.new(0, 8, 0, y), UDim2.new(1, -16, 0, h)
+		l.Font, l.TextSize, l.TextColor3 = Enum.Font.GothamBlack, size, color
+		l.Parent = btn
+		return l
+	end
+	local big = line(6, 28, 22, Color3.new(1, 1, 1))
+	local small = line(34, 16, 13, YELLOW)
+	local back = Instance.new("Frame")
+	back.Position, back.Size = UDim2.new(0, 12, 1, -18), UDim2.new(1, -24, 0, 10)
+	back.BackgroundColor3, back.BorderSizePixel = BG, 0
+	back.Parent = btn
+	Instance.new("UICorner").Parent = back
+	local fill = Instance.new("Frame")
+	fill.Size, fill.BackgroundColor3, fill.BorderSizePixel = UDim2.fromScale(0, 1), GREEN, 0
+	fill.Parent = back
+	Instance.new("UICorner").Parent = fill
+
+	local function near()
+		local c = player.Character
+		local h = c and c:FindFirstChildOfClass("Humanoid")
+		local r = c and c:FindFirstChild("HumanoidRootPart")
+		if not (h and r and h.Health > 0) or h.SeatPart or player:GetAttribute("FCInLobby") == true then return nil end
+		for _, pl in ipairs(flights:GetChildren()) do
+			if pl:GetAttribute("IsBot") == true and pl:GetAttribute("State") == "НА ЗЕМЛЕ" and (pl:GetAttribute("Speed") or 0) < 1 then
+				local size = math.max(pl:GetAttribute("FCLength") or 40, pl:GetAttribute("FCSpan") or 40)
+				if (pl:GetPivot().Position - r.Position).Magnitude < size / 2 + 11 then return pl end
+			end
+		end
+		return nil
+	end
+	local function press()
+		if btn.Visible then ev:FireServer() end
+	end
+	btn.Activated:Connect(press)
+	UserInputService.InputBegan:Connect(function(io, processed)
+		if processed then return end
+		local k = io.KeyCode -- буква Б на русской клавиатуре — это клавиша с запятой
+		if k == Enum.KeyCode.B or k == Enum.KeyCode.Comma or k == Enum.KeyCode.ButtonB then press() end
+	end)
+	player:GetAttributeChangedSignal("FCSteal"):Connect(function()
+		fill.Size = UDim2.fromScale(math.min(1, player:GetAttribute("FCSteal") or 0), 1)
+	end)
+	while true do
+		task.wait(0.2)
+		local pl = near()
+		btn.Visible = pl ~= nil
+		if pl then
+			local pad = string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad"
+			big.Text = touch and "СИЛА!" or (pad and "ЖМИ B!" or "ЖМИ Б!")
+			small.Text = "часто-часто — и угонишь самолёт у " .. pl.Name
+		end
+	end
+end)
+
 ---------------------------------------------------------------- ЛОББИ: подсказка, отсчёт и «В ИГРУ»
 local lobby = Instance.new("ScreenGui")
 lobby.Name = "PilotLobby"
