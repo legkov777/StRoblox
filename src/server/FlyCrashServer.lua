@@ -5392,7 +5392,7 @@ local function stepCar(f, dt, now)
 
 	hitWalkers(f)
 	spawnDriftMarks(f, dt)
-	if newPos.Y < -25 then
+	if newPos.Y < -60 then -- тоннель на базу идёт на глубине около -23
 		st.pos = newPos
 		crash(f, "Провал за край мира")
 		return

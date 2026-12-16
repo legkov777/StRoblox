@@ -2257,6 +2257,289 @@ do
 end
 buildTunnel("HillTunnel", -700, -1700, true, 140)
 
+---------------------------------------------------------------- ТОННЕЛЬ: АЭРОДРОМ — ВОЕННАЯ БАЗА
+-- Въезд с дороги у ангара, дальше под холмом, дорогами и полями, выезд прямо к воротам базы.
+-- Съезд в открытой выемке с подпорными стенками, потом портал и закрытая часть на глубине.
+local function buildBaseTunnel()
+	clearNamed("BaseTunnel")
+	local DEPTH = -23            -- верх дороги в закрытой части
+	local RAMP = 300             -- длина съезда
+	local HW = 18                -- полуширина проезда от стены до стены
+	local CLEAR = 16             -- высота свода над дорогой
+	local R = 150                -- радиус поворотов
+	local CORNERS = { { -711, 175 }, { -960, 175 }, { -1560, -1330 }, { -1900.5, -1330 } }
+	local root = Instance.new("Folder")
+	root.Name = "BaseTunnel"
+	root.Parent = workspace
+
+	local ASPH, CONC = Color3.fromRGB(52, 54, 58), Color3.fromRGB(150, 148, 142)
+	local DARK, WHITE = Color3.fromRGB(112, 112, 110), Color3.fromRGB(236, 236, 230)
+	local YEL, WARM = Color3.fromRGB(240, 200, 60), Color3.fromRGB(255, 232, 190)
+	local CM = Enum.Material.Concrete
+	local GHOST = { CanCollide = false, CanQuery = false, CastShadow = false }
+	local GLOW = { CanCollide = false, CanQuery = false, CastShadow = false, Material = Enum.Material.Neon }
+
+	-- ось: прямые и дуги, через каждые ~12 studs
+	local pts = {}
+	local function add(x, z)
+		local l = pts[#pts]
+		if l and (l.x - x) ^ 2 + (l.z - z) ^ 2 < 1 then return end
+		table.insert(pts, { x = x, z = z })
+	end
+	local function straight(x0, z0, x1, z1)
+		local n = math.max(1, math.ceil(math.sqrt((x1 - x0) ^ 2 + (z1 - z0) ^ 2) / 12))
+		for i = 0, n do add(x0 + (x1 - x0) * i / n, z0 + (z1 - z0) * i / n) end
+	end
+	local cx, cz = CORNERS[1][1], CORNERS[1][2]
+	for i = 2, #CORNERS do
+		local p = CORNERS[i]
+		local n = CORNERS[i + 1]
+		local dx, dz = p[1] - cx, p[2] - cz
+		local l = math.sqrt(dx * dx + dz * dz)
+		dx, dz = dx / l, dz / l
+		if not n then
+			straight(cx, cz, p[1], p[2])
+		else
+			local ex, ez = n[1] - p[1], n[2] - p[2]
+			local m = math.sqrt(ex * ex + ez * ez)
+			ex, ez = ex / m, ez / m
+			local turn = math.acos(math.clamp(dx * ex + dz * ez, -1, 1))
+			local sign = (dx * ez - dz * ex) > 0 and 1 or -1
+			local tl = R * math.tan(turn / 2)
+			local sx, sz = p[1] - dx * tl, p[2] - dz * tl
+			straight(cx, cz, sx, sz)
+			local steps = math.max(2, math.ceil(R * turn / 12))
+			local ox, oz = sx - dz * R * sign, sz + dx * R * sign -- центр дуги
+			for k = 1, steps do
+				local a = turn * k / steps * sign
+				local vx, vz = sx - ox, sz - oz
+				add(ox + vx * math.cos(a) - vz * math.sin(a), oz + vx * math.sin(a) + vz * math.cos(a))
+			end
+			cx, cz = p[1] + ex * tl, p[2] + ez * tl
+		end
+	end
+
+	local ray = RaycastParams.new()
+	ray.FilterType = Enum.RaycastFilterType.Include
+	ray.FilterDescendantsInstances = { Terrain }
+	ray.IgnoreWater = true
+	local function ground(x, z)
+		local hit = workspace:Raycast(Vector3.new(x, 600, z), Vector3.new(0, -700, 0), ray)
+		return hit and hit.Position.Y or 0
+	end
+	local function roadTop(x, z, name, default)
+		local rp = RaycastParams.new()
+		rp.FilterType = Enum.RaycastFilterType.Include
+		rp.FilterDescendantsInstances = { workspace:FindFirstChild(name) }
+		local hit = workspace:Raycast(Vector3.new(x, 300, z), Vector3.new(0, -320, 0), rp)
+		return hit and hit.Position.Y or default
+	end
+	local n = #pts
+	local yA = roadTop(-700, 175, "Roads", 1.2) - 0.04 -- чуть ниже, чтобы стык не мерцал
+	local yB = roadTop(-1904, -1330, "MilitaryBase", 4.95) - 0.04
+
+	local total = 0
+	for i = 1, n do
+		if i > 1 then total += math.sqrt((pts[i].x - pts[i - 1].x) ^ 2 + (pts[i].z - pts[i - 1].z) ^ 2) end
+		pts[i].s = total
+	end
+	local function smooth(t)
+		t = math.clamp(t, 0, 1)
+		return t * t * (3 - 2 * t)
+	end
+	for i = 1, n do
+		local p = pts[i]
+		local a, b = pts[math.max(1, i - 1)], pts[math.min(n, i + 1)]
+		local l = math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)
+		p.tx, p.tz = (b.x - a.x) / l, (b.z - a.z) / l
+		if p.s < total / 2 then
+			p.y = yA + (DEPTH - yA) * smooth((p.s - 22) / RAMP)
+		else
+			p.y = yB + (DEPTH - yB) * smooth((total - p.s - 14) / RAMP)
+		end
+		-- земля до раскопок: по оси и у обеих стен
+		p.g = ground(p.x, p.z)
+		p.gl = ground(p.x + p.tz * (HW + 6), p.z - p.tx * (HW + 6))
+		p.gr = ground(p.x - p.tz * (HW + 6), p.z + p.tx * (HW + 6))
+	end
+	-- портал там, где над сводом уже есть гора, или где дорога ушла на 9 вниз
+	local first, last
+	for i = 1, n do
+		local p = pts[i]
+		if p.s > 50 and (math.min(p.g, p.gl, p.gr) > p.y + CLEAR + 8 or p.y < yA - 9) then first = i break end
+	end
+	for i = n, 1, -1 do
+		local p = pts[i]
+		if total - p.s > 50 and (math.min(p.g, p.gl, p.gr) > p.y + CLEAR + 8 or p.y < yB - 9) then last = i break end
+	end
+
+	local function seg(i, j)
+		local a, b = pts[i], pts[j]
+		local A, B = Vector3.new(a.x, a.y, a.z), Vector3.new(b.x, b.y, b.z)
+		return CFrame.lookAt((A + B) / 2, B), (B - A).Magnitude
+	end
+	-- 0) где дорога на съезде выше земли, подсыпаем под неё
+	for i = 1, n - 1 do
+		if i < first or i >= last then
+			local p = pts[i]
+			local low = math.min(p.g, p.gl, p.gr)
+			if low < p.y - 1.5 then
+				local cf, len = seg(i, i + 1)
+				local h = p.y - 1.4 - low + 3
+				Terrain:FillBlock(CFrame.new(cf.X, p.y - 1.4 - h / 2, cf.Z) * CFrame.Angles(0, math.atan2(-p.tx, -p.tz), 0),
+					Vector3.new(HW * 2 + 14, h, len + 4), Enum.Material.Ground)
+			end
+		end
+	end
+	-- 1) насыпь: над закрытой частью всегда есть земля. У порталов — холмик
+	for i = first, last - 1 do
+		local cf, len = seg(i, i + 1)
+		local p = pts[i]
+		local near = math.min(p.s - pts[first].s, pts[last].s - p.s)
+		local want = p.y + CLEAR + 3 + (near < 110 and 7 * (1 - near / 110) + 2 or 2)
+		local low = math.min(p.g, p.gl, p.gr)
+		if low < want then
+			local h = want - low + 6
+			local flat = CFrame.new(cf.X, want - h / 2, cf.Z) * CFrame.Angles(0, math.atan2(-p.tx, -p.tz), 0)
+			Terrain:FillBlock(flat, Vector3.new(HW * 2 + 34, h, len + 6), Enum.Material.Grass)
+			-- пологие бока, чтобы насыпь не торчала кубом
+			if near < 110 and i % 2 == 0 then
+				for _, s in ipairs({ -1, 1 }) do
+					Terrain:FillBall(Vector3.new(cf.X + p.tz * s * (HW + 16), want - 15, cf.Z - p.tx * s * (HW + 16)), 15, Enum.Material.Grass)
+				end
+			end
+		end
+	end
+	-- 2) выемка и проход
+	for i = 1, n - 1 do
+		local cf, len = seg(i, i + 1)
+		local p = pts[i]
+		local open = i < first or i >= last
+		local up = open and math.max(p.g, p.gl, p.gr, p.y) - p.y + 14 or CLEAR + 1
+		Terrain:FillBlock(cf * CFrame.new(0, up / 2 - 1, 0), Vector3.new(HW * 2 + 4, up + 2, len + 3), Enum.Material.Air)
+		if i % 40 == 0 then task.wait() end
+	end
+	-- деревья над выемкой и порталами убираем
+	local veg = workspace:FindFirstChild("Vegetation")
+	if veg then
+		local drop = {}
+		for _, t in ipairs(veg:GetDescendants()) do
+			if t:IsA("BasePart") then
+				local q = t.Position
+				if q.X < -690 and q.X > -1930 and q.Z < 260 and q.Z > -1420 then
+					for i = 1, n do
+						local p = pts[i]
+						if (i < first + 10 or i > last - 10) and (p.x - q.X) ^ 2 + (p.z - q.Z) ^ 2 < 46 ^ 2 then
+							table.insert(drop, t)
+							break
+						end
+					end
+				end
+			end
+		end
+		for _, t in ipairs(drop) do t:Destroy() end
+	end
+
+	-- 3) дорога, стены, свод. Ровные прямые собираем длинными плитами
+	local i, lampS, count = 1, 0, 0
+	while i < n do
+		local open = i < first or i >= last
+		local j = i + 1
+		while not open and j < last and pts[j + 1].s - pts[i].s <= 50
+			and pts[i].tx * pts[j + 1].tx + pts[i].tz * pts[j + 1].tz > 0.99999
+			and math.abs(pts[j + 1].y - pts[i].y) < 0.02 do
+			j += 1
+		end
+		local a, b = pts[i], pts[j]
+		local cf, len = seg(i, j)
+		local bend = math.abs(a.tx * b.tz - a.tz * b.tx)
+		local ext = 0.4 + HW * 2 * bend
+		part(root, "Road", Vector3.new(HW * 2, 2, len + ext), cf * CFrame.new(0, -1, 0), ASPH, { Material = Enum.Material.Asphalt })
+		for _, s in ipairs({ -1, 1 }) do
+			part(root, "Edge", Vector3.new(0.5, 0.08, len + ext), cf * CFrame.new(s * 11, 0.04, 0), WHITE, GHOST)
+			local h, drop = CLEAR + 2, 0
+			if open then -- подпорная стенка чуть выше земли
+				local g = math.max(s < 0 and a.gl or a.gr, s < 0 and b.gl or b.gr, a.y)
+				h = math.max(1.6, g - a.y + 2.5)
+				if a.s < 20 or total - a.s < 14 then h = 0 end -- у самой дороги въезд открыт
+				drop = 2
+			end
+			if h > 0 then
+				part(root, "Wall", Vector3.new(2, h + 2 + drop, len + ext), cf * CFrame.new(s * (HW + 1), (h - 2 - drop) / 2, 0), CONC, { Material = CM })
+				part(root, "Curb", Vector3.new(1.4, 0.7, len + ext), cf * CFrame.new(s * (HW - 2.5), 0.35, 0), YEL, { Material = CM, CanCollide = false, CanQuery = false })
+			end
+		end
+		if (i // 1) % 2 == 0 or len > 20 then
+			part(root, "Dash", Vector3.new(0.5, 0.08, math.min(len, 10)), cf * CFrame.new(0, 0.04, 0), WHITE, GHOST)
+		end
+		if not open then
+			part(root, "Ceiling", Vector3.new(HW * 2 + 4, 2, len + ext), cf * CFrame.new(0, CLEAR + 1, 0), DARK, { Material = CM })
+			local mid = (a.s + b.s) / 2
+			if mid - lampS >= 22 then
+				lampS = mid
+				count += 1
+				local l = part(root, "TunnelLamp", Vector3.new(10, 0.3, 1.4), cf * CFrame.new(0, CLEAR - 0.2, 0), WARM, GLOW)
+				if count % 2 == 1 then
+					local light = Instance.new("PointLight")
+					light.Color, light.Range, light.Brightness, light.Shadows = WARM, 48, 1.3, false
+					light.Parent = l
+				end
+			end
+		end
+		i = j
+	end
+
+	-- 4) порталы и указатели
+	local function board(p, text, color)
+		local gui = Instance.new("SurfaceGui")
+		gui.Face = Enum.NormalId.Front
+		gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		gui.PixelsPerStud = 18
+		gui.LightInfluence = 0.2
+		gui.Parent = p
+		local t = Instance.new("TextLabel")
+		t.Size = UDim2.fromScale(1, 1)
+		t.BackgroundColor3, t.BorderSizePixel = color, 0
+		t.Font, t.TextScaled, t.TextColor3 = Enum.Font.GothamBold, true, WHITE
+		t.Text = text
+		t.Parent = gui
+	end
+	local BLUE, GREEN = Color3.fromRGB(30, 90, 160), Color3.fromRGB(30, 110, 60)
+	local function portal(k, sign, text)
+		local p = pts[k]
+		local at = Vector3.new(p.x, p.y, p.z)
+		local out = Vector3.new(p.tx, 0, p.tz) * sign -- наружу, навстречу въезжающему
+		local cf = CFrame.lookAt(at, at + out)
+		local head = part(root, "PortalHead", Vector3.new(HW * 2 + 30, 13, 4), cf * CFrame.new(0, CLEAR + 6.5, 0), CONC, { Material = CM })
+		for _, s in ipairs({ -1, 1 }) do
+			part(root, "PortalWing", Vector3.new(13, CLEAR + 4, 4), cf * CFrame.new(s * (HW + 8.5), CLEAR / 2 - 2, 0), CONC, { Material = CM })
+		end
+		part(root, "PortalStripe", Vector3.new(HW * 2, 1, 4.4), cf * CFrame.new(0, CLEAR + 0.6, 0), YEL, GLOW)
+		local b = part(root, "PortalSign", Vector3.new(34, 6, 0.6), cf * CFrame.new(0, CLEAR + 7, -2.4), BLUE, GHOST)
+		board(b, text, BLUE)
+		return head
+	end
+	portal(first, -1, "ТОННЕЛЬ · ВОЕННАЯ БАЗА")
+	portal(last, 1, "ТОННЕЛЬ · АЭРОДРОМ")
+	-- щит на ногах у съезда
+	local function road(x, z, y, toward, text)
+		local cf = CFrame.lookAt(Vector3.new(x, y, z), Vector3.new(toward.X, y, toward.Z))
+		for _, s in ipairs({ -1, 1 }) do
+			part(root, "SignLeg", Vector3.new(0.6, 10, 0.6), cf * CFrame.new(s * 8, 5, 0), DARK, { Material = Enum.Material.Metal, CanCollide = false })
+		end
+		local b = part(root, "RoadSign", Vector3.new(22, 6, 0.6), cf * CFrame.new(0, 11, 0), GREEN, GHOST)
+		board(b, text, GREEN)
+	end
+	road(-724, 208, yA, Vector3.new(-700, 0, 330), "← ТОННЕЛЬ НА БАЗУ")
+	road(-724, 142, yA, Vector3.new(-700, 0, 20), "ТОННЕЛЬ НА БАЗУ →")
+	print(("FlyCrash: тоннель аэродром — база готов: длина %.0f, закрыто %.0f, деталей %d"):format(
+		total, pts[last].s - pts[first].s, #root:GetChildren()))
+end
+do
+	local ok, err = pcall(buildBaseTunnel)
+	if not ok then warn("FlyCrash: тоннель на базу не собрался: " .. tostring(err)) end
+end
+
 -- вся карта стоит: лобби выпускает игроков только после этого, чтобы она не строилась у них на глазах
 task.spawn(function()
 	pcall(function() require(game:GetService("ServerScriptService"):WaitForChild("NaturalTerrain")).waitDone() end)
