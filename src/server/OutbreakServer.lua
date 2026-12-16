@@ -2,9 +2,13 @@
 -- Пассажиры толпятся у терминала и бегут к любому стоящему самолёту игрока, где есть места.
 -- Зомби охотятся на игроков и пассажиров. Укушенный пассажир сам становится зомби.
 -- Свои модели зомби можно положить в папку Workspace > Zombies.
+-- Охрана военной базы (солдаты) — отдельно от зомби: кнопка «Зомби: ВЫКЛ» её не убирает.
+-- Режим зомби: атрибут ZombiesEnabled у ReplicatedStorage/FlyCrash, кнопка в BotRace шлёт RemoteEvent ZombieMode.
 
 local Players = game:GetService("Players")
+local PathfindingService = game:GetService("PathfindingService")
 local ServerStorage = game:GetService("ServerStorage")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local CFG = {
 	ZOMBIES = 14,              -- сколько зомби одновременно
@@ -19,8 +23,32 @@ local CFG = {
 	CIV_RESPAWN = 5,
 	BOARD_SEARCH = 700,        -- с какого расстояния пассажир видит самолёт
 	ZOMBIE_AREA = { x = { 450, 1100 }, z = { -900, 900 } },   -- поля к востоку от аэропорта
+	HORDE_RUN = 17,            -- орда бежит к самолёту быстрее обычных зомби
+	MAX_ZOMBIES = 70,          -- больше зомби одновременно не бывает
+	HORDE_LIFETIME = 150,      -- зомби из орды исчезают через N секунд
+	GUARD_MAX = 6,             -- сколько НПС-охраны на военной базе
+	GUARD_SPAWN_CD = 18,       -- секунд отсчёта до следующего НПС на базе
 	CIV_AREA = { x = { -250, -216 }, z = { -120, 960 } },     -- посадочный перрон у рулёжки (где стоят самолёты)
+	CIV_AREA_CITY = { x = { -3280, -1680 }, z = { 2180, 3480 } }, -- улицы города и перрон городского аэропорта
 }
+
+local Net = ReplicatedStorage:WaitForChild("FlyCrash", 60)
+local function zombiesEnabled()
+	if not Net then return true end
+	local v = Net:GetAttribute("ZombiesEnabled")
+	if v == nil then return true end
+	return v == true
+end
+if Net and Net:GetAttribute("ZombiesEnabled") == nil then
+	Net:SetAttribute("ZombiesEnabled", true)
+end
+local zombieModeEvent = Net and Net:FindFirstChild("ZombieMode")
+if Net and not (zombieModeEvent and zombieModeEvent:IsA("RemoteEvent")) then
+	if zombieModeEvent then zombieModeEvent:Destroy() end
+	zombieModeEvent = Instance.new("RemoteEvent")
+	zombieModeEvent.Name = "ZombieMode"
+	zombieModeEvent.Parent = Net
+end
 
 local ANIM = {
 	R15 = { walk = "rbxassetid://507777826", idle = "rbxassetid://507766388" },
@@ -36,18 +64,26 @@ civFolder.Parent = workspace
 local store = Instance.new("Folder")
 store.Name = "ZombieTemplates"
 store.Parent = ServerStorage
+local guardStore = Instance.new("Folder")
+guardStore.Name = "GuardTemplates"
+guardStore.Parent = ServerStorage
 
 local api = ServerStorage:WaitForChild("FlyCrashAPI", 30)
 
----------------------------------------------------------------- ШАБЛОНЫ ЗОМБИ
-local function prepTemplate(m)
+---------------------------------------------------------------- ШАБЛОНЫ ЗОМБИ / ОХРАНЫ
+local GUARD_ASSET = {
+	[6272375055] = true,
+	[5609117667] = true, -- VDV Soldier
+	[10461057281] = true,
+}
+local function prepTemplate(m, dest)
 	for _, d in ipairs(m:GetDescendants()) do
 		if d:IsA("LuaSourceContainer") and d.Name ~= "Animate" then d:Destroy() end
 	end
 	for _, d in ipairs(m:GetDescendants()) do
 		if d:IsA("BasePart") then d.Anchored = false end
 	end
-	m.Parent = store
+	m.Parent = dest or store
 end
 local candidates = {}
 local folder = workspace:FindFirstChild("Zombies")
@@ -61,9 +97,23 @@ for _, m in ipairs(workspace:GetChildren()) do
 	end
 end
 for _, m in ipairs(candidates) do
-	if m:IsA("Model") and m:FindFirstChildOfClass("Humanoid") then prepTemplate(m) end
+	if m:IsA("Model") and m:FindFirstChildOfClass("Humanoid") then prepTemplate(m, store) end
 end
 if folder then folder:Destroy() end
+-- солдаты с полосы → охрана военной базы
+for _, m in ipairs(workspace:GetChildren()) do
+	if m:IsA("Model") and m:FindFirstChildOfClass("Humanoid") then
+		local id = 0
+		pcall(function() id = m.SourceAssetId end)
+		local n = string.lower(m.Name)
+		local named = string.find(n, "vdv", 1, true) or string.find(n, "soldier", 1, true)
+			or string.find(n, "солдат", 1, true) or string.find(n, "охран", 1, true)
+		if GUARD_ASSET[id] or named then
+			prepTemplate(m, guardStore)
+			print("FlyCrash: охрана базы ← " .. m.Name)
+		end
+	end
+end
 
 local function rig(skin, torso, legs, name)
 	local desc = Instance.new("HumanoidDescription")
@@ -92,7 +142,7 @@ end
 -- несколько вариантов пассажиров (разная одежда)
 local civTemplates = {}
 local SKINS = { Color3.fromRGB(255, 220, 190), Color3.fromRGB(235, 190, 150), Color3.fromRGB(180, 130, 95), Color3.fromRGB(120, 85, 60) }
-local SHIRTS = { Color3.fromRGB(40, 90, 180), Color3.fromRGB(200, 50, 50), Color3.fromRGB(240, 240, 240), Color3.fromRGB(60, 140, 80), Color3.fromRGB(240, 180, 40), Color3.fromRGB(120, 60, 160) }
+local SHIRTS = { Color3.fromRGB(40, 90, 180), Color3.fromRGB(200, 50, 50), Color3.fromRGB(240, 240, 240), Color3.fromRGB(235, 120, 40), Color3.fromRGB(240, 180, 40), Color3.fromRGB(120, 60, 160) }
 local PANTS = { Color3.fromRGB(40, 45, 60), Color3.fromRGB(90, 70, 50), Color3.fromRGB(30, 30, 35), Color3.fromRGB(70, 90, 130) }
 for i = 1, 6 do
 	local c = rig(SKINS[(i - 1) % #SKINS + 1], SHIRTS[i], PANTS[(i - 1) % #PANTS + 1], "Пассажир")
@@ -151,8 +201,8 @@ end
 local spawnZombie, spawnCivilian -- объявлены ниже
 
 ---------------------------------------------------------------- ЗОМБИ
-local function nearestPrey(pos)
-	local best, bestD = nil, CFG.AGGRO
+local function nearestPrey(pos, maxDist)
+	local best, bestD = nil, maxDist or CFG.AGGRO
 	for _, p in ipairs(Players:GetPlayers()) do
 		local c = p.Character
 		local h = c and c:FindFirstChildOfClass("Humanoid")
@@ -173,13 +223,53 @@ local function nearestPrey(pos)
 	return best, bestD
 end
 
-local function zombieBrain(m, hum, root)
+local planeCache, planeCacheT = {}, 0
+local function groundPlanes()
+	if os.clock() - planeCacheT > 0.5 and api then
+		planeCacheT = os.clock()
+		local ok, list = pcall(function() return api:Invoke("groundPlanes") end)
+		planeCache = (ok and list) or {}
+	end
+	return planeCache
+end
+
+local function nearestPlane(pos, maxD)
+	local best, bd = nil, maxD
+	for _, pl in ipairs(groundPlanes()) do
+		local d = Vector3.new(pl.pos.X - pos.X, 0, pl.pos.Z - pos.Z).Magnitude
+		if d < bd then best, bd = pl, d end
+	end
+	return best, bd
+end
+
+local GUARD_BASE = { x = -2400, z = -2200, hx = 400, hz = 520 }
+local function inGuardBase(pos)
+	return math.abs(pos.X - GUARD_BASE.x) < GUARD_BASE.hx and math.abs(pos.Z - GUARD_BASE.z) < GUARD_BASE.hz
+end
+
+local function zombieBrain(m, hum, root, rusher)
 	local lastHit, nextWander, stuckT = 0, 0, 0
 	local lastPos = root.Position
+	local guard = m:GetAttribute("FCGuard") == true
 	while m.Parent and hum.Health > 0 do
 		local now = os.clock()
-		local prey, dist = nearestPrey(root.Position)
-		if prey then
+		local prey, dist = nearestPrey(root.Position, guard and 240 or nil)
+		if guard and prey and not inGuardBase(prey.root.Position) and dist > 70 then
+			prey, dist = nil, nil
+		end
+		-- орда сначала бежит к самолёту; обычные зомби идут к нему, если рядом нет людей
+		local plane, pd = nearestPlane(root.Position, rusher and 1500 or (guard and 180 or 450))
+		if guard and plane and not inGuardBase(plane.pos) then
+			plane, pd = nil, nil
+		end
+		if plane and (rusher or not prey) and not (prey and dist < 12) then
+			hum.WalkSpeed = rusher and CFG.HORDE_RUN or CFG.ZOMBIE_RUN
+			hum:MoveTo(Vector3.new(plane.pos.X, root.Position.Y, plane.pos.Z))
+			if pd < plane.radius + 10 and math.random() < 0.3 then
+				hum.Jump = true -- колотят по самолёту
+			end
+			prey = nil
+		elseif prey then
 			hum.WalkSpeed = CFG.ZOMBIE_RUN
 			hum:MoveTo(prey.root.Position)
 			if dist < 5 and now - lastHit > CFG.HIT_COOLDOWN then
@@ -197,7 +287,13 @@ local function zombieBrain(m, hum, root)
 		elseif now > nextWander then
 			nextWander = now + math.random(3, 6)
 			hum.WalkSpeed = CFG.ZOMBIE_WALK
-			hum:MoveTo(root.Position + Vector3.new(math.random(-40, 40), 0, math.random(-40, 40)))
+			if guard then
+				local gx = GUARD_BASE.x + math.random(-200, 200)
+				local gz = GUARD_BASE.z + math.random(-260, 260)
+				hum:MoveTo(groundPos(gx, gz))
+			else
+				hum:MoveTo(root.Position + Vector3.new(math.random(-40, 40), 0, math.random(-40, 40)))
+			end
 		end
 		local moved = (root.Position - lastPos).Magnitude
 		if prey and moved < 0.5 then
@@ -215,35 +311,133 @@ local function zombieBrain(m, hum, root)
 end
 
 local zombieCount = 0
-spawnZombie = function(atPos, infected)
-	local templates = store:GetChildren()
-	if #templates == 0 then return end
-	local m = templates[math.random(#templates)]:Clone()
+spawnZombie = function(atPos, infected, rusher, guard)
+	if not guard and not zombiesEnabled() then return end
+	local pool = store:GetChildren()
+	if guard and #guardStore:GetChildren() > 0 then
+		pool = guardStore:GetChildren()
+	end
+	if #pool == 0 or #zombiesLive:GetChildren() >= CFG.MAX_ZOMBIES then return end
+	local m = pool[math.random(#pool)]:Clone()
 	local hum = m:FindFirstChildOfClass("Humanoid")
 	local root = rootOf(m)
 	if not hum or not root then
 		m:Destroy()
 		return
 	end
+	if guard then
+		infected = true
+		m:SetAttribute("FCGuard", true)
+		m.Name = "Охрана"
+		hum.DisplayName = "Охрана"
+		hum.MaxHealth = math.max(hum.MaxHealth, 120)
+		hum.Health = hum.MaxHealth
+		hum.WalkSpeed = CFG.ZOMBIE_WALK + 2
+	end
 	local pos = atPos or randIn(CFG.ZOMBIE_AREA)
 	m:PivotTo(CFrame.new(pos) * CFrame.Angles(0, math.rad(math.random(0, 359)), 0))
-	hum.Health = hum.MaxHealth
-	hum.WalkSpeed = CFG.ZOMBIE_WALK
+	if not guard then
+		hum.Health = hum.MaxHealth
+		hum.WalkSpeed = CFG.ZOMBIE_WALK
+	end
 	m.Parent = zombiesLive
 	pcall(function() root:SetNetworkOwner(nil) end)
 	setupAnimation(m, hum)
+	if not guard then
+		local lib = game:GetService("ReplicatedStorage"):FindFirstChild("FlyCrashSounds")
+		local src = lib and lib:FindFirstChild("Zombies")
+		if src and src:IsA("Sound") and (src.SoundId ~= "" or src:GetAttribute("SndId")) and not root:FindFirstChild("ZombieGrowl") then
+			local s = src:Clone()
+			s.SoundId = src:GetAttribute("SndId") or src.SoundId -- качается только с первым зомби
+			s.Name = "ZombieGrowl"
+			s.Looped = true
+			s.Volume = 0.7
+			s.RollOffMinDistance = 6
+			s.RollOffMaxDistance = 80
+			s.Parent = root
+			s:Play()
+		end
+	end
 	if not infected then zombieCount += 1 end
 	hum.Died:Connect(function()
 		task.delay(4, function() m:Destroy() end)
 		-- обычные зомби возрождаются; «заражённые» — нет (их становится больше только от укусов)
 		if not infected then
-			zombieCount -= 1
+			zombieCount = math.max(0, zombieCount - 1)
 			task.delay(CFG.ZOMBIE_RESPAWN, function()
 				if zombieCount < CFG.ZOMBIES then spawnZombie() end
 			end)
 		end
 	end)
-	task.spawn(zombieBrain, m, hum, root)
+	if rusher then
+		task.delay(CFG.HORDE_LIFETIME, function()
+			if m.Parent and hum.Health > 0 then m:Destroy() end
+		end)
+	end
+	task.spawn(zombieBrain, m, hum, root, rusher)
+end
+
+local function clearZombies()
+	for _, z in ipairs(zombiesLive:GetChildren()) do
+		if z:GetAttribute("FCGuard") ~= true then z:Destroy() end -- охрана базы остаётся
+	end
+	zombieCount = 0
+end
+
+local function fillZombies()
+	if not zombiesEnabled() then return end
+	while zombiesEnabled() and zombieCount < CFG.ZOMBIES do
+		spawnZombie()
+		task.wait(0.05)
+	end
+end
+
+local function setZombiesEnabled(on, who)
+	on = on == true
+	print("OutbreakServer: зомби " .. (on and "ВКЛ" or "ВЫКЛ") .. (who and (" (" .. who .. ")") or ""))
+	-- AttributeChanged ниже сам очистит/наполнит ZombiesLive
+	if Net then
+		if Net:GetAttribute("ZombiesEnabled") == on then
+			if on then fillZombies() else clearZombies() end
+		else
+			Net:SetAttribute("ZombiesEnabled", on)
+		end
+	elseif on then
+		fillZombies()
+	else
+		clearZombies()
+	end
+end
+
+if zombieModeEvent then
+	zombieModeEvent.OnServerEvent:Connect(function(player, on)
+		if typeof(on) ~= "boolean" then return end
+		setZombiesEnabled(on, player and player.Name)
+	end)
+end
+-- Studio: можно переключить атрибут FlyCrash.ZombiesEnabled вручную
+if Net then
+	Net:GetAttributeChangedSignal("ZombiesEnabled"):Connect(function()
+		if zombiesEnabled() then
+			fillZombies()
+		else
+			clearZombies()
+		end
+	end)
+end
+
+-- ОРДА: толпа зомби появляется кольцом вокруг самолёта и бежит к нему
+local hordeEvent = ServerStorage:WaitForChild("FlyCrashHorde", 30)
+if hordeEvent then
+	hordeEvent.Event:Connect(function(pos, count)
+		for i = 1, count do
+			local ang = math.random() * math.pi * 2
+			local r = math.random(160, 240)
+			local p = groundPos(pos.X + math.cos(ang) * r, pos.Z + math.sin(ang) * r)
+			task.spawn(spawnZombie, p, true, true)
+			if i % 4 == 0 then task.wait(0.1) end
+		end
+	end)
 end
 
 ---------------------------------------------------------------- ПАССАЖИРЫ
@@ -260,8 +454,25 @@ local function nearestZombie(pos, radius)
 	return best, bestD
 end
 
-local function civBrain(m, hum, root)
-	local nextWander = 0
+local function moveToward(hum, pos, goal)
+	local path = PathfindingService:CreatePath({
+		AgentRadius = 2, AgentHeight = 5, AgentCanJump = true, WaypointSpacing = 8,
+	})
+	local ok = pcall(function() path:ComputeAsync(pos, goal) end)
+	if ok and path.Status == Enum.PathStatus.Success then
+		local wps = path:GetWaypoints()
+		local wp = wps[math.min(3, #wps)]
+		if wp then
+			if wp.Action == Enum.PathWaypointAction.Jump then hum.Jump = true end
+			hum:MoveTo(wp.Position)
+			return
+		end
+	end
+	hum:MoveTo(goal)
+end
+
+local function civBrain(m, hum, root, area)
+	local nextWander, pathTick = 0, 0
 	while m.Parent and hum.Health > 0 do
 		local now = os.clock()
 		local pos = root.Position
@@ -279,7 +490,11 @@ local function civBrain(m, hum, root)
 		local z = nearestZombie(pos, 60)
 		if best then
 			hum.WalkSpeed = CFG.CIV_RUN
-			hum:MoveTo(Vector3.new(best.pos.X, pos.Y, best.pos.Z))
+			pathTick += 1
+			-- путь пересчитываем не каждый тик: 30 пассажиров и полный поиск каждый кадр кладут сервер
+			if pathTick % 3 == 1 then
+				moveToward(hum, pos, Vector3.new(best.pos.X, pos.Y, best.pos.Z))
+			end
 			if bestD < best.radius then
 				local ok, boarded = pcall(function() return api:Invoke("board", best.id) end)
 				if ok and boarded then
@@ -298,17 +513,20 @@ local function civBrain(m, hum, root)
 			nextWander = now + math.random(3, 7)
 			hum.WalkSpeed = 8
 			-- гуляем только в пределах посадочного перрона
-			local a = CFG.CIV_AREA
-			local tx = math.clamp(pos.X + math.random(-20, 20), a.x[1], a.x[2])
-			local tz = math.clamp(pos.Z + math.random(-30, 30), a.z[1], a.z[2])
+			local a = area
+			local wide = (a.x[2] - a.x[1]) > 200
+			local tx = math.clamp(pos.X + (wide and math.random(-70, 70) or math.random(-20, 20)), a.x[1], a.x[2])
+			local tz = math.clamp(pos.Z + (wide and math.random(-70, 70) or math.random(-30, 30)), a.z[1], a.z[2])
 			hum:MoveTo(Vector3.new(tx, pos.Y, tz))
 		end
 		task.wait(0.4)
 	end
 end
 
-spawnCivilian = function()
-	if #civTemplates == 0 or #civFolder:GetChildren() >= CFG.CIVILIANS then return end
+spawnCivilian = function(fromTraffic)
+	-- привезённые NPC-машинами — сверх обычного лимита, но не бесконечно
+	local cap = fromTraffic == true and CFG.CIVILIANS + 12 or CFG.CIVILIANS
+	if #civTemplates == 0 or #civFolder:GetChildren() >= cap then return end
 	local m = civTemplates[math.random(#civTemplates)]:Clone()
 	local hum = m:FindFirstChildOfClass("Humanoid")
 	local root = rootOf(m)
@@ -316,7 +534,19 @@ spawnCivilian = function()
 		m:Destroy()
 		return
 	end
-	m:PivotTo(CFrame.new(randIn(CFG.CIV_AREA)) * CFrame.Angles(0, math.rad(math.random(0, 359)), 0))
+	-- поровну: на главном перроне и у городского терминала (если он построен)
+	local area = CFG.CIV_AREA
+	if fromTraffic ~= true and workspace:FindFirstChild("CityAirport") then
+		local city = 0
+		for _, c in ipairs(civFolder:GetChildren()) do
+			if c:GetAttribute("CivCity") then city += 1 end
+		end
+		if city < 16 then
+			area = CFG.CIV_AREA_CITY
+			m:SetAttribute("CivCity", true)
+		end
+	end
+	m:PivotTo(CFrame.new(randIn(area)) * CFrame.Angles(0, math.rad(math.random(0, 359)), 0))
 	hum.WalkSpeed = 8
 	m.Parent = civFolder
 	pcall(function() root:SetNetworkOwner(nil) end)
@@ -325,7 +555,79 @@ spawnCivilian = function()
 		task.delay(3, function() m:Destroy() end)
 		task.delay(CFG.CIV_RESPAWN, spawnCivilian)
 	end)
-	task.spawn(civBrain, m, hum, root)
+	task.spawn(civBrain, m, hum, root, area)
+end
+
+-- NPC-машины, удравшие от орды, высаживают людей у аэропорта — они встают в очередь на рейс
+do
+	local ev = Instance.new("BindableEvent")
+	ev.Name = "FlyCrashSpawnCivs"
+	ev.Parent = ServerStorage
+	ev.Event:Connect(function(count)
+		for _ = 1, math.clamp(tonumber(count) or 0, 0, 6) do
+			spawnCivilian(true)
+			task.wait(0.2)
+		end
+	end)
+end
+
+---------------------------------------------------------------- ВЫСАДКА В УБЕЖИЩЕ
+-- спасённые выходят из самолёта и идут к терминалу; зомби и посадка их не трогают
+local rescuedFolder = Instance.new("Folder")
+rescuedFolder.Name = "Rescued"
+rescuedFolder.Parent = workspace
+local exitParams = RaycastParams.new()
+exitParams.FilterType = Enum.RaycastFilterType.Exclude
+
+local function exitGround(pos)
+	local list = { zombiesLive, civFolder, rescuedFolder }
+	local fl = workspace:FindFirstChild("Flights")
+	if fl then table.insert(list, fl) end
+	exitParams.FilterDescendantsInstances = list
+	local hit = workspace:Raycast(pos + Vector3.new(0, 60, 0), Vector3.new(0, -200, 0), exitParams)
+	return Vector3.new(pos.X, (hit and hit.Position.Y or pos.Y) + 3, pos.Z)
+end
+
+local function walkOut(door, outward, target, idx)
+	if #civTemplates == 0 then return end
+	local m = civTemplates[math.random(#civTemplates)]:Clone()
+	local hum = m:FindFirstChildOfClass("Humanoid")
+	local root = rootOf(m)
+	if not hum or not root then
+		m:Destroy()
+		return
+	end
+	hum.DisplayName = "Спасён"
+	local side = Vector3.new(-outward.Z, 0, outward.X)
+	local start = exitGround(door + side * ((idx % 3) - 1) * 2.5)
+	m:PivotTo(CFrame.lookAt(start, start + outward))
+	hum.WalkSpeed = 11
+	m.Parent = rescuedFolder
+	pcall(function() root:SetNetworkOwner(nil) end)
+	setupAnimation(m, hum)
+	-- сначала отходим от самолёта, потом к терминалу
+	hum:MoveTo(start + outward * 18 + side * ((idx % 5) - 2) * 3)
+	task.wait(1.6)
+	local t0 = os.clock()
+	while m.Parent and hum.Health > 0 and os.clock() - t0 < 35 do
+		local goal = target and Vector3.new(target.X, root.Position.Y, target.Z) or (root.Position + outward * 40)
+		if (Vector3.new(root.Position.X - goal.X, 0, root.Position.Z - goal.Z)).Magnitude < 14 then break end
+		hum:MoveTo(goal)
+		task.wait(1.5)
+	end
+	if m.Parent then m:Destroy() end
+end
+
+local disembark = ServerStorage:WaitForChild("FlyCrashDisembark", 30)
+if disembark then
+	disembark.Event:Connect(function(door, count, outward, goal)
+		local term = workspace:FindFirstChild("SafeTerminal", true) or workspace:FindFirstChild("SafeZone", true)
+		local target = goal or (term and term:IsA("BasePart") and term.Position or nil)
+		for i = 1, count do
+			task.spawn(walkOut, door, outward, target, i)
+			task.wait(0.45)
+		end
+	end)
 end
 
 ---------------------------------------------------------------- СТАРТ
@@ -337,7 +639,28 @@ for _ = 1, CFG.CIVILIANS do
 	spawnCivilian()
 	task.wait(0.1)
 end
-for _ = 1, CFG.ZOMBIES do
-	spawnZombie()
-	task.wait(0.2)
-end
+task.spawn(fillZombies)
+task.spawn(function()
+	local nextAt = os.clock() + 3
+	while true do
+		local n = 0
+		for _, z in ipairs(zombiesLive:GetChildren()) do
+			if z:GetAttribute("FCGuard") == true then n += 1 end
+		end
+		local left = math.max(0, math.ceil(nextAt - os.clock()))
+		pcall(function()
+			workspace:SetAttribute("BaseGuardCount", n)
+			workspace:SetAttribute("BaseGuardMax", CFG.GUARD_MAX)
+			workspace:SetAttribute("BaseGuardIn", n >= CFG.GUARD_MAX and -1 or left)
+		end)
+		if n < CFG.GUARD_MAX and os.clock() >= nextAt then
+			local x = GUARD_BASE.x + math.random(-190, 190)
+			local z = GUARD_BASE.z + math.random(-250, 250)
+			spawnZombie(groundPos(x, z), true, false, true)
+			nextAt = os.clock() + CFG.GUARD_SPAWN_CD
+		elseif n >= CFG.GUARD_MAX then
+			nextAt = os.clock() + CFG.GUARD_SPAWN_CD
+		end
+		task.wait(0.5)
+	end
+end)

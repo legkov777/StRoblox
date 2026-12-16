@@ -50,7 +50,7 @@ local CFG = {
 	ZOMBIE_REWARD = 10,
 	START_MONEY = 300,
 	HARD_LANDING_VY = -50,  -- studs/с; на приборе это -25 м/с (быстрее — крушение)
-	CLIMB_DRAG = 20,
+	CLIMB_DRAG = 20 * 3.75 / Shared.KMH,
 	RESPAWN_AFTER_CRASH = 6,
 	AUTO_CHAOS_FIRST = 18,   -- через сколько сек в воздухе первое случайное ЧП
 	AUTO_CHAOS_MIN = 35,     -- пауза между ЧП
@@ -151,6 +151,15 @@ for _, p in ipairs(workspace:GetChildren()) do
 		})
 		p.Material = Enum.Material.Neon
 		p.Transparency = 0.25
+		-- место на самой полосе: взлёт по левой половине (если смотреть из кабины)
+		for _, rp in ipairs(runwayParts) do
+			local at = rp.CFrame:PointToObjectSpace(p.Position)
+			if math.abs(at.X) < rp.Size.X / 8 and math.abs(at.Z) <= rp.Size.Z / 2 then
+				p.CFrame = p.CFrame * CFrame.new(-rp.Size.X / 4, 0, 0)
+				spawns[#spawns].pos = Vector3.new(p.Position.X, spawns[#spawns].pos.Y, p.Position.Z)
+				break
+			end
+		end
 		p.CanCollide = false
 		p.CanQuery = false -- маркер, не мешает кликам
 		p.CanTouch = false
@@ -2712,7 +2721,6 @@ local SOUND_IDS = {
 	Geese = "rbxassetid://99737111781406",
 	Drone = "rbxassetid://101467757543907",
 	EngineFail = "rbxassetid://115477595198682",
-	Tower = "rbxassetid://100561343001939",
 	Landing = "rbxassetid://101810991514557",
 	Music = "rbxassetid://0",
 	Music2 = "rbxassetid://0",
@@ -2764,8 +2772,33 @@ for name, id in pairs(SOUND_IDS) do
 	end
 end
 
+-- Звуки не качаются при входе: настоящие номера лежат на сервере, а в ReplicatedStorage — пустышки
+-- с атрибутом SndId. Файл скачивается, только когда звук действительно включили.
+local function muteUntilUsed(s)
+	if s:IsA("Sound") and s.SoundId ~= "" then
+		s:SetAttribute("SndId", s.SoundId)
+		s.SoundId = ""
+	end
+end
+local SoundBank = Instance.new("Folder")
+SoundBank.Name = "FlyCrashSoundBank"
+SoundBank.Parent = ServerStorage
+if SoundLib then
+	local tower = SoundLib:FindFirstChild("Tower") -- запись диспетчеров убрана совсем
+	if tower then tower:Destroy() end
+	for _, s in ipairs(SoundLib:GetChildren()) do
+		s:Clone().Parent = SoundBank
+		muteUntilUsed(s)
+	end
+end
+local function muteModel(m)
+	for _, d in ipairs(m:GetDescendants()) do muteUntilUsed(d) end
+end
+for _, m in ipairs(hangarStore:GetChildren()) do muteModel(m) end
+hangarStore.ChildAdded:Connect(function(m) task.defer(muteModel, m) end)
+
 local function getSound(name)
-	local snd = SoundLib and SoundLib:FindFirstChild(name)
+	local snd = SoundBank:FindFirstChild(name)
 	if snd and snd:IsA("Sound") and snd.SoundId ~= "" and snd.SoundId ~= "rbxassetid://0" then return snd end
 	return nil
 end
@@ -3451,7 +3484,9 @@ CHAOS.plane = function(f)
 		m.PrimaryPart = b
 	end
 	m.Name = "OncomingPlane"
-	addHazard(f, m, startPos, 130, 32, 14, function(ff)
+	-- встречный летит со скоростью своей модели, в том же масштабе, что и прибор
+	local oncoming = math.clamp((m:GetAttribute("FCTopSpeed") or 500) * 0.7 / Shared.KMH, 40, 120)
+	addHazard(f, m, startPos, oncoming, 32, 14, function(ff)
 		crash(ff, "Столкновение со встречным бортом")
 	end)
 	playSound("Alarm", f.core)
@@ -3787,7 +3822,7 @@ spawnFlight = function(owner, planeName, livery, at)
 	f.driftT = 0
 	-- машины не летают: своя физика в stepCar
 	if isCar then
-		f.perf.max = math.min(f.perf.max, 480 / Shared.KMH)
+		f.perf.max = math.min(plane:GetAttribute("FCTopSpeed") or 600, 480) / Shared.CAR_KMH
 		f.perf.takeoff = math.huge
 		f.perf.stall = 0
 		f.carAccel = math.clamp(f.perf.max / 30, 0.8, 1.8)
@@ -4577,7 +4612,7 @@ ChaosEvent.OnServerEvent:Connect(function(p, kind, arg)
 	end
 
 	if kind == "sound" then
-		local allowed = { EngineStart = true, Pilots = true, Stewardess = true, Alarm = true, Tower = true, PullUp = true }
+		local allowed = { EngineStart = true, Pilots = true, Stewardess = true, Alarm = true, PullUp = true }
 		if typeof(arg) == "string" and allowed[arg] then
 			for _, f in ipairs(targets) do playSound(arg, f.core) end
 		end
@@ -5459,7 +5494,7 @@ local function publish(f)
 	local gY = st.groundY
 	if gY == -math.huge then gY = 0 end
 	local pl = f.plane
-	pl:SetAttribute("Speed", math.floor(st.speed * Shared.KMH + 0.5))
+	pl:SetAttribute("Speed", math.floor(st.speed * (f.isCar and Shared.CAR_KMH or Shared.KMH) + 0.5))
 	pl:SetAttribute("Altitude", math.max(0, math.floor((st.pos.Y - gY) * Shared.ALT)))
 	pl:SetAttribute("Throttle", math.floor(st.throttle * 100 + 0.5))
 	pl:SetAttribute("Pitch", math.floor(math.deg(st.pitch) * 10) / 10)
@@ -5618,19 +5653,6 @@ local function zombiesAttackPlanes()
 		end
 	end
 end
-
--- фон в аэропорту: переговоры диспетчеров из башни
-task.spawn(function()
-	local ap = workspace:FindFirstChild("Airport")
-	local tower = ap and ap:FindFirstChild("Tower")
-	if tower and tower:IsA("BasePart") then
-		local s = playSound("Tower", tower, true)
-		if s then
-			s.Volume = 0.5
-			s.RollOffMaxDistance = 600
-		end
-	end
-end)
 
 ---------------------------------------------------------------- ИГРОКИ
 Players.PlayerAdded:Connect(loadPlayer)
@@ -6483,14 +6505,21 @@ task.spawn(function()
 	-- танк-патруль: плавно едет за нарушителями (не телепортами)
 	task.spawn(function()
 		local function pickChaseTank()
+			local btr, car, tank = nil, nil, nil
 			for _, m in ipairs(folder:GetChildren()) do
-				local n = string.lower(m.Name)
-				if m:IsA("Model") and m:GetAttribute("FCWrecked") ~= true
-					and (string.find(n, "tank", 1, true) or string.find(n, "танк", 1, true) or string.find(n, "bradley", 1, true)) then
-					return m
+				if m:IsA("Model") and m:GetAttribute("FCWrecked") ~= true then
+					local n = string.lower(m.Name)
+					if string.find(n, "btr", 1, true) then
+						btr = btr or m
+					elseif string.find(n, "truck", 1, true) or string.find(n, "car", 1, true)
+						or string.find(n, "politie", 1, true) or string.find(n, "police", 1, true) then
+						car = car or m
+					elseif string.find(n, "tank", 1, true) or string.find(n, "танк", 1, true) or string.find(n, "bradley", 1, true) then
+						tank = tank or m
+					end
 				end
 			end
-			return nil
+			return btr or car or tank
 		end
 		local tank = pickChaseTank()
 		if not tank then
@@ -6521,7 +6550,7 @@ task.spawn(function()
 				local hum = ch and ch:FindFirstChildOfClass("Humanoid")
 				if hrp and hum and hum.Health > 0 then
 					local p = hrp.Position
-					if math.abs(p.X - BX) < 420 and math.abs(p.Z - BZ) < 540 then
+					if math.abs(p.X - BX) < 480 and p.Z > BZ - 900 and p.Z < BZ + 860 then
 						local seat = hum.SeatPart
 						local inPark = seat and seat:IsDescendantOf(folder)
 						if not inPark then
@@ -6537,6 +6566,14 @@ task.spawn(function()
 			local d = (b - a + math.pi) % (math.pi * 2) - math.pi
 			return d
 		end
+		local route = {
+			Vector3.new(BX + 160, 0, BZ + 500),
+			Vector3.new(BX + 160, 0, BZ - 200),
+			Vector3.new(BX + 340, 0, BZ - 200),
+			Vector3.new(BX + 340, 0, BZ + 360),
+			Vector3.new(BX + 160, 0, BZ + 620),
+		}
+		local wp = 1
 		local conn
 		conn = RunService.Heartbeat:Connect(function(dt)
 			if not tank.Parent or tank:GetAttribute("FCWrecked") == true then
@@ -6556,13 +6593,11 @@ task.spawn(function()
 					if hum then hum:TakeDamage(14) end
 				end
 			else
-				local homeFlat = (Vector3.new(home.Position.X, 0, home.Position.Z) - Vector3.new(pos.X, 0, pos.Z)).Magnitude
-				if homeFlat > 5 then
-					wantSpeed = 18
-				else
-					wantSpeed = 0
-					goal = home.Position
-				end
+				local mark = route[wp]
+				goal = Vector3.new(mark.X, pos.Y, mark.Z)
+				wantSpeed = 20
+				local left = (Vector3.new(mark.X, 0, mark.Z) - Vector3.new(pos.X, 0, pos.Z)).Magnitude
+				if left < 16 then wp = wp % #route + 1 end
 			end
 			local flat = Vector3.new(goal.X - pos.X, 0, goal.Z - pos.Z)
 			if flat.Magnitude > 0.4 then

@@ -1,11 +1,10 @@
--- BotRace: табло гонки + зомби; лобби — только короткая подсказка (главное — Neon-пады у Spawn).
+-- BotRace: табло гонки + кнопка зомби; в лобби — строка с подсказкой и кнопка «В ИГРУ».
 -- Куда: StarterPlayer > StarterPlayerScripts -> LocalScript с именем BotRace.
--- Площадки 0/2 0/4 0/6 строит BotPilots в Workspace/LobbyPads — этот UI их не перекрывает.
+-- Сам зал с площадками 2/4/6 строит BotPilots (Workspace/LobbyHall).
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
-local ContextActionService = game:GetService("ContextActionService")
 local player = Players.LocalPlayer
 local Net = ReplicatedStorage:WaitForChild("FlyCrash")
 local ZombieMode = Net:WaitForChild("ZombieMode", 30)
@@ -147,6 +146,7 @@ task.spawn(function()
 				local snd = core:FindFirstChild("BotEngine")
 				if not snd then
 					snd = src:Clone()
+					snd.SoundId = src:GetAttribute("SndId") or src.SoundId
 					snd.Name = "BotEngine"
 					snd.Looped = true
 					snd.Volume = 0.35
@@ -161,176 +161,58 @@ task.spawn(function()
 	end
 end)
 
----------------------------------------------------------------- ЛОББИ: крошечная подсказка — 3D Neon-пады у Spawn главные
+---------------------------------------------------------------- ЛОББИ: подсказка, отсчёт и «В ИГРУ»
 local lobby = Instance.new("ScreenGui")
 lobby.Name = "PilotLobby"
 lobby.ResetOnSpawn = false
 lobby.IgnoreGuiInset = true
-lobby.DisplayOrder = 15 -- ниже FlyCrashUI / ангара / заставки
-lobby.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+lobby.DisplayOrder = 90 -- под заставкой
 lobby.Parent = player:WaitForChild("PlayerGui")
 
-local tip = Instance.new("Frame")
-tip.AnchorPoint = Vector2.new(0.5, 0)
-tip.Position = UDim2.new(0.5, 0, 0, 38)
-tip.Size = UDim2.fromOffset(420, 52)
-tip.BackgroundColor3 = Color3.fromRGB(9, 16, 28)
-tip.BackgroundTransparency = 0.28
-tip.BorderSizePixel = 0
+local tip = Instance.new("TextLabel")
+tip.AnchorPoint, tip.Position, tip.Size = Vector2.new(0.5, 0), UDim2.new(0.5, 0, 0, 44), UDim2.fromOffset(330, 44)
+tip.BackgroundColor3, tip.BackgroundTransparency = BG, 0.15
+tip.Font, tip.TextSize, tip.TextColor3 = Enum.Font.GothamBlack, 20, TEXT
 tip.Parent = lobby
 Instance.new("UICorner").Parent = tip
 local edge = Instance.new("UIStroke")
-edge.Color, edge.Thickness = LINE, 1.2
+edge.Color, edge.Thickness, edge.ApplyStrokeMode = YELLOW, 2, Enum.ApplyStrokeMode.Border
 edge.Parent = tip
-
-local title = Instance.new("TextLabel")
-title.BackgroundTransparency = 1
-title.Position = UDim2.fromOffset(10, 4)
-title.Size = UDim2.new(1, -100, 0, 18)
-title.Font = Enum.Font.GothamBlack
-title.TextSize = 14
-title.TextColor3 = YELLOW
-title.TextXAlignment = Enum.TextXAlignment.Left
-title.TextTruncate = Enum.TextTruncate.AtEnd
-title.Text = "ЛОББИ: светящиеся пады у Spawn"
-title.Parent = tip
-
-local info = Instance.new("TextLabel")
-info.BackgroundTransparency = 1
-info.Position = UDim2.fromOffset(10, 24)
-info.Size = UDim2.new(1, -100, 0, 22)
-info.Font = Enum.Font.GothamBold
-info.TextSize = 12
-info.TextColor3 = TEXT
-info.TextXAlignment = Enum.TextXAlignment.Left
-info.TextTruncate = Enum.TextTruncate.AtEnd
-info.Text = "2 / 4 / 6 мест — встань на Neon-пол"
-info.Parent = tip
-
+-- сверху справа: внизу на телефоне джойстик и прыжок
 local go = Instance.new("TextButton")
-go.AnchorPoint = Vector2.new(1, 0.5)
-go.Position = UDim2.new(1, -8, 0.5, 0)
-go.Size = UDim2.fromOffset(78, 36)
-go.BackgroundColor3 = Color3.fromRGB(40, 180, 90)
-go.TextColor3 = Color3.new(1, 1, 1)
-go.Font = Enum.Font.GothamBlack
-go.TextSize = 14
-go.Text = "В ИГРУ"
-go.Parent = tip
+go.AnchorPoint, go.Position, go.Size = Vector2.new(1, 0), UDim2.new(1, -16, 0, 44), UDim2.fromOffset(120, 44)
+go.BackgroundColor3, go.TextColor3 = Color3.fromRGB(40, 180, 90), Color3.new(1, 1, 1)
+go.Font, go.TextSize, go.Text = Enum.Font.GothamBlack, 18, "В ИГРУ"
+go.Parent = lobby
 Instance.new("UICorner").Parent = go
-
--- опциональный крошечный ростер: скрыт, открывается тапом по подсказке
-local rosterBtn = Instance.new("TextButton")
-rosterBtn.BackgroundTransparency = 1
-rosterBtn.Size = UDim2.new(1, -90, 1, 0)
-rosterBtn.Text = ""
-rosterBtn.ZIndex = 2
-rosterBtn.Parent = tip
-
-local roster = Instance.new("Frame")
-roster.Visible = false
-roster.Position = UDim2.new(0.5, -150, 0, 96)
-roster.AnchorPoint = Vector2.new(0.5, 0)
-roster.Size = UDim2.fromOffset(300, 70)
-roster.BackgroundColor3 = Color3.fromRGB(12, 20, 34)
-roster.BackgroundTransparency = 0.25
-roster.BorderSizePixel = 0
-roster.Parent = lobby
-Instance.new("UICorner").Parent = roster
-local rStroke = Instance.new("UIStroke")
-rStroke.Color = LINE
-rStroke.Parent = roster
-local rLayout = Instance.new("UIListLayout")
-rLayout.FillDirection = Enum.FillDirection.Horizontal
-rLayout.Padding = UDim.new(0, 4)
-rLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-rLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-rLayout.Parent = roster
-local rPad = Instance.new("UIPadding")
-rPad.PaddingLeft = UDim.new(0, 6)
-rPad.PaddingRight = UDim.new(0, 6)
-rPad.Parent = roster
-
-local cards, count = {}, 0
-local function addChip(key, name, me)
-	if cards[key] or count >= 6 then return end
-	local c = Instance.new("TextLabel")
-	c.Size = UDim2.fromOffset(44, 44)
-	c.BackgroundColor3 = me and Color3.fromRGB(50, 70, 40) or Color3.fromRGB(24, 40, 66)
-	c.BackgroundTransparency = 0.05
-	c.Font = Enum.Font.GothamBold
-	c.TextSize = 9
-	c.TextColor3 = me and YELLOW or TEXT
-	c.TextTruncate = Enum.TextTruncate.AtEnd
-	c.Text = string.sub(name, 1, 6)
-	c.Parent = roster
-	Instance.new("UICorner").Parent = c
-	cards[key] = c
-	count += 1
-end
-
-rosterBtn.Activated:Connect(function()
-	roster.Visible = not roster.Visible
+go.Activated:Connect(function()
+	local ev = Net:FindFirstChild("LobbyGo")
+	if ev then ev:FireServer() end
 end)
 
-local closed = false
-local SINK = "PilotLobbyKeys"
-local function close()
-	if closed then return end
-	closed = true
-	pcall(function() ContextActionService:UnbindAction(SINK) end)
-	lobby:Destroy()
+local function lobbyView()
+	local inside = player:GetAttribute("FCInLobby") == true
+	lobby.Enabled = inside
+	gui.Enabled = not inside -- табло гонки в лобби не нужно
+	if inside then
+		tip.Text = player:GetAttribute("FCLobbyText") or "Встань на площадку"
+	end
 end
-go.Activated:Connect(close)
-ContextActionService:BindActionAtPriority(SINK, function(_, state)
-	if state == Enum.UserInputState.Begin then task.defer(close) end
-	return Enum.ContextActionResult.Sink
-end, false, 2000, Enum.KeyCode.Escape, Enum.KeyCode.ButtonB)
-
+lobbyView()
+player:GetAttributeChangedSignal("FCInLobby"):Connect(lobbyView)
+player:GetAttributeChangedSignal("FCLobbyText"):Connect(lobbyView)
+-- камера сразу за спиной игрока, лицом к площадкам
 task.spawn(function()
-	local botRoster = ReplicatedStorage:WaitForChild("BotRoster", 20)
-	local started, countdown = os.clock(), nil
-	local hideRosterAt = nil
-	while not closed do
-		-- ангар/заставка выше по DisplayOrder; если ангар открыт — прячем подсказку совсем
-		local pg = player:FindFirstChild("PlayerGui")
-		local hangarOpen = player:GetAttribute("FCHangarOpen") == true
-		tip.Visible = not hangarOpen
-		if hangarOpen then roster.Visible = false end
-
-		for _, p in ipairs(Players:GetPlayers()) do
-			addChip(p, p.DisplayName, p == player)
-		end
-		for _, rig in ipairs(botRoster and botRoster:GetChildren() or {}) do
-			addChip(rig, rig.Name, false)
-		end
-		for key, c in pairs(cards) do
-			if typeof(key) == "Instance" and not key.Parent then
-				c:Destroy()
-				cards[key] = nil
-				count = math.max(0, count - 1)
-			end
-		end
-		local need = math.max(count, Net:GetAttribute("LobbyNeed") or 7)
-		local splash = pg and pg:FindFirstChild("FlyCrashSplash")
-		if splash then started = os.clock() end
-		-- автозакрытие: LobbyFull → 1.5с, иначе ~7с после заставки; ростер гаснет через 4с
-		if not countdown and not splash and (Net:GetAttribute("LobbyFull") or os.clock() - started > 7) then
-			countdown = os.clock() + 1.5
-		end
-		if not hideRosterAt and not splash then
-			hideRosterAt = os.clock() + 4
-		end
-		if hideRosterAt and os.clock() > hideRosterAt then
-			roster.Visible = false
-		end
-		if countdown then
-			local left = math.ceil(countdown - os.clock())
-			info.Text = "Готово " .. count .. ". Старт через " .. math.max(0, left) .. " (или В ИГРУ)"
-			if left <= 0 then close() end
-		else
-			info.Text = "Пилотов " .. count .. "/" .. need .. " · пады 2/4/6 у Spawn"
-		end
-		task.wait(0.25)
+	while player:GetAttribute("FCInLobby") == nil do task.wait(0.2) end
+	if player:GetAttribute("FCInLobby") ~= true then return end
+	local pg = player:FindFirstChild("PlayerGui")
+	task.wait(0.8)
+	while pg and pg:FindFirstChild("FlyCrashSplash") do task.wait(0.1) end
+	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	local cam = workspace.CurrentCamera
+	if root and cam and player:GetAttribute("FCInLobby") == true then
+		cam.CameraType = Enum.CameraType.Custom
+		local at = root.Position + Vector3.new(0, 2, 0)
+		cam.CFrame = CFrame.lookAt(at + Vector3.new(0, 5, 14), at)
 	end
 end)

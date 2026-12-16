@@ -1,7 +1,7 @@
 -- BotPilots: боты-пилоты для «Последний рейс»
 -- Куда: ServerScriptService -> Script с именем BotPilots. Остальные скрипты игры менять не нужно.
--- Лобби у Spawn: светящиеся площадки (2/4/6) со счётчиком; боты бегают, прыгают и встают на пады.
--- Потом появляются на стоянках сразу в кабинах, летают аэропорт -> остров -> аэропорт.
+-- Лобби: зал-ангар с тремя площадками (2/4/6). Игрок встаёт на площадку, экипаж добирается, все вылетают.
+-- Пилоты на стоянках сразу в кабинах, летают аэропорт -> остров -> аэропорт.
 -- Внешность как у игроков: волосы, одежда, ник. Самолёты ботов «призрачные».
 
 local Players = game:GetService("Players")
@@ -19,8 +19,6 @@ local CFG = {
 	MAX_PASSENGERS = 12,      -- больше людей за рейс бот не возит (чтобы игрок мог выиграть)
 	WAIT_AIRPORT = { 25, 55 },-- сколько секунд бот стоит в аэропорту
 	WAIT_ISLAND = { 12, 25 }, -- и на острове
-	CRUISE = 150,             -- скорость полёта, studs/с
-	LOBBY_JOIN = { 0.8, 2.2 },-- пауза между входами пилотов в лобби, секунд
 	LOBBY_WALK = { 14, 18 },  -- скорость ходьбы ботов к площадкам
 	LOBBY_RUN = { 20, 24 },   -- иногда бегут
 	NAME_DISTANCE = 300,      -- с какого расстояния виден ник над самолётом
@@ -31,13 +29,6 @@ local CFG = {
 	POSE_STEP = 1 / 12,
 	AMBIENT_MAX = 3,          -- декоративный трафик: мало копий, но всегда видны
 	AMBIENT_MAX_PARTS = 120,  -- упрощённые ambient-модели
-}
-
--- площадки у Spawn: крупные Neon-полы (видны сразу у спавна, не GUI)
-local LOBBY_PAD_SPECS = {
-	{ name = "LobbyPad2", cap = 2, color = Color3.fromRGB(70, 190, 255), off = Vector3.new(14, 0, 12), size = 18 },
-	{ name = "LobbyPad4", cap = 4, color = Color3.fromRGB(90, 230, 120), off = Vector3.new(34, 0, -2), size = 22 },
-	{ name = "LobbyPad6", cap = 6, color = Color3.fromRGB(255, 200, 70), off = Vector3.new(16, 0, -22), size = 26 },
 }
 
 -- анимации R15 для живых ботов в лобби (сервер крутит Animator сам)
@@ -69,8 +60,8 @@ local SAY = {
 }
 
 -- запасная геометрия, если детали полос не нашлись
-local MAIN = { x = 0, z0 = -1200, z1 = 1200, top = 0.4 }
-local ISLE = { x = 4900, z0 = -700, z1 = 700, top = 4.4 }
+local MAIN = { x = 0, z0 = -1200, z1 = 1200, top = 0.4, lane = 30 }
+local ISLE = { x = 4900, z0 = -700, z1 = 700, top = 4.4, lane = 25 }
 
 local rng = Random.new()
 local function pick(list) return list[rng:NextInteger(1, #list)] end
@@ -103,31 +94,46 @@ local function curve(p0, p1, p2, p3, u)
 	return out[1], out[2]
 end
 
+-- Полосы разделены пополам: из кабины взлёт всегда по ЛЕВОЙ половине, посадка — по ПРАВОЙ.
+-- d — куда смотрит нос вдоль Z (-1 или 1), side: -1 левая, 1 правая
+local function laneX(rw, d, side) return rw.x - d * side * rw.lane end
+
+-- скорости бота в studs/с из тех же характеристик, что у игрока: цифры на приборах совпадают
+local function speedsOf(plane, kmh)
+	local top = math.max(45, math.min(170, (plane:GetAttribute("FCTopSpeed") or 400) / kmh))
+	return { cruise = top * 0.85, lift = top * 0.4, land = top * 0.42, accel = top * 0.2 }
+end
+
+local finishRoute
 -- ground(x, z, top) — высота земли рядом с полосой; terrain(x, z) — высота рельефа под полётом
-local function buildRoute(a, rwA, b, rwB, lane, ground, terrain)
+local function buildRoute(a, rwA, b, rwB, lane, ground, terrain, perf)
 	local d = (a.z - rwA.z0 > 420) and -1 or 1        -- куда взлетаем
 	local dir = sgn(rwB.x - rwA.x)
 	local tz = math.min(b.z + 330, rwB.z1 - 60)       -- точка касания, садимся всегда в сторону -Z
-	local pts = {
+	local L, R = laneX(rwA, d, -1), laneX(rwB, -1, 1)
+	return finishRoute({
 		{ a.x, a.z },
-		{ a.x + (rwA.x - a.x) * 0.6, a.z },
-		{ rwA.x, a.z + d * 50 },
-		{ rwA.x, a.z + d * 140 },
-		{ rwA.x, a.z + d * 300 },                       -- 5: отрыв
-		{ rwA.x, a.z + d * 900 },
-		{ rwA.x + dir * 260, a.z + d * 1500 },
-		{ rwA.x + dir * 900, a.z + d * 1950 },
+		{ a.x + (L - a.x) * 0.6, a.z },
+		{ L, a.z + d * 50 },
+		{ L, a.z + d * 140 },
+		{ L, a.z + d * 300 },                           -- 5: отрыв
+		{ L, a.z + d * 900 },
+		{ L + dir * 260, a.z + d * 1500 },
+		{ L + dir * 900, a.z + d * 1950 },
 		{ (rwA.x + rwB.x) / 2, (a.z + d * 1950 + tz + 1950) / 2 + lane * 40 },
-		{ rwB.x - dir * 900, tz + 1950 },
-		{ rwB.x - dir * 260, tz + 1500 },
-		{ rwB.x, tz + 800 },
-		{ rwB.x, tz },                                  -- 13: касание
-		{ rwB.x, b.z + 60 },
-		{ rwB.x + (b.x - rwB.x) * 0.4, b.z },
+		{ R - dir * 900, tz + 1950 },
+		{ R - dir * 260, tz + 1500 },
+		{ R, tz + 800 },
+		{ R, tz },                                      -- 13: касание
+		{ R, b.z + 60 },
+		{ R + (b.x - R) * 0.4, b.z },
 		{ b.x, b.z },
-	}
+	}, 5, 13, rwA.top, rwB.top, 240 + lane * 16, d, ground, terrain, perf)
+end
+
+-- по точкам строит гладкий путь с высотой и скоростью; LIFT и TOUCH — номера точек отрыва и касания
+finishRoute = function(pts, LIFT, TOUCH, topA, topB, cruise, d, ground, terrain, perf)
 	local n = #pts
-	local LIFT, TOUCH = 5, 13
 	local r, knot = {}, {}
 	local s = 0
 	for i = 1, n - 1 do
@@ -145,23 +151,22 @@ local function buildRoute(a, rwA, b, rwB, lane, ground, terrain)
 		end
 	end
 	do
-		local last = r[#r]
-		s = s + math.sqrt((b.x - last.x) ^ 2 + (b.z - last.z) ^ 2)
-		r[#r + 1] = { x = b.x, z = b.z, s = s }
+		local last, b = r[#r], pts[n]
+		s = s + math.sqrt((b[1] - last.x) ^ 2 + (b[2] - last.z) ^ 2)
+		r[#r + 1] = { x = b[1], z = b[2], s = s }
 		knot[n] = #r
 	end
 	local iL, iT = knot[LIFT], knot[TOUCH]
 	local sL, sT = r[iL].s, r[iT].s
 
 	-- высота: земля, плавный набор, эшелон, плавное снижение
-	local yA = ground(r[iL].x, r[iL].z, rwA.top)
-	local yB = ground(r[iT].x, r[iT].z, rwB.top)
-	local cruise = 240 + lane * 16
+	local yA = ground(r[iL].x, r[iL].z, topA)
+	local yB = ground(r[iT].x, r[iT].z, topB)
 	for i, q in ipairs(r) do
 		if i <= iL then
-			q.y = ground(q.x, q.z, rwA.top)
+			q.y = ground(q.x, q.z, topA)
 		elseif i >= iT then
-			q.y = ground(q.x, q.z, rwB.top)
+			q.y = ground(q.x, q.z, topB)
 		else
 			local up = yA + (cruise - yA) * smooth((q.s - sL) / 1500)
 			local down = yB + (cruise - yB) * smooth((sT - q.s) / 1800)
@@ -188,16 +193,16 @@ local function buildRoute(a, rwA, b, rwB, lane, ground, terrain)
 	end
 
 	-- скорость: руление, разбег, полёт, заход, пробег
-	local s3, sStop = r[knot[3]].s, r[knot[14]].s
+	local s3, sStop = r[knot[3]].s, r[knot[TOUCH + 1]].s
 	for _, q in ipairs(r) do
-		if q.s < s3 or q.s > sStop then q.v = 22
-		elseif q.s < sL then q.v = 85
-		elseif q.s < sT - 900 then q.v = CFG.CRUISE
-		else q.v = 78 end
+		if q.s < s3 or q.s > sStop then q.v = 13
+		elseif q.s < sL then q.v = perf.lift * 1.15
+		elseif q.s < sT - 900 then q.v = perf.cruise
+		else q.v = perf.land end
 	end
 	r[1].v, r[#r].v = 0, 0
 	for i = 2, #r do
-		r[i].v = math.min(r[i].v, math.sqrt(r[i - 1].v ^ 2 + 2 * 14 * (r[i].s - r[i - 1].s)))
+		r[i].v = math.min(r[i].v, math.sqrt(r[i - 1].v ^ 2 + 2 * perf.accel * (r[i].s - r[i - 1].s)))
 	end
 	for i = #r - 1, 1, -1 do
 		r[i].v = math.min(r[i].v, math.sqrt(r[i + 1].v ^ 2 + 2 * 11 * (r[i + 1].s - r[i].s)))
@@ -216,9 +221,6 @@ end
 
 ---------------------------------------------------------------- ВНЕШНОСТЬ ПИЛОТОВ
 local Net = ReplicatedStorage:WaitForChild("FlyCrash")
-local rosterFolder = Instance.new("Folder") -- пилоты в лобби: клиент рисует их карточки
-rosterFolder.Name = "BotRoster"
-rosterFolder.Parent = ReplicatedStorage
 
 local looks = { hair = {}, hat = {}, shirt = {}, pants = {} }
 local SLOT = { [41] = "hair", [8] = "hat", [11] = "shirt", [12] = "pants" }
@@ -375,7 +377,7 @@ local function bindAnims(hum)
 	return play
 end
 
----------------------------------------------------------------- ЛОББИ: площадки у Spawn + живые боты
+---------------------------------------------------------------- ЛОББИ: зал-ангар с тремя площадками
 local function wantedRaw()
 	local n = CFG.BOTS_MAX + 1 - #Players:GetPlayers()
 	return math.max(CFG.BOTS_MIN, math.min(CFG.BOTS_MAX, n))
@@ -385,411 +387,441 @@ for i = #NAMES, 2, -1 do -- каждый раз другой порядок
 	NAMES[i], NAMES[j] = NAMES[j], NAMES[i]
 end
 local lookSeed = rng:NextInteger(0, 50)
-local roster = {} -- [id] = { name, rig, walker, pad }
-local lobbyPads = {} -- { part, label, cap, color }
-local lobbyBotsFolder = Instance.new("Folder")
-lobbyBotsFolder.Name = "LobbyBots"
-lobbyBotsFolder.Parent = workspace
+local roster = {} -- [id] = { name, rig }
 local lobbyDone = false
-
-local function findSpawnPart()
-	local sp = workspace:FindFirstChild("Spawn")
-	if sp and sp:IsA("BasePart") then return sp end
-	sp = workspace:FindFirstChildWhichIsA("SpawnLocation", true)
-	if sp then return sp end
-	return nil
-end
-
-local function groundYAt(x, z, fallback)
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	local skip = {}
-	local lp = workspace:FindFirstChild("LobbyPads")
-	if lp then table.insert(skip, lp) end
-	local lb = workspace:FindFirstChild("LobbyBots")
-	if lb then table.insert(skip, lb) end
-	params.FilterDescendantsInstances = skip
-	local hit = workspace:Raycast(Vector3.new(x, (fallback or 4) + 120, z), Vector3.new(0, -280, 0), params)
-	if hit then return hit.Position.Y end
-	return fallback or 1
-end
-
 local function markPersistent(inst)
 	pcall(function()
-		if inst:IsA("Model") then
-			inst.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
-		end
+		if inst:IsA("Model") then inst.ModelStreamingMode = Enum.ModelStreamingMode.Persistent end
 	end)
 end
-
-local function raiseLobbyPad(disk, gx, gz, fallbackY)
-	local gy = groundYAt(gx, gz, fallbackY)
-	-- выше асфальта/травы: WorldBuilder ещё двигает плиты после раннего WorldReady
-	local y = math.max(gy + 1.05, (fallbackY or 1) + 0.8)
-	disk.CFrame = CFrame.new(gx, y, gz)
-	local glow = disk:FindFirstChild("Glow")
-	if glow and glow:IsA("BasePart") then
-		glow.CFrame = disk.CFrame * CFrame.new(0, -0.55, 0)
-	end
-	local beam = disk:FindFirstChild("Beacon")
-	if beam and beam:IsA("BasePart") then
-		beam.CFrame = disk.CFrame * CFrame.new(0, 7, 0)
-	end
-end
-
-local function buildLobbyPads()
-	local old = workspace:FindFirstChild("LobbyPads")
-	if old then old:Destroy() end
-	for i = #lobbyPads, 1, -1 do
-		lobbyPads[i] = nil
-	end
-	-- ждём мир И достройку карты: ранний WorldReady ещё не финал (асфальт/трава двигаются)
-	local t0 = os.clock()
-	while not workspace:GetAttribute("WorldReady") and os.clock() - t0 < 25 do
-		task.wait(0.2)
-	end
-	t0 = os.clock()
-	while os.clock() - t0 < 12 and not workspace:FindFirstChild("CityAirport") do
-		task.wait(0.35)
-	end
-	task.wait(1.2)
-
-	local folder = Instance.new("Folder")
-	folder.Name = "LobbyPads"
-	folder.Parent = workspace
-
-	local sp = findSpawnPart()
-	local base = sp and sp.Position or Vector3.new(-330, 1, 330)
-	for i, spec in ipairs(LOBBY_PAD_SPECS) do
-		local gx = base.X + spec.off.X
-		local gz = base.Z + spec.off.Z
-		local side = spec.size or (14 + (i - 1) * 4)
-		-- Model + Persistent: при StreamingEnabled пады не выгружаются
-		local model = Instance.new("Model")
-		model.Name = spec.name
-		model.Parent = folder
-		markPersistent(model)
-
-		local disk = Instance.new("Part")
-		disk.Name = "Pad"
-		disk.Size = Vector3.new(side, 1.1, side)
-		disk.Anchored = true
-		disk.CanCollide = true
-		disk.CanQuery = true
-		disk.CanTouch = true
-		disk.Material = Enum.Material.Neon
-		disk.Color = spec.color
-		disk.Transparency = 0.05
-		disk.CastShadow = false
-		disk:SetAttribute("LobbyCap", spec.cap)
-		disk.Parent = model
-		model.PrimaryPart = disk
-
-		local ring = Instance.new("Part")
-		ring.Name = "Glow"
-		ring.Size = Vector3.new(side + 3, 0.2, side + 3)
-		ring.Anchored = true
-		ring.CanCollide = false
-		ring.CanQuery = false
-		ring.CanTouch = false
-		ring.Material = Enum.Material.Neon
-		ring.Color = spec.color
-		ring.Transparency = 0.35
-		ring.CastShadow = false
-		ring.Parent = disk
-
-		-- маяк: видно издалека, даже если пол чуть ушёл под траву
-		local beacon = Instance.new("Part")
-		beacon.Name = "Beacon"
-		beacon.Size = Vector3.new(1.4, 14, 1.4)
-		beacon.Anchored = true
-		beacon.CanCollide = false
-		beacon.CanQuery = false
-		beacon.CanTouch = false
-		beacon.Material = Enum.Material.Neon
-		beacon.Color = spec.color
-		beacon.Transparency = 0.15
-		beacon.CastShadow = false
-		beacon.Parent = disk
-
-		local light = Instance.new("PointLight")
-		light.Color = spec.color
-		light.Brightness = 3.2
-		light.Range = 42
-		light.Parent = disk
-
-		local gui = Instance.new("BillboardGui")
-		gui.Name = "Count"
-		gui.Size = UDim2.fromOffset(130, 52)
-		gui.StudsOffset = Vector3.new(0, 12, 0)
-		gui.AlwaysOnTop = true
-		gui.MaxDistance = 420
-		gui.Parent = disk
-		local label = Instance.new("TextLabel")
-		label.Size = UDim2.fromScale(1, 1)
-		label.BackgroundColor3 = Color3.fromRGB(12, 18, 28)
-		label.BackgroundTransparency = 0.12
-		label.TextColor3 = Color3.new(1, 1, 1)
-		label.Font = Enum.Font.GothamBlack
-		label.TextSize = 28
-		label.Text = "0/" .. spec.cap
-		label.Parent = gui
-		Instance.new("UICorner").Parent = label
-		local stroke = Instance.new("UIStroke")
-		stroke.Color = spec.color
-		stroke.Thickness = 2.5
-		stroke.Parent = label
-
-		local capTag = Instance.new("BillboardGui")
-		capTag.Name = "CapTag"
-		capTag.Size = UDim2.fromOffset(100, 30)
-		capTag.StudsOffset = Vector3.new(0, 8.5, 0)
-		capTag.AlwaysOnTop = true
-		capTag.MaxDistance = 420
-		capTag.Parent = disk
-		local capL = Instance.new("TextLabel")
-		capL.Size = UDim2.fromScale(1, 1)
-		capL.BackgroundTransparency = 1
-		capL.TextColor3 = spec.color
-		capL.Font = Enum.Font.GothamBlack
-		capL.TextSize = 22
-		capL.TextStrokeTransparency = 0.35
-		capL.Text = tostring(spec.cap) .. " МЕСТА"
-		capL.Parent = capTag
-
-		raiseLobbyPad(disk, gx, gz, base.Y)
-		lobbyPads[i] = {
-			part = disk,
-			label = label,
-			cap = spec.cap,
-			radius = side * 0.5,
-			color = spec.color,
-			gx = gx,
-			gz = gz,
-			baseY = base.Y,
-		}
-	end
-	print(("BotPilots: лобби-площадки %d у Spawn (%.0f,%.0f)"):format(#lobbyPads, base.X, base.Z))
-	-- повторный подъём: WorldBuilder может сдвинуть землю после нашего билда
-	task.spawn(function()
-		for _ = 1, 8 do
-			task.wait(2.5)
-			for _, pad in ipairs(lobbyPads) do
-				if pad.part and pad.part.Parent then
-					raiseLobbyPad(pad.part, pad.gx, pad.gz, pad.baseY)
-				end
-			end
-		end
-	end)
-	return folder
-end
-
-local function padOccupants(pad)
-	local n, center = 0, pad.part.Position
-	local r2 = pad.radius * pad.radius
-	local function near(root)
-		if not root then return false end
-		local d = root.Position - center
-		return d.X * d.X + d.Z * d.Z <= r2 and math.abs(d.Y) < 8
-	end
-	for _, p in ipairs(Players:GetPlayers()) do
-		local root = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
-		if near(root) then n += 1 end
-	end
-	for _, m in ipairs(lobbyBotsFolder:GetChildren()) do
-		local root = m:FindFirstChild("HumanoidRootPart")
-		if near(root) then n += 1 end
-	end
-	return n
-end
-
-local function refreshPadLabels()
-	for _, pad in ipairs(lobbyPads) do
-		local n = math.min(pad.cap, padOccupants(pad))
-		pad.label.Text = n .. "/" .. pad.cap
-		pad.label.TextColor3 = n >= pad.cap and Color3.fromRGB(255, 220, 80) or Color3.new(1, 1, 1)
-		pad.part.Transparency = n >= pad.cap and 0.05 or 0.12
-	end
-end
-
-local function pickPadForBot()
-	-- сначала площадки с местом, предпочитая почти заполненные (как в типичном лобби)
-	local best, bestScore = nil, -1e9
-	for _, pad in ipairs(lobbyPads) do
-		local n = padOccupants(pad)
-		if n < pad.cap then
-			local score = n * 10 - pad.cap + rng:NextNumber(0, 1)
-			if score > bestScore then
-				bestScore, best = score, pad
-			end
-		end
-	end
-	return best or lobbyPads[rng:NextInteger(1, #lobbyPads)]
-end
-
-local function moveAlong(hum, root, goal, play)
-	local path = PathfindingService:CreatePath({
-		AgentRadius = 1.6,
-		AgentHeight = 5,
-		AgentCanJump = true,
-	})
-	local ok = pcall(function() path:ComputeAsync(root.Position, goal) end)
-	local waypoints = ok and path.Status == Enum.PathStatus.Success and path:GetWaypoints() or nil
-	if not waypoints or #waypoints == 0 then
-		play(hum.WalkSpeed >= 20 and "run" or "walk")
-		hum:MoveTo(goal)
-		hum.MoveToFinished:Wait()
-		return
-	end
-	for _, wp in ipairs(waypoints) do
-		if lobbyDone then return end
-		if wp.Action == Enum.PathWaypointAction.Jump then
-			play("jump")
-			hum.Jump = true
-		end
-		play(hum.WalkSpeed >= 20 and "run" or "walk")
-		hum:MoveTo(wp.Position)
-		local finished = false
-		local conn
-		conn = hum.MoveToFinished:Connect(function()
-			finished = true
-			conn:Disconnect()
-		end)
-		local t = os.clock()
-		while not finished and not lobbyDone and os.clock() - t < 6 do
-			if (root.Position - wp.Position).Magnitude < 3 then break end
-			task.wait(0.1)
-		end
-		if conn then conn:Disconnect() end
-	end
-end
-
-local function lobbyAI(entry)
-	local walker = entry.walker
-	if not walker then return end
-	local hum = walker:FindFirstChildOfClass("Humanoid")
-	local root = walker:FindFirstChild("HumanoidRootPart")
-	if not (hum and root) then return end
-	local play = bindAnims(hum)
-	play("idle")
-	while not lobbyDone and walker.Parent do
-		local pad = entry.pad
-		if not pad or padOccupants(pad) > pad.cap then
-			pad = pickPadForBot()
-			entry.pad = pad
-		end
-		if not pad then
-			task.wait(0.5)
-			continue
-		end
-		-- слот на площадке: чуть разнести ботов
-		local slot = Vector3.new(rng:NextNumber(-pad.radius * 0.55, pad.radius * 0.55), 0, rng:NextNumber(-pad.radius * 0.55, pad.radius * 0.55))
-		local goal = pad.part.Position + slot + Vector3.new(0, 3, 0)
-		hum.WalkSpeed = rng:NextNumber() < 0.45
-			and rng:NextNumber(CFG.LOBBY_RUN[1], CFG.LOBBY_RUN[2])
-			or rng:NextNumber(CFG.LOBBY_WALK[1], CFG.LOBBY_WALK[2])
-		moveAlong(hum, root, goal, play)
-		if lobbyDone then break end
-		play("idle")
-		-- на паде: топчемся и иногда прыгаем, как живые игроки
-		local idleUntil = os.clock() + rng:NextNumber(2.5, 6)
-		while not lobbyDone and walker.Parent and os.clock() < idleUntil do
-			if rng:NextNumber() < 0.22 then
-				play("jump")
-				hum.Jump = true
-				task.wait(0.6)
-				play("idle")
-			elseif rng:NextNumber() < 0.3 then
-				local wobble = pad.part.Position + Vector3.new(rng:NextNumber(-2, 2), 3, rng:NextNumber(-2, 2))
-				hum.WalkSpeed = 8
-				play("walk")
-				hum:MoveTo(wobble)
-				task.wait(0.8)
-				play("idle")
-			else
-				task.wait(0.4)
-			end
-		end
-		-- иногда сбегает с пада и возвращается
-		if not lobbyDone and rng:NextNumber() < 0.35 then
-			local away = root.Position + Vector3.new(rng:NextNumber(-18, 18), 0, rng:NextNumber(-18, 18))
-			hum.WalkSpeed = rng:NextNumber(CFG.LOBBY_RUN[1], CFG.LOBBY_RUN[2])
-			moveAlong(hum, root, away + Vector3.new(0, 3, 0), play)
-		end
-	end
-	play("idle")
-end
-
-local function spawnNearSpawn(model)
-	local sp = findSpawnPart()
-	local base = sp and sp.Position or Vector3.new(-330, 1, 330)
-	local ang = rng:NextNumber(0, math.pi * 2)
-	local dist = rng:NextNumber(6, 16)
-	local pos = base + Vector3.new(math.cos(ang) * dist, 4, math.sin(ang) * dist)
-	local root = model:FindFirstChild("HumanoidRootPart")
-	if root then
-		model:PivotTo(CFrame.new(pos))
-	end
-end
-
 local function enlist(id)
 	local r = { name = NAMES[(id - 1) % #NAMES + 1] }
-	r.rig = makeRig(r.name, id + lookSeed, false) -- шаблон для кабины/карточки
+	r.rig = makeRig(r.name, id + lookSeed, false)
 	roster[id] = r
-	if r.rig then
-		local card = posed(r.rig, CFrame.new(0, 0, 0), false)
-		card:SetAttribute("Order", id)
-		card.Parent = rosterFolder
-		r.card = card
-	end
-	-- живой двойник на площадке у Spawn (только пока идёт набор)
-	if not lobbyDone then
-		local walker = makeRig(r.name, id + lookSeed, true)
-		if walker then
-			spawnNearSpawn(walker)
-			walker.Parent = lobbyBotsFolder
-			r.walker = walker
-			r.pad = pickPadForBot()
-			task.spawn(lobbyAI, r)
-		end
-	end
 	return r
 end
 
-Net:SetAttribute("LobbyNeed", wantedRaw())
-task.spawn(function()
-	local ok, err = pcall(function()
-		buildLobbyPads()
-		task.spawn(function()
-			while not lobbyDone do
-				refreshPadLabels()
-				task.wait(0.35)
+-- Зал стоит глубоко под аэропортом: снаружи его не видно, а за окнами построен свой вид.
+local HALL = Vector3.new(0, -300, 0) -- центр пола
+local PADS = {
+	{ cap = 2, idle = 1, x = -40, color = Color3.fromRGB(150, 215, 60) },
+	{ cap = 4, idle = 2, x = 0, color = Color3.fromRGB(70, 205, 235) },
+	{ cap = 6, idle = 0, x = 40, color = Color3.fromRGB(255, 170, 40) },
+}
+local PAD_Z, PAD_W, PAD_D = -24, 30, 22
+
+local function buildHall()
+	local old = workspace:FindFirstChild("LobbyHall")
+	if old then old:Destroy() end
+	local hall = Instance.new("Model")
+	hall.Name = "LobbyHall"
+	local rgb = Color3.fromRGB
+	local BLUE, STEEL, ORANGE, CREAM = rgb(52, 78, 122), rgb(70, 78, 98), rgb(240, 120, 40), rgb(236, 222, 196)
+	local WALL, FLOOR, DARK = rgb(104, 136, 134), rgb(112, 112, 120), rgb(34, 38, 48)
+	local M = Enum.Material
+	local function box(size, at, color, mat, rot, solid)
+		local p = Instance.new("Part")
+		p.Size = size
+		p.CFrame = CFrame.new(HALL + at) * (rot or CFrame.new())
+		p.Color = color
+		p.Material = mat or M.SmoothPlastic
+		p.Anchored = true
+		p.CanCollide = solid == true
+		p.CanQuery = solid == true
+		p.CanTouch = false
+		p.CastShadow = false
+		p.TopSurface, p.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
+		p.Parent = hall
+		return p
+	end
+	local function v(x, y, z) return Vector3.new(x, y, z) end
+	local function rad(x, y, z) return CFrame.Angles(math.rad(x), math.rad(y), math.rad(z)) end
+	local function cyl(h, d, at, color, mat, rot)
+		local p = box(v(h, d, d), at, color, mat, rot or rad(0, 0, 90))
+		p.Shape = Enum.PartType.Cylinder
+		return p
+	end
+	local function ball(d, at, color, mat)
+		local p = box(v(d, d, d), at, color, mat)
+		p.Shape = Enum.PartType.Ball
+		return p
+	end
+	local function light(p, range, power, color)
+		local l = Instance.new("PointLight")
+		l.Range, l.Brightness, l.Color, l.Shadows = range, power, color or rgb(255, 214, 160), false
+		l.Parent = p
+	end
+	-- надпись на стороне детали, повёрнутой в зал (+Z)
+	local function sign(p, str, color, font)
+		local g = Instance.new("SurfaceGui")
+		g.Face = Enum.NormalId.Back
+		g.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		g.PixelsPerStud = 24
+		g.LightInfluence = 0
+		g.Parent = p
+		local l = Instance.new("TextLabel")
+		l.Size = UDim2.fromScale(1, 1)
+		l.BackgroundTransparency = 1
+		l.Font = font or Enum.Font.GothamBlack
+		l.TextScaled = true
+		l.TextColor3 = color
+		l.Text = str
+		l.Parent = g
+		return l
+	end
+
+	-- коробка: пол, стены, низ и верх окна
+	box(v(140, 2, 100), v(0, -1, 0), FLOOR, M.Concrete, nil, true)
+	for _, s in ipairs({ -1, 1 }) do
+		box(v(2, 36, 100), v(s * 67, 18, 0), WALL, M.Metal, nil, true)
+		box(v(0.4, 1.6, 100), v(s * 65.8, 12.2, 0), CREAM)
+		box(v(0.4, 1.6, 100), v(s * 65.8, 10.4, 0), ORANGE)
+	end
+	box(v(140, 44, 2), v(0, 22, 49), WALL, M.Metal, nil, true)
+	box(v(136, 15, 2), v(0, 7.5, -45), WALL, M.Metal, nil, true)
+	box(v(136, 14, 2), v(0, 36, -45), WALL, M.Metal)
+	box(v(136, 1.6, 0.4), v(0, 12.2, -43.8), CREAM)
+	box(v(136, 1.6, 0.4), v(0, 10.4, -43.8), ORANGE)
+	box(v(132, 40, 0.5), v(0, 20, -44.2), WALL, M.SmoothPlastic, nil, true).Transparency = 1 -- стекло-преграда
+	-- крыша двумя скатами
+	for _, s in ipairs({ -1, 1 }) do
+		box(v(74, 1, 100), v(s * 34, 39.5, 0), rgb(88, 112, 116), M.Metal, rad(0, 0, -s * 9))
+	end
+
+	-- колонны и фермы
+	for _, z in ipairs({ -43, -8, 24 }) do
+		for _, s in ipairs({ -1, 1 }) do
+			box(v(3, 36, 3), v(s * 64, 18, z), STEEL, M.Metal, nil, true)
+			box(v(4.4, 5, 4.4), v(s * 64, 2.5, z), STEEL, M.Metal)
+			box(v(3.6, 7, 3.6), v(s * 64, 8, z), ORANGE, M.Metal)
+			box(v(4.4, 4, 4.4), v(s * 63.6, 31, z), ORANGE, M.Metal)
+			box(v(66, 1.6, 1.8), v(s * 32.5, 37.4, z), BLUE, M.Metal, rad(0, 0, -s * 9))
+			for k = 0, 4 do
+				box(v(9.5, 0.9, 1), v(s * (10 + k * 12), 35 - k * 0.5, z), BLUE, M.Metal, rad(0, 0, (k % 2 == 0) and 38 or -38))
 			end
-			refreshPadLabels()
-		end)
-		loadLooks()
-		for id = 1, wantedRaw() do
-			enlist(id)
-			task.wait(rng:NextNumber(CFG.LOBBY_JOIN[1], CFG.LOBBY_JOIN[2]))
 		end
-		-- дать ботам дойти до падов (коротко — не держим игрока в UI)
-		local t = os.clock()
-		while os.clock() - t < 3.5 do
-			refreshPadLabels()
-			task.wait(0.35)
-		end
-	end)
-	if not ok then warn("BotPilots: лобби: " .. tostring(err)) end
-	lobbyDone = true
-	Net:SetAttribute("LobbyFull", true)
-	-- убрать живых ботов с площадок перед вылетом; сами Neon-пады оставляем
-	for _, r in pairs(roster) do
-		if r.walker then
-			r.walker:Destroy()
-			r.walker = nil
+		box(v(128, 1.4, 1.8), v(0, 32.4, z), BLUE, M.Metal)
+		box(v(5, 5, 2.2), v(0, 35.5, z), ORANGE, M.Metal)
+	end
+	for _, x in ipairs({ -32, 32 }) do box(v(1.8, 1.8, 96), v(x, 33.5, 0), BLUE, M.Metal) end
+
+	-- окна: рама и свой закат за стеклом
+	for _, x in ipairs({ -22, 22 }) do
+		box(v(3, 19, 1.6), v(x, 23.5, -43.6), STEEL, M.Metal)
+		box(v(3.8, 3, 2), v(x, 14.6, -43.4), ORANGE, M.Metal)
+	end
+	for x = -60, 60, 6.667 do box(v(0.4, 15, 0.5), v(x, 22.2, -44.4), BLUE, M.Metal) end
+	for _, y in ipairs({ 15.2, 22.4, 29.4 }) do box(v(132, 0.6, 0.6), v(0, y, -44.4), BLUE, M.Metal) end
+	-- за окнами всё приподнято: из зала смотрят снизу вверх
+	local UP = 12.5
+	local SKY = { rgb(255, 196, 120), rgb(255, 206, 146), rgb(252, 214, 178), rgb(222, 212, 206), rgb(184, 206, 224), rgb(150, 192, 228), rgb(122, 176, 222) }
+	for i, c in ipairs(SKY) do box(v(260, 8, 1), v(0, UP + i * 7, -130), c, M.Neon) end
+	box(v(260, 1, 86), v(0, UP + 4.5, -88), rgb(150, 138, 130), M.Concrete) -- перрон
+	box(v(260, 0.2, 14), v(0, UP + 5.1, -118), rgb(112, 146, 74), M.Grass)
+	ball(13, v(54, UP + 14, -127), rgb(255, 238, 170), M.Neon)
+	for i = 0, 12 do
+		local h = 3 + (i * 37 % 5)
+		box(v(20, h, 4), v(-120 + i * 20, UP + 5 + h / 2, -126), rgb(120, 132, 112), M.SmoothPlastic)
+	end
+	for _, c in ipairs({ { -44, 34, 22 }, { -38, 36, 12 }, { -4, 31, 26 }, { 6, 33, 14 }, { 36, 37, 20 } }) do
+		box(v(c[3], 2, 1), v(c[1], UP + c[2] - 6, -128), rgb(255, 232, 214), M.Neon).Transparency = 0.25
+	end
+	-- самолёт на перроне
+	local AX, AY, AZ = 10, UP + 11, -82
+	cyl(30, 6, v(AX, AY, AZ), rgb(245, 240, 230), nil, CFrame.new())
+	ball(6, v(AX - 15, AY, AZ), rgb(245, 240, 230))
+	box(v(31, 0.9, 0.3), v(AX, AY - 0.6, AZ + 3), ORANGE)
+	for i = 0, 8 do box(v(1.1, 1.1, 0.3), v(AX - 9 + i * 2.5, AY + 0.9, AZ + 2.9), rgb(60, 84, 110)) end
+	box(v(6, 8, 0.8), v(AX + 14.5, AY + 6, AZ), ORANGE, nil, rad(0, 0, -24))
+	box(v(5, 0.6, 14), v(AX + 14, AY + 2, AZ), rgb(236, 226, 210))
+	box(v(7, 0.7, 40), v(AX - 1, AY - 1, AZ), rgb(236, 226, 210))
+	for _, s in ipairs({ -1, 1 }) do
+		cyl(7, 2.6, v(AX - 5, AY - 0.6, AZ + s * 10), ORANGE, nil, CFrame.new())
+		for k = 0, 2 do box(v(0.3, 9, 0.7), v(AX - 8.8, AY - 0.6, AZ + s * 10), DARK, nil, rad(k * 60, 0, 0)) end
+		cyl(1, 2.6, v(AX, UP + 6.4, AZ + s * 5), DARK, nil, rad(0, 90, 0))
+	end
+	-- ветроуказатель
+	box(v(0.5, 15, 0.5), v(-44, UP + 10, -78), rgb(230, 230, 230))
+	for i = 0, 3 do
+		cyl(2, 3 - i * 0.4, v(-42.6 + i * 2, UP + 16.5, -78), i % 2 == 0 and ORANGE or rgb(255, 255, 255), nil, CFrame.new())
+	end
+
+	-- лампы под потолком
+	for _, x in ipairs({ -44, 0, 44 }) do
+		for _, z in ipairs({ -22, 14 }) do
+			if x ~= 0 or z < 0 then -- передняя средняя лампа закрывала бы вид
+				box(v(0.3, 6, 0.3), v(x, 32, z), DARK)
+				cyl(2.2, 6.5, v(x, 28.4, z), DARK, M.Metal)
+				light(cyl(0.5, 5.4, v(x, 27.1, z), rgb(255, 226, 170), M.Neon), 48, 1.5)
+			end
 		end
 	end
-	refreshPadLabels()
+	light(box(v(1, 1, 1), v(0, 22, -38), CREAM, M.SmoothPlastic), 55, 0.9, rgb(255, 190, 130))
+	-- трубы вентиляции
+	for _, s in ipairs({ -1, 1 }) do
+		cyl(60, 6, v(s * 58, 28, -14), rgb(150, 158, 170), M.Metal, rad(0, 90, 0))
+		for k = 0, 4 do box(v(4.6, 0.4, 0.3), v(s * 58, 26.8 + k * 0.7, 16.2), DARK) end
+	end
+	-- солнечные пятна на полу
+	for _, q in ipairs({ { -48, 4 }, { -30, 12 }, { 26, 6 }, { 44, 14 } }) do
+		for a = 0, 2 do
+			box(v(5, 0.04, 15), v(q[1] + a * 6, 0.06, q[2]), rgb(255, 176, 96), M.Neon, rad(0, -28, 0)).Transparency = 0.72
+		end
+	end
+
+	-- площадки с табло
+	local pads = {}
+	for i, spec in ipairs(PADS) do
+		local c = v(spec.x, 0, PAD_Z)
+		for _, s in ipairs({ -1, 1 }) do
+			box(v(PAD_W, 0.7, 1.6), c + v(0, 0.35, s * PAD_D / 2), spec.color, M.SmoothPlastic)
+			box(v(1.6, 0.7, PAD_D), c + v(s * PAD_W / 2, 0.35, 0), spec.color, M.SmoothPlastic)
+			box(v(PAD_W - 2, 0.1, 0.3), c + v(0, 0.72, s * PAD_D / 2), spec.color, M.Neon)
+			box(v(0.3, 0.1, PAD_D - 2), c + v(s * PAD_W / 2, 0.72, 0), spec.color, M.Neon)
+			for _, t in ipairs({ -1, 1 }) do
+				light(cyl(0.3, 2, c + v(s * (PAD_W / 2 - 3), 0.2, t * (PAD_D / 2 - 3)), rgb(255, 224, 160), M.Neon), 10, 1.2)
+			end
+		end
+		box(v(PAD_W - 2, 0.06, PAD_D - 2), c + v(0, 0.05, 0), rgb(94, 96, 106), M.Concrete)
+		local board = box(v(17, 7, 1), v(spec.x, 8, -42.6), DARK)
+		box(v(18, 8, 0.6), v(spec.x, 8, -43.2), rgb(58, 64, 78), M.Metal)
+		for _, s in ipairs({ -1, 1 }) do box(v(1.6, 5, 1.6), v(spec.x + s * 9.4, 8, -42.6), ORANGE, M.Metal) end
+		light(box(v(11, 0.6, 0.8), v(spec.x, 12.4, -42.2), rgb(255, 214, 140), M.Neon), 16, 1.4)
+		pads[i] = { cap = spec.cap, idle = spec.idle, center = HALL + c, label = sign(board, "0/" .. spec.cap, rgb(255, 255, 255)) }
+	end
+	local logo = box(v(19, 4, 0.3), v(-20, 8, -43.8), WALL, M.Metal)
+	logo.Transparency = 1
+	sign(logo, "Last Flight", rgb(38, 56, 92), Enum.Font.GothamBlack)
+
+	-- линии на полу от места старта к площадкам
+	box(v(0.7, 0.05, 28), v(0, 0.04, 1), rgb(240, 240, 240))
+	box(v(80, 0.05, 0.7), v(0, 0.04, -6), rgb(240, 240, 240))
+	for _, s in ipairs({ -1, 1 }) do box(v(0.7, 0.05, 6), v(s * 40, 0.04, -9), rgb(240, 240, 240)) end
+	-- плита, где появляется игрок
+	box(v(14, 0.3, 14), v(0, 0.1, 24), rgb(150, 152, 160), M.DiamondPlate)
+	cyl(0.1, 11, v(0, 0.3, 24), rgb(235, 235, 240))
+	cyl(0.12, 10, v(0, 0.31, 24), rgb(140, 142, 150))
+	box(v(1.1, 0.1, 7.4), v(0, 0.4, 24), rgb(245, 245, 245))
+	box(v(7.4, 0.1, 1.2), v(0, 0.4, 23.6), rgb(245, 245, 245))
+	box(v(3, 0.1, 0.8), v(0, 0.4, 27), rgb(245, 245, 245))
+	for _, a in ipairs({ -1, 1 }) do
+		for _, b in ipairs({ -1, 1 }) do cyl(0.2, 1.2, v(a * 6, 0.35, 24 + b * 6), rgb(190, 192, 200), M.Metal) end
+	end
+
+	-- реквизит: ящики, тележка с багажом, инструменты, столб с полосами
+	local WOOD = rgb(168, 112, 66)
+	for _, c in ipairs({ { -58, 3, -34, 7, 6 }, { -51, 2.5, -35, 6, 5 }, { -56, 8, -34.5, 5, 4 } }) do
+		box(v(c[4], c[5], c[4]), v(c[1], c[2], c[3]), WOOD, M.WoodPlanks, nil, true)
+		box(v(c[4] + 0.2, 0.6, c[4] + 0.2), v(c[1], c[2] + c[5] / 2 - 0.3, c[3]), rgb(122, 78, 44), M.Wood)
+	end
+	box(v(11, 0.8, 7), v(-52, 2, 2), rgb(245, 190, 50), M.Metal, nil, true)
+	box(v(0.6, 8, 0.6), v(-57, 6, -1), rgb(245, 190, 50), M.Metal)
+	box(v(0.6, 8, 0.6), v(-57, 6, 5), rgb(245, 190, 50), M.Metal)
+	box(v(0.6, 0.6, 6.6), v(-57, 10, 2), rgb(245, 190, 50), M.Metal)
+	for _, a in ipairs({ -4, 4 }) do
+		for _, b in ipairs({ -2.8, 2.8 }) do cyl(0.8, 2, v(-52 + a, 1, 2 + b), DARK, M.Rubber, rad(0, 90, 0)) end
+	end
+	box(v(4, 6, 3), v(-53.6, 5.4, 0.6), rgb(34, 122, 142), nil, nil, true)
+	box(v(4.4, 4.6, 3), v(-49.4, 4.7, 3.2), ORANGE, nil, nil, true)
+	box(v(1.6, 0.8, 0.5), v(-53.6, 8.8, 0.6), DARK)
+	box(v(1.6, 0.8, 0.5), v(-49.4, 7.4, 3.2), DARK)
+	box(v(8, 7, 5), v(58, 4.5, -32), rgb(196, 44, 40), M.Metal, nil, true)
+	for k = 0, 3 do box(v(7, 0.3, 0.3), v(58, 2.4 + k * 1.5, -29.4), rgb(220, 220, 225), M.Metal) end
+	ball(2.6, v(56, 8.6, -32), rgb(250, 196, 40))
+	box(v(0.5, 3, 0.5), v(59.6, 9.4, -32), rgb(170, 176, 186), M.Metal, rad(0, 0, 15))
+	for k = 0, 5 do
+		box(v(3.5, 1.6, 3.5), v(61, 12 + k * 1.6, 24), k % 2 == 0 and rgb(250, 190, 30) or DARK)
+	end
+
+	local lobbyBots = Instance.new("Folder")
+	lobbyBots.Name = "LobbyBots"
+	lobbyBots.Parent = workspace
+	markPersistent(hall)
+	hall.Parent = workspace
+	return pads, lobbyBots
+end
+
+local inLobby = {} -- [player] = true, пока игрок в зале
+local preloadFor   -- задаётся ниже: подгрузка карты по частям
+local function leaveLobby(p)
+	if not inLobby[p] then return end
+	inLobby[p] = nil
+	p:SetAttribute("FCLobbyText", nil)
+	local root = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+	local sp = workspace:FindFirstChild("Spawn") or workspace:FindFirstChildWhichIsA("SpawnLocation", true)
+	if root then
+		local at = (sp and sp.Position or Vector3.new(-330, 1, 330)) + Vector3.new(rng:NextNumber(-5, 5), 5, rng:NextNumber(-5, 5))
+		root.Anchored = false
+		p.Character:PivotTo(CFrame.new(at))
+	end
+	p:SetAttribute("FCInLobby", false) -- клиент по этому сигналу открывает ангар
+end
+
+local function enterLobby(p)
+	if inLobby[p] or p:GetAttribute("FCInLobby") ~= nil then return end
+	inLobby[p] = true
+	p:SetAttribute("FCInLobby", true)
+	p:SetAttribute("FCLobbyText", "Встань на площадку")
+	local function seat(char)
+		if not inLobby[p] then return end
+		local root = char:WaitForChild("HumanoidRootPart", 15)
+		if not root then return end
+		task.wait(0.15) -- Roblox сам ставит персонажа на точку спавна, мы — после него
+		if not inLobby[p] or not root.Parent then return end
+		char:PivotTo(CFrame.new(HALL + Vector3.new(rng:NextNumber(-3, 3), 4, 24)))
+		root.Anchored = true -- не провалиться, пока зал едет на устройство
+		pcall(function() p:RequestStreamAroundAsync(HALL, 5) end)
+		task.wait(0.4)
+		if root.Parent then root.Anchored = false end
+	end
+	p.CharacterAdded:Connect(function(char) task.spawn(seat, char) end)
+	if p.Character then task.spawn(seat, p.Character) end
+	if preloadFor then preloadFor(p) end
+end
+
+local function startLobby()
+	local pads, folder = buildHall()
+	local go = Instance.new("RemoteEvent")
+	go.Name = "LobbyGo"
+	go.Parent = Net
+	go.OnServerEvent:Connect(leaveLobby)
+	Players.PlayerAdded:Connect(enterLobby)
+	Players.PlayerRemoving:Connect(function(p) inLobby[p] = nil end)
+	for _, p in ipairs(Players:GetPlayers()) do task.spawn(enterLobby, p) end
+
+	local walkers, templates_, nextIn, serial = {}, {}, 0, 0
+	local function inside(pad, pos)
+		return math.abs(pos.X - pad.center.X) < PAD_W / 2 and math.abs(pos.Z - pad.center.Z) < PAD_D / 2
+			and math.abs(pos.Y - pad.center.Y) < 12
+	end
+	local function slot(pad)
+		return pad.center + Vector3.new(rng:NextNumber(-PAD_W / 2 + 4, PAD_W / 2 - 4), 3, rng:NextNumber(-PAD_D / 2 + 4, PAD_D / 2 - 4))
+	end
+	local function drop(w)
+		for i, x in ipairs(walkers) do
+			if x == w then table.remove(walkers, i) break end
+		end
+		w.gone = true
+		w.m:Destroy()
+	end
+	local function walkerLoop(w)
+		local play = bindAnims(w.hum)
+		play("idle")
+		while not w.gone do
+			local goal = w.goal
+			if goal and (Vector3.new(goal.X, 0, goal.Z) - Vector3.new(w.root.Position.X, 0, w.root.Position.Z)).Magnitude > 2.5 then
+				w.hum:MoveTo(goal)
+				play("walk")
+				task.wait(0.2)
+			else
+				play("idle")
+				local r = rng:NextNumber()
+				if r < 0.08 then
+					play("jump")
+					w.hum.Jump = true
+					task.wait(0.7)
+				elseif r < 0.16 and w.pad then
+					w.goal = slot(w.pad) -- переминается с места на место
+				end
+				task.wait(0.5)
+			end
+		end
+	end
+	local function addWalker(pad)
+		serial = serial + 1
+		local n = (serial - 1) % #NAMES + 1
+		for _, w in ipairs(walkers) do
+			if w.name == NAMES[n] then return end
+		end
+		if templates_[n] == nil then templates_[n] = makeRig(NAMES[n], n + lookSeed, true) or false end
+		if not templates_[n] then return end
+		local m = templates_[n]:Clone()
+		local w = { m = m, name = NAMES[n], pad = pad, hum = m:FindFirstChildOfClass("Humanoid"), root = m:FindFirstChild("HumanoidRootPart") }
+		w.hum.WalkSpeed = rng:NextNumber(12, 16)
+		m:PivotTo(CFrame.new(HALL + Vector3.new(rng:NextNumber(-8, 8), 4, rng:NextNumber(30, 38))))
+		m.Parent = folder
+		w.goal = slot(pad)
+		table.insert(walkers, w)
+		task.spawn(walkerLoop, w)
+	end
+
+	while true do
+		task.wait(0.25)
+		local someone = next(inLobby) ~= nil
+		if not someone then
+			while #walkers > 0 do drop(walkers[1]) end
+		end
+		for _, pad in ipairs(pads) do
+			-- кто стоит на площадке; лишние сверх мест не считаются
+			local people = {}
+			for p in pairs(inLobby) do
+				local root = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+				if root and inside(pad, root.Position) then table.insert(people, p) end
+			end
+			while #people > pad.cap do table.remove(people) end
+			local here, coming = 0, 0
+			for _, w in ipairs(walkers) do
+				if w.pad == pad then
+					coming = coming + 1
+					if inside(pad, w.root.Position) then here = here + 1 end
+				end
+			end
+			-- без живого игрока всегда остаётся свободное место; встал игрок — команда добирается
+			local want = #people > 0 and pad.cap - #people or pad.idle
+			if someone and coming < want and os.clock() > nextIn then
+				nextIn = os.clock() + (#people > 0 and rng:NextNumber(0.5, 1.2) or rng:NextNumber(1.2, 3))
+				addWalker(pad)
+			elseif coming > want then
+				for _, w in ipairs(walkers) do
+					if w.pad == pad then drop(w) break end
+				end
+			end
+			local n = math.min(pad.cap, #people + here)
+			pad.label.Text = n .. "/" .. pad.cap
+
+			if #people == 0 then
+				pad.since, pad.go = nil, nil
+			else
+				pad.since = pad.since or os.clock()
+				if not pad.go and (n >= pad.cap or os.clock() - pad.since > 15) then pad.go = os.clock() + 4 end
+				local left = pad.go and math.ceil(pad.go - os.clock())
+				for _, p in ipairs(people) do
+					p:SetAttribute("FCLobbyText", left and ("Вылет через " .. math.max(0, left)) or ("Набираем экипаж: " .. n .. " из " .. pad.cap))
+				end
+				if left and left <= 0 then
+					for _, p in ipairs(people) do leaveLobby(p) end
+					for i = #walkers, 1, -1 do
+						if walkers[i].pad == pad then drop(walkers[i]) end
+					end
+					pad.since, pad.go = nil, nil
+				end
+			end
+		end
+		for p in pairs(inLobby) do
+			local root = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+			local on = false
+			for _, pad in ipairs(pads) do
+				if root and inside(pad, root.Position) then on = true end
+			end
+			if not on then p:SetAttribute("FCLobbyText", "Встань на площадку") end
+		end
+	end
+end
+task.spawn(function()
+	local ok, err = xpcall(startLobby, debug.traceback)
+	if not ok then
+		warn("BotPilots: лобби сломалось, пускаю всех в игру: " .. tostring(err))
+		for p in pairs(inLobby) do leaveLobby(p) end
+		Players.PlayerAdded:Connect(function(p) p:SetAttribute("FCInLobby", false) end)
+	end
+end)
+task.spawn(function()
+	local ok, err = pcall(function()
+		loadLooks()
+		for id = 1, wantedRaw() do enlist(id) end
+	end)
+	if not ok then warn("BotPilots: пилоты: " .. tostring(err)) end
+	lobbyDone = true
 end)
 
 ---------------------------------------------------------------- МИР
@@ -868,6 +900,7 @@ local function readRunway(rw, name)
 			z0 = math.min(z0, p.Position.Z - p.Size.Z / 2)
 			z1 = math.max(z1, p.Position.Z + p.Size.Z / 2)
 			x, top = p.Position.X, p.Position.Y + p.Size.Y / 2
+			rw.lane = p.Size.X / 4
 		end
 	end
 	if x then rw.x, rw.top, rw.z0, rw.z1 = x, top, z0, z1 end
@@ -1226,22 +1259,11 @@ end
 
 local function angle(d) return (d + math.pi) % (2 * math.pi) - math.pi end
 
-local function fly(bot, rwA, rwB, target)
-	local from = { x = bot.cf.X, z = bot.cf.Z }
-	ray.FilterDescendantsInstances = movingThings()
-	local route = buildRoute(from, rwA, target, rwB, bot.id, ground, terrain)
-	-- уступаем полосу, но не вечно
-	local t = os.clock()
-	while runwayBusy(rwA, from.z, route.dir) and os.clock() - t < 30 do task.wait(0.5) end
-	lastStart[rwA] = os.clock()
-
-	local plane = bot.plane
-	plane:SetAttribute("EngineOn", true)
-	plane:SetAttribute("Throttle", 60)
+-- ведёт по маршруту: каждый шаг отдаёт положение, скорость, «в воздухе ли» и пройденный путь
+local function follow(route, alive, onPose)
 	local s, i, roll, yaw = 0, 1, 0, nil
-	local synced, air, gear, stat = os.clock(), false, "DOWN", 0
 	local prev = os.clock()
-	while s < route.length - 0.5 do
+	while s < route.length - 0.5 and alive() do
 		task.wait(CFG.POSE_STEP)
 		local now = os.clock()
 		local dt = math.min(now - prev, 0.25)
@@ -1261,7 +1283,25 @@ local function fly(bot, rwA, rwB, target)
 		local inAir = s > route.lift and s < route.touch
 		local pitch = inAir and math.atan2(dy, math.max(flat, 0.1)) or 0
 		roll = roll + ((inAir and math.max(-0.6, math.min(0.6, turn * 2.2)) or 0) - roll) * math.min(1, dt * 2)
-		local cf = CFrame.new(x, y, z) * CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0) * CFrame.Angles(0, 0, roll)
+		onPose(CFrame.new(x, y, z) * CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0) * CFrame.Angles(0, 0, roll), v, inAir, s, now)
+	end
+	return yaw or 0
+end
+
+local function fly(bot, rwA, rwB, target)
+	local from = { x = bot.cf.X, z = bot.cf.Z }
+	local plane = bot.plane
+	ray.FilterDescendantsInstances = movingThings()
+	local route = buildRoute(from, rwA, target, rwB, bot.id, ground, terrain, speedsOf(plane, Shared.KMH))
+	-- уступаем полосу, но не вечно
+	local t = os.clock()
+	while runwayBusy(rwA, from.z, route.dir) and os.clock() - t < 30 do task.wait(0.5) end
+	lastStart[rwA] = os.clock()
+
+	plane:SetAttribute("EngineOn", true)
+	plane:SetAttribute("Throttle", 60)
+	local synced, air, gear, stat = os.clock(), false, "DOWN", 0
+	local yaw = follow(route, function() return plane.Parent ~= nil end, function(cf, v, inAir, s, now)
 		sendPose(bot, cf, cf.LookVector * v)
 		if inAir ~= air then
 			air = inAir
@@ -1282,12 +1322,12 @@ local function fly(bot, rwA, rwB, target)
 			synced = now
 			plane:PivotTo(cf)
 		end
-	end
+	end)
 	local last = route.pts[#route.pts]
 	plane:SetAttribute("Speed", 0)
 	plane:SetAttribute("EngineOn", false)
 	plane:SetAttribute("Throttle", 0)
-	place(bot, CFrame.new(last.x, last.y, last.z) * CFrame.Angles(0, yaw or 0, 0))
+	place(bot, CFrame.new(last.x, last.y, last.z) * CFrame.Angles(0, yaw, 0))
 end
 
 -- разворот на месте носом к полосе
@@ -1376,8 +1416,6 @@ end
 
 local function remove(bot)
 	if bot.talk then bot.talk:Destroy() end
-	if bot.card then bot.card:Destroy() end
-	if bot.walker then bot.walker:Destroy() end
 	if bot.rig then bot.rig:Destroy() end
 	roster[bot.id] = nil
 	if bot.plane then bot.plane:Destroy() end
@@ -1399,7 +1437,7 @@ local function add()
 	if not home then return end
 	home.used = true
 	local who = roster[id] or enlist(id)
-	local bot = { id = id, name = who.name, rig = who.rig, card = who.card, score = 0, load = 0, home = home }
+	local bot = { id = id, name = who.name, rig = who.rig, score = 0, load = 0, home = home }
 	bot.plane = makePlane(bot)
 	bot.cf = spotCF(home, MAIN)
 	bot.plane:PivotTo(bot.cf)
@@ -1423,13 +1461,6 @@ local function startAmbientAir()
 	folder.Name = "AmbientAir"
 	folder.Parent = workspace
 	for _, c in ipairs(folder:GetChildren()) do c:Destroy() end
-
-	-- маршруты ближе к игроку: главная ВПП + круг над аэропортом (военная далеко — опционально)
-	local circuits = {
-		{ name = "MainRW", x = MAIN.x, z0 = -700, z1 = 700, yCruise = 160, top = MAIN.top },
-		{ name = "MainRW2", x = MAIN.x - 50, z0 = 700, z1 = -700, yCruise = 190, top = MAIN.top },
-		{ name = "ApronLoop", x = MAIN.x + 180, z0 = -200, z1 = 400, yCruise = 140, top = MAIN.top },
-	}
 
 	local function slimPlane(plane, maxParts)
 		local parts = {}
@@ -1479,63 +1510,61 @@ local function startAmbientAir()
 		return plane
 	end
 
-	local function flyCircuit(plane, circ, lane)
-		local dir = circ.z1 >= circ.z0 and 1 or -1
-		local zA, zB = circ.z0, circ.z1
-		local x = circ.x + (lane or 0)
-		local gy0 = ground(x, zA, circ.top)
-		local gy1 = ground(x, zB, circ.top)
-		local pts = {
-			{ x = x + 90, y = gy0 + 2, z = zA - dir * 40 },
-			{ x = x, y = gy0 + 2, z = zA },
-			{ x = x, y = gy0 + 2, z = zA + dir * 180 },
-			{ x = x, y = circ.yCruise, z = zA + dir * 500 },
-			{ x = x + lane * 30, y = circ.yCruise + 20, z = (zA + zB) / 2 },
-			{ x = x, y = circ.yCruise, z = zB - dir * 500 },
-			{ x = x, y = gy1 + 2, z = zB - dir * 160 },
-			{ x = x, y = gy1 + 2, z = zB },
-			{ x = x + 70, y = gy1 + 2, z = zB + dir * 30 },
-		}
-		local speed = rng:NextNumber(110, 150)
-		while plane.Parent do
-			for i = 1, #pts - 1 do
-				if not plane.Parent then return end
-				local a, b = pts[i], pts[i + 1]
-				local dist = math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2 + (b.z - a.z) ^ 2)
-				local steps = math.max(8, math.ceil(dist / (speed * CFG.POSE_STEP)))
-				local airborne = (a.y + b.y) * 0.5 > circ.top + 20
-				plane:SetAttribute("State", airborne and "В ВОЗДУХЕ" or "НА ЗЕМЛЕ")
-				plane:SetAttribute("EngineOn", true)
-				for s = 0, steps do
-					if not plane.Parent then return end
-					local u = s / steps
-					local x0 = a.x + (b.x - a.x) * u
-					local y0 = a.y + (b.y - a.y) * u
-					local z0 = a.z + (b.z - a.z) * u
-					local look = Vector3.new(b.x - a.x, (b.y - a.y) * 0.35, b.z - a.z)
-					if look.Magnitude < 0.1 then look = Vector3.new(0, 0, dir) end
-					plane:PivotTo(CFrame.lookAt(Vector3.new(x0, y0, z0), Vector3.new(x0, y0, z0) + look.Unit))
-					plane:SetAttribute("Speed", speed)
-					plane:SetAttribute("Altitude", math.max(0, y0 - circ.top))
-					task.wait(CFG.POSE_STEP)
+	-- коробочка вокруг аэропорта: взлёт по левой половине полосы, круг, посадка по правой, снова на стоянку
+	local function flyCircuit(plane, i)
+		local perf = speedsOf(plane, Shared.KMH)
+		local L, R = laneX(MAIN, -1, -1), laneX(MAIN, -1, 1)
+		local px, pz = MAIN.x + 100, 320 + i * 90
+		local tz, wide = pz + 340, 900 + i * 160
+		ray.FilterDescendantsInstances = movingThings()
+		local route = finishRoute({
+			{ px, pz }, { px + (L - px) * 0.6, pz }, { L, pz - 50 }, { L, pz - 140 }, { L, pz - 300 },
+			{ L, pz - 900 }, { L + 260, pz - 1500 }, { L + wide, pz - 1950 },
+			{ L + wide + 250, (pz + tz) / 2 },
+			{ R + wide, tz + 1950 }, { R + 260, tz + 1500 }, { R, tz + 800 }, { R, tz },
+			{ R, pz + 60 }, { R + (px - R) * 0.4, pz }, { px, pz },
+		}, 5, 13, MAIN.top, MAIN.top, 170 + i * 35, -1, ground, terrain, perf)
+		local function alive() return plane.Parent ~= nil end
+		local y0 = route.pts[1].y
+		local base = CFrame.new(px, y0, pz)
+		plane:PivotTo(base * CFrame.Angles(0, math.pi / 2, 0)) -- носом к полосе
+		task.wait((i - 1) * 25)
+		while alive() do
+			local t = os.clock()
+			while runwayBusy(MAIN, pz, -1) and os.clock() - t < 30 do task.wait(0.5) end
+			lastStart[MAIN] = os.clock()
+			plane:SetAttribute("EngineOn", true)
+			local shown, stat = nil, 0
+			local yaw = follow(route, alive, function(cf, v, inAir, _, now)
+				plane:PivotTo(cf)
+				if inAir ~= shown then
+					shown = inAir
+					plane:SetAttribute("State", inAir and "В ВОЗДУХЕ" or "НА ЗЕМЛЕ")
 				end
+				if now - stat > 0.7 then
+					stat = now
+					plane:SetAttribute("Speed", math.floor(v * Shared.KMH))
+				end
+			end)
+			plane:SetAttribute("Speed", 0)
+			local turn = angle(math.pi / 2 - yaw)
+			for k = 1, 48 do
+				if not alive() then return end
+				plane:PivotTo(base * CFrame.Angles(0, yaw + turn * smooth(k / 48), 0))
+				task.wait(CFG.POSE_STEP)
 			end
 			plane:SetAttribute("EngineOn", false)
-			plane:SetAttribute("State", "НА ЗЕМЛЕ")
-			task.wait(rng:NextNumber(4, 10))
-			plane:SetAttribute("EngineOn", true)
+			task.wait(rng:NextNumber(8, 25))
 		end
 	end
 
 	local n = math.min(CFG.AMBIENT_MAX, #templates)
 	for i = 1, n do
-		local circ = circuits[((i - 1) % #circuits) + 1]
 		local tmpl = templates[((i - 1) % #templates) + 1]
 		local plane = makeGhost(tmpl)
 		plane.Parent = folder
-		local lane = (i % 3) - 1
 		task.spawn(function()
-			local ok, err = pcall(flyCircuit, plane, circ, lane * 12)
+			local ok, err = pcall(flyCircuit, plane, i)
 			if not ok then warn("BotPilots: ambient: " .. tostring(err)) end
 		end)
 		task.wait(0.4)
@@ -1543,34 +1572,85 @@ local function startAmbientAir()
 	print(("BotPilots: ambient air %d самолётов (Persistent, ВПП)"):format(n))
 end
 
--- стриминг + Persistent для ангара/рейсов: мир грузится ближе, самолёты не исчезают
-local function enableStreamingOpt()
-	pcall(function()
-		workspace.StreamingEnabled = true
-		workspace.StreamingMinRadius = 128
-		workspace.StreamingTargetRadius = 768
-	end)
-	local hangarWS = workspace:FindFirstChild("Hangar")
-	if hangarWS then
-		for _, m in ipairs(hangarWS:GetChildren()) do
-			if m:IsA("Model") then markPersistent(m) end
-		end
+-- Карта едет на устройство частями (StreamingEnabled включён в самом месте).
+-- Всегда целиком держим только полосы, их постройки и рейсы: по ним работают приборы посадки.
+local function keepLoaded()
+	for _, n in ipairs({ "Runway", "RunwayMarkings", "SafeAirport", "PassengerGate", "Airport" }) do
+		local m = workspace:FindFirstChild(n)
+		if m then markPersistent(m) end
 	end
 	local fl = workspace:FindFirstChild("Flights")
 	if fl then
-		for _, m in ipairs(fl:GetChildren()) do
-			if m:IsA("Model") then markPersistent(m) end
-		end
-		fl.ChildAdded:Connect(function(ch)
-			if ch:IsA("Model") then markPersistent(ch) end
-		end)
+		for _, m in ipairs(fl:GetChildren()) do markPersistent(m) end
+		fl.ChildAdded:Connect(markPersistent)
 	end
-	print("BotPilots: StreamingEnabled + Persistent Hangar/Flights/Ambient")
 end
+
+-- разметка двух половин полосы и таблички у торцов
+local function paintLanes()
+	local folder = Instance.new("Model")
+	folder.Name = "LaneSigns"
+	local GREEN, BLUE = Color3.fromRGB(70, 200, 90), Color3.fromRGB(60, 150, 255)
+	local function part(size, cf, color, mat)
+		local p = Instance.new("Part")
+		p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = true, false, false, false, false
+		p.Size, p.CFrame, p.Color, p.Material = size, cf, color, mat or Enum.Material.SmoothPlastic
+		p.Parent = folder
+		return p
+	end
+	for _, rw in ipairs({ MAIN, ISLE }) do
+		for _, d in ipairs({ -1, 1 }) do -- с какого торца смотрим
+			local zEnd = d < 0 and rw.z1 or rw.z0
+			local face = CFrame.Angles(0, d < 0 and 0 or math.pi, 0)
+			for _, side in ipairs({ -1, 1 }) do
+				local x, color = laneX(rw, d, side), side < 0 and GREEN or BLUE
+				for k = 0, 2 do -- стрелки по ходу движения
+					local at = CFrame.new(x, rw.top + 0.12, zEnd + d * (150 + k * 60)) * face
+					for _, s in ipairs({ -1, 1 }) do
+						part(Vector3.new(2.4, 0.1, 18), at * CFrame.Angles(0, s * math.rad(35), 0) + (at.RightVector * s * 5), color)
+					end
+				end
+				local post = CFrame.new(rw.x - d * side * (rw.lane * 2 + 16), rw.top + 9, zEnd + d * 60) * face
+				part(Vector3.new(1, 14, 1), post * CFrame.new(0, -3, -0.8), Color3.fromRGB(70, 78, 98))
+				local board = part(Vector3.new(24, 6, 0.6), post, color)
+				local g = Instance.new("SurfaceGui")
+				g.Face = Enum.NormalId.Back
+				g.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+				g.PixelsPerStud = 16
+				g.Parent = board
+				local l = Instance.new("TextLabel")
+				l.Size, l.BackgroundTransparency, l.TextScaled = UDim2.fromScale(1, 1), 1, true
+				l.Font, l.TextColor3 = Enum.Font.GothamBlack, Color3.new(1, 1, 1)
+				l.Text = side < 0 and "ВЗЛЁТ" or "ПОСАДКА"
+				l.Parent = g
+			end
+		end
+	end
+	markPersistent(folder)
+	folder.Parent = workspace
+end
+
+-- порядок подгрузки: аэропорт (пока игрок в лобби) -> остров, куда летим -> город и база потом
+preloadFor = function(p)
+	task.spawn(function()
+		local function around(pos)
+			if p.Parent then pcall(function() p:RequestStreamAroundAsync(pos, 20) end) end
+		end
+		around(Vector3.new(-150, 10, 330))
+		local t = os.clock()
+		while p.Parent and not flights:FindFirstChild(p.Name) and os.clock() - t < 600 do task.wait(1) end
+		around(Vector3.new(ISLE.x, ISLE.top + 10, 0))
+		task.wait(20)
+		local city = workspace:FindFirstChild("CityAirport")
+		if city and city:IsA("Model") then around(city:GetPivot().Position) end
+	end)
+end
+for p in pairs(inLobby) do preloadFor(p) end
 
 ---------------------------------------------------------------- СТАРТ
 print(("BotPilots: моделей самолётов %d, стоянок %d + %d"):format(#templates, #mainSpots, #isleSpots))
-enableStreamingOpt()
+keepLoaded()
+pcall(paintLanes)
 while not lobbyDone do task.wait(0.2) end
 for _ = 1, wanted() do
 	add()

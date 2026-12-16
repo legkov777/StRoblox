@@ -82,3 +82,13 @@ tools/fleet.py                  самолёты, собранные из дет
 Загрузи свои звуки через **Asset Manager → Bulk Import** и вставь их ID в `SoundId` объектов в **ReplicatedStorage → FlyCrashSounds**: EngineLoop, EngineStart, Takeoff, Landing, Explosion, Crash, Fire, Alarm, Geese, Pilots, Stewardess, Coin, Gear, PullUp, Drone, EngineFail, Tower.
 
 Звуки играют сами: стюардесса — перед взлётом и когда салон полон; Takeoff — на разбеге; Pilots — раз в ~75 с в полёте; PullUp — низко и быстрое снижение; EngineFail — отказ двигателя; Drone — летящий дрон; Tower — фон диспетчеров у башни.
+
+## v141
+
+Все скрипты в `src` сняты с живого места v141 — это источник правды, старые версии из других веток поверх не класть.
+
+- Лобби: зал-ангар с площадками 2/4/6 строит `BotPilots.lua` (`Workspace/LobbyHall`, глубоко под аэропортом). Атрибут игрока `FCInLobby` держит ангар закрытым до вылета.
+- Звуки: в `FlyCrashSounds` лежат пустышки с атрибутом `SndId`, настоящие — в `ServerStorage/FlyCrashSoundBank`. Не проставлять `SoundId` в ReplicatedStorage: игра снова будет качать всё при входе.
+- Скорость: `Shared.KMH` — самолёты, `Shared.CAR_KMH` — машины.
+- Полоса поделена пополам: взлёт по левой половине, посадка по правой (из кабины).
+- Охрана базы и патруль вернулись; кнопка «Зомби: ВЫКЛ» охрану не убирает.

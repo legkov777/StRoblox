@@ -63,7 +63,7 @@ Terrain.WaterWaveSpeed = 8
 Terrain.WaterReflectance = 0.6
 
 -- Природный рельеф: холмы, озёра, поля, рваный берег, хребты. Аэропорты остаются ровными.
-require(game:GetService("ServerScriptService"):WaitForChild("NaturalTerrain")).build({ roads = "420,-1900,420,2600;-700,-1900,-700,1900;-2600,1900,420,1900;-2000,-1900,420,-1900;420,2600,1900,2600;420,1700,1900,1700;1900,1700,1900,2600;420,450,2250,450;420,-1500,2250,-1500;2250,-1500,2250,450;-700,900,-1300,900;-1300,900,-1300,1900;-700,-600,-2000,-600;-2000,-1900,-2000,-600;-450,-1900,-450,-2700" })
+require(game:GetService("ServerScriptService"):WaitForChild("NaturalTerrain")).build({ roads = "420,-1900,420,2600;-700,-1900,-700,1900;-2600,1900,420,1900;-1900,-1200,420,-1200;420,2600,1900,2600;420,1700,1900,1700;1900,1700,1900,2600;420,450,2250,450;420,-1500,2250,-1500;2250,-1500,2250,450;-700,900,-1300,900;-1300,900,-1300,1900;-700,-600,-1900,-600;-1900,-1200,-1900,-600;-450,-1200,-450,-2700" })
 workspace:SetAttribute("WorldReady", true)
 print("FlyCrash: WorldReady рано — ангар открыт, карта достраивается")
 
@@ -114,7 +114,8 @@ local function buildMilitaryBase()
 	base.Name = "MilitaryBase"
 	base.Parent = workspace
 	-- расширенная площадка: выровнять рельеф и убрать холмы/известняк
-	Terrain:FillBlock(CFrame.new(BX, 80, BZ), Vector3.new(1100, 160, 1400), Enum.Material.Air)
+	-- по Z шире полосы: забор не должен стоять на торце ВПП
+	Terrain:FillBlock(CFrame.new(BX, 80, BZ - 40), Vector3.new(1100, 180, 1860), Enum.Material.Air)
 	local ASPH = Color3.fromRGB(48, 50, 48)
 	local CONC = Color3.fromRGB(118, 120, 112)
 	local OLIVE = Color3.fromRGB(78, 86, 58)
@@ -122,7 +123,7 @@ local function buildMilitaryBase()
 	local YELLOW = Color3.fromRGB(214, 176, 42)
 	local RY = 3.2
 	-- только Terrain-газон: Part Ground давал z-fighting с асфальтом/травой
-	Terrain:FillBlock(CFrame.new(BX, RY - 3.2, BZ), Vector3.new(1040, 5.5, 1340), Enum.Material.Grass)
+	Terrain:FillBlock(CFrame.new(BX, RY - 3.2, BZ - 40), Vector3.new(1040, 5.5, 1760), Enum.Material.Grass)
 	local function box(name, size, cf, color, mat, query)
 		return part(base, name, size, cf, color, {
 			Material = mat or Enum.Material.Concrete,
@@ -154,6 +155,8 @@ local function buildMilitaryBase()
 	-- главная ВПП как у аэропорта: вдоль Z, ширина ~100, длина ~1000
 	local RW_W, RW_L = 100, 1000
 	local RW_X, RW_Z = -120, -40
+	-- забор дальше торцов полосы: север z=-540, юг z=+460
+	local fenceN, fenceS = -860, 800
 	box("MilRunway", Vector3.new(RW_W, 1.3, RW_L), CFrame.new(BX + RW_X, RY + 1.1, BZ + RW_Z), ASPH, Enum.Material.Asphalt)
 	-- осевая и кромки
 	for z = -RW_L / 2 + 20, RW_L / 2 - 20, 55 do
@@ -187,8 +190,8 @@ local function buildMilitaryBase()
 	end
 	road(24, 110, 160, 300)
 	road(200, 120, 250, 200)
-	-- КПП с юга
-	local gz = BZ + 420
+	-- КПП у южных ворот
+	local gz = BZ + fenceS
 	box("Booth", Vector3.new(12, 11, 10), CFrame.new(BX + 132, RY + 6.5, gz), CONC, Enum.Material.Concrete)
 	box("Booth", Vector3.new(12, 11, 10), CFrame.new(BX + 188, RY + 6.5, gz), CONC, Enum.Material.Concrete)
 	deco("BoothWin", Vector3.new(8, 3, 0.4), CFrame.new(BX + 132, RY + 8, gz + 5.2), Color3.fromRGB(150, 196, 214))
@@ -241,16 +244,16 @@ local function buildMilitaryBase()
 	local function wall(sx, sz, x, z)
 		box("Fence", Vector3.new(sx, 12, sz), CFrame.new(x, RY + 7, z), WALL, Enum.Material.Concrete)
 	end
-	-- расширенный периметр; южные ворота у дороги BX+160 (зазор ~56)
-	wall(8, 1100, BX - 420, BZ)
-	wall(8, 1100, BX + 420, BZ)
-	wall(840, 8, BX, BZ - 540)
-	wall(552, 8, BX - 144, BZ + 540)
-	wall(232, 8, BX + 304, BZ + 540)
+	-- периметр дальше торцов ВПП, ворота у x=160
+	wall(8, fenceS - fenceN, BX - 420, BZ + (fenceN + fenceS) / 2)
+	wall(8, fenceS - fenceN, BX + 420, BZ + (fenceN + fenceS) / 2)
+	wall(840, 8, BX, BZ + fenceN)
+	wall(545, 8, BX - 147, BZ + fenceS)
+	wall(225, 8, BX + 308, BZ + fenceS)
 	-- столбы ворот у выезда на дорогу
-	box("GatePost", Vector3.new(6, 14, 6), CFrame.new(BX + 132, RY + 8, BZ + 540), OLIVE, Enum.Material.Concrete)
-	box("GatePost", Vector3.new(6, 14, 6), CFrame.new(BX + 188, RY + 8, BZ + 540), OLIVE, Enum.Material.Concrete)
-	for _, s in ipairs({ { -400, -520 }, { 400, -520 }, { -400, 520 }, { 400, 520 } }) do
+	box("GatePost", Vector3.new(6, 14, 6), CFrame.new(BX + 132, RY + 8, BZ + fenceS), OLIVE, Enum.Material.Concrete)
+	box("GatePost", Vector3.new(6, 14, 6), CFrame.new(BX + 188, RY + 8, BZ + fenceS), OLIVE, Enum.Material.Concrete)
+	for _, s in ipairs({ { -400, fenceN + 20 }, { 400, fenceN + 20 }, { -400, fenceS - 20 }, { 400, fenceS - 20 } }) do
 		box("Corner", Vector3.new(10, 22, 10), CFrame.new(BX + s[1], RY + 12, BZ + s[2]), OLIVE, Enum.Material.Concrete)
 		box("CornerTop", Vector3.new(14, 2, 14), CFrame.new(BX + s[1], RY + 24, BZ + s[2]), CONC, Enum.Material.Metal)
 	end
@@ -269,37 +272,32 @@ local function buildMilitaryBase()
 				if p:IsA("BasePart") then
 					local dx = math.abs(p.Position.X - BX)
 					local dz = math.abs(p.Position.Z - BZ)
-					if dx < 460 and dz < 580 then table.insert(drop, p) end
+					if dx < 460 and dz < 900 then table.insert(drop, p) end
 				end
 			end
 			for _, p in ipairs(drop) do p:Destroy() end
 		end
 	end
-	local deckY = nil
-	local deckZ = nil
-	pcall(function()
-		local NT = require(game:GetService("ServerScriptService"):WaitForChild("NaturalTerrain"))
-		for z = BZ + 560, BZ + 1300, 16 do
-			local y = NT.riverDeck(BX + 160, z)
-			if y then
-				deckY = y
-				deckZ = z
-				break
-			end
-		end
-	end)
+	-- выезд не прямо в холм: коротко на юг, затем на восток вдоль забора и к трассе
 	local roadTop = RY + 1.15
-	if deckY and deckZ then
-		local z0 = BZ + 540
-		local approach = (z0 + (deckZ - 50)) / 2
-		box("ExitRoad", Vector3.new(22, 1.2, math.max(40, (deckZ - 50) - z0)), CFrame.new(BX + 160, roadTop, approach), ASPH, Enum.Material.Asphalt)
-		box("Bridge", Vector3.new(18, 1.4, 90), CFrame.new(BX + 160, deckY, deckZ), Color3.fromRGB(92, 96, 90), Enum.Material.Concrete)
-		box("BridgeRail", Vector3.new(1.2, 3.2, 90), CFrame.new(BX + 152, deckY + 2.2, deckZ), Color3.fromRGB(70, 74, 68), Enum.Material.Metal)
-		box("BridgeRail", Vector3.new(1.2, 3.2, 90), CFrame.new(BX + 168, deckY + 2.2, deckZ), Color3.fromRGB(70, 74, 68), Enum.Material.Metal)
-		box("ExitRoad", Vector3.new(22, 1.2, 160), CFrame.new(BX + 160, deckY, deckZ + 120), ASPH, Enum.Material.Asphalt)
-	else
-		box("ExitRoad", Vector3.new(22, 1.2, 420), CFrame.new(BX + 160, roadTop, BZ + 720), ASPH, Enum.Material.Asphalt)
+	local function exitLeg(x1, z1, x2, z2)
+		local alongX = math.abs(z1 - z2) < 1
+		local len = alongX and math.abs(x2 - x1) or math.abs(z2 - z1)
+		if len < 4 then return end
+		local mx, mz = (x1 + x2) / 2, (z1 + z2) / 2
+		local air = alongX and Vector3.new(len + 12, 48, 40) or Vector3.new(40, 48, len + 12)
+		local bed = alongX and Vector3.new(len + 12, 6, 40) or Vector3.new(40, 6, len + 12)
+		Terrain:FillBlock(CFrame.new(mx, roadTop + 20, mz), air, Enum.Material.Air)
+		Terrain:FillBlock(CFrame.new(mx, roadTop - 4, mz), bed, Enum.Material.Ground)
+		local size = alongX and Vector3.new(len, 1.2, 22) or Vector3.new(22, 1.2, len)
+		box("ExitRoad", size, CFrame.new(mx, roadTop, mz), ASPH, Enum.Material.Asphalt)
 	end
+	local gateZ = BZ + fenceS
+	local turnZ = gateZ + 70
+	local outX = -1900
+	exitLeg(BX + 160, gateZ, BX + 160, turnZ)
+	exitLeg(BX + 160, turnZ, outX, turnZ)
+	exitLeg(outX, turnZ, outX, -1200)
 	print("FlyCrash: военная база собрана (ворота у дороги, без мерцания земли)")
 end
 do
@@ -330,10 +328,20 @@ task.spawn(function()
 		end
 	end
 	-- восточнее острова одним полотном, включая бывшую щель по краю вокселей
-	band(5520, 24000, -18000, 18000)
+	-- море начинается восточнее развёрнутого острова, чтобы не залить торец полосы
+	band(6300, 24000, -18000, 18000)
 	band(-20000, 5600, 6144, 18000)
 	band(-20000, 5600, -18000, -6144)
 	band(-20000, -6144, -6200, 6200)
+	-- остров-убежище вдоль востока: длинная ось по X, заход с моря и с материка
+	local IX, IZ = 4900, 0
+	for _, zcap in ipairs({ 900, -900 }) do
+		Terrain:FillBlock(CFrame.new(IX, 10, zcap), Vector3.new(1200, 48, 1000), Enum.Material.Air)
+		Terrain:FillBlock(CFrame.new(IX, -6, zcap), Vector3.new(1200, 20, 1000), Enum.Material.Water)
+	end
+	Terrain:FillBlock(CFrame.new(IX, -4, IZ), Vector3.new(2300, 16, 860), Enum.Material.Sand)
+	Terrain:FillBlock(CFrame.new(IX, -2, IZ), Vector3.new(2100, 12, 720), Enum.Material.Grass)
+	Terrain:FillBlock(CFrame.new(IX, 30, IZ), Vector3.new(2200, 50, 700), Enum.Material.Air)
 	print("FlyCrash: океан доведён до горизонта")
 end)
 
@@ -537,6 +545,28 @@ if false then
 		atmo.Haze = math.min(atmo.Haze, 1.0)
 	end
 	print("FlyCrash: море за убежищем расширено (~2×)")
+end
+
+-- полоса убежища была вдоль севера: крутим остров до того, как снимем плечи с плит
+do
+	local IX = 4900
+	local pivot = CFrame.new(IX, 0, 0)
+	local spin = pivot * CFrame.Angles(0, math.pi / 2, 0) * pivot:Inverse()
+	local runway = workspace:FindFirstChild("Runway")
+	local seg = runway and runway:FindFirstChild("SafeRunwaySeg", true)
+	if seg and math.abs(seg.CFrame.LookVector.Z) > 0.7 then
+		local function turn(p)
+			if p:IsA("BasePart") then p.CFrame = spin * p.CFrame end
+		end
+		for _, p in ipairs(runway:GetDescendants()) do
+			if p:IsA("BasePart") and string.sub(p.Name, 1, 4) == "Safe" then turn(p) end
+		end
+		local safe = workspace:FindFirstChild("SafeAirport")
+		if safe then
+			for _, p in ipairs(safe:GetDescendants()) do turn(p) end
+		end
+		print("FlyCrash: остров-убежище развёрнут на 90°, полоса с востока на запад")
+	end
 end
 
 -- Сборка НОВЫЙ. Газон кладётся ровно до y = 0, самолёты и здания не двигаем:
@@ -831,7 +861,7 @@ end)
 
 ---------------------------------------------------------------- РЕЛЬЕФ: холмы между трассами, коридор дороги остаётся ровным
 if false then
-	local ROADS = "420,-1900,420,2600;-700,-1900,-700,1900;-2600,1900,420,1900;-2000,-1900,420,-1900;420,2600,1900,2600;420,1700,1900,1700;1900,1700,1900,2600;420,450,2250,450;420,-1500,2250,-1500;2250,-1500,2250,450;-700,900,-1300,900;-1300,900,-1300,1900;-700,-600,-2000,-600;-2000,-1900,-2000,-600;-450,-1900,-450,-2700"
+	local ROADS = "420,-1900,420,2600;-700,-1900,-700,1900;-2600,1900,420,1900;-1900,-1200,420,-1200;420,2600,1900,2600;420,1700,1900,1700;1900,1700,1900,2600;420,450,2250,450;420,-1500,2250,-1500;2250,-1500,2250,450;-700,900,-1300,900;-1300,900,-1300,1900;-700,-600,-1900,-600;-1900,-1200,-1900,-600;-450,-1200,-450,-2700"
 	local function nearRoad(x, z, pad)
 		local pad2 = pad * pad
 		for entry in string.gmatch(ROADS, "[^;]+") do
@@ -949,7 +979,7 @@ end
 
 ---------------------------------------------------------------- ДОРОГИ: только под прямым углом, асфальт выше травы
 do
-	local ROADS = "420,-1900,420,2600;-700,-1900,-700,1900;-2600,1900,420,1900;-2000,-1900,420,-1900;420,2600,1900,2600;420,1700,1900,1700;1900,1700,1900,2600;420,450,2250,450;420,-1500,2250,-1500;2250,-1500,2250,450;-700,900,-1300,900;-1300,900,-1300,1900;-700,-600,-2000,-600;-2000,-1900,-2000,-600;-450,-1900,-450,-2700"
+	local ROADS = "420,-1900,420,2600;-700,-1900,-700,1900;-2600,1900,420,1900;-1900,-1200,420,-1200;420,2600,1900,2600;420,1700,1900,1700;1900,1700,1900,2600;420,450,2250,450;420,-1500,2250,-1500;2250,-1500,2250,450;-700,900,-1300,900;-1300,900,-1300,1900;-700,-600,-1900,-600;-1900,-1200,-1900,-600;-450,-1200,-450,-2700"
 	local ROAD_W, TOP = 24, 1.2
 	local WHITE = Color3.fromRGB(235, 235, 235)
 	local old = workspace:FindFirstChild("Roads")
@@ -1016,13 +1046,49 @@ do
 				local start = Vector3.new(sx, 0, sz)
 				local T = L + ROAD_W
 				local n = math.max(1, math.ceil(T / SAMPLE))
-				local ts, raw = {}, {}
+				local NT = require(game:GetService("ServerScriptService").NaturalTerrain)
+				local ts, raw, river = {}, {}, {}
 				for k = 0, n do
 					local t = -ROAD_W / 2 + math.min(k * SAMPLE, T)
 					local p = start + dir * t
 					local o = side * (ROAD_W / 2)
 					ts[k + 1] = t
+					river[k + 1] = NT.riverDeck(p.X, p.Z) ~= nil
 					raw[k + 1] = math.max(groundH(p.X, p.Z), groundH(p.X + o.X, p.Z + o.Z), groundH(p.X - o.X, p.Z - o.Z))
+				end
+				-- пролёт над рекой плоский и на высоте верхней точки берега, без спуска к воде
+				local i = 1
+				while i <= #raw do
+					if river[i] then
+						local j = i
+						while j < #raw and river[j + 1] do j += 1 end
+						local hi = 8
+						for k = math.max(1, i - 12), math.min(#raw, j + 12) do
+							if not river[k] then hi = math.max(hi, raw[k]) end
+						end
+						for k = i, j do raw[k] = hi end
+						i = j + 1
+					else
+						i += 1
+					end
+				end
+				-- пологий уклон к этой верхней точке; пролёт над водой не опускаем
+				local G = 0.04 * SAMPLE
+				for _ = 1, #raw do
+					local changed = false
+					for k = 2, #raw do
+						if not river[k] then
+							local n = math.min(math.max(raw[k], raw[k - 1] - G), raw[k - 1] + G)
+							if n ~= raw[k] then raw[k] = n changed = true end
+						end
+					end
+					for k = #raw - 1, 1, -1 do
+						if not river[k] then
+							local n = math.min(math.max(raw[k], raw[k + 1] - G), raw[k + 1] + G)
+							if n ~= raw[k] then raw[k] = n changed = true end
+						end
+					end
+					if not changed then break end
 				end
 				table.insert(segs, { start = start, dir = dir, side = side, L = L, ts = ts, raw = raw })
 			end
@@ -1087,6 +1153,13 @@ do
 			-- неглубокий широкий вырез: асфальт виден, но берег не отвесный прямо у колеса
 			Terrain:FillBlock(cf * CFrame.new(0, 3.6, 0), Vector3.new(ROAD_W + 36, 5, len + 8), Enum.Material.Air)
 			part(roads, "Road", Vector3.new(ROAD_W, 1.6, len + 0.6), cf * CFrame.new(0, 0.5, 0), ASPHALT, { Material = Enum.Material.Asphalt })
+			local mid = (A + B) / 2
+			local under = workspace:Raycast(Vector3.new(mid.X, mid.Y + 2, mid.Z), Vector3.new(0, -120, 0), tparams)
+			if under and mid.Y - under.Position.Y > 14 then
+				local gap = mid.Y - under.Position.Y
+				part(roads, "Pier", Vector3.new(5, gap, 5), CFrame.new(mid.X, under.Position.Y + gap / 2, mid.Z),
+					Color3.fromRGB(150, 148, 142), { Material = Enum.Material.Concrete })
+			end
 			-- пологий съезд по бокам: клин, а не вертикальный борт, иначе машина застревает
 			for _, s in ipairs({ -1, 1 }) do
 				local wedge = Instance.new("WedgePart")
@@ -1257,7 +1330,7 @@ end
 pcall(function()
 	local SSS = game:GetService("ServerScriptService")
 	local NT = require(SSS:WaitForChild("NaturalTerrain"))
-	require(SSS:WaitForChild("MapFeatures")).build(NT, "420,-1900,420,2600;-700,-1900,-700,1900;-2600,1900,420,1900;-2000,-1900,420,-1900;420,2600,1900,2600;420,1700,1900,1700;1900,1700,1900,2600;420,450,2250,450;420,-1500,2250,-1500;2250,-1500,2250,450;-700,900,-1300,900;-1300,900,-1300,1900;-700,-600,-2000,-600;-2000,-1900,-2000,-600;-450,-1900,-450,-2700")
+	require(SSS:WaitForChild("MapFeatures")).build(NT, "420,-1900,420,2600;-700,-1900,-700,1900;-2600,1900,420,1900;-1900,-1200,420,-1200;420,2600,1900,2600;420,1700,1900,1700;1900,1700,1900,2600;420,450,2250,450;420,-1500,2250,-1500;2250,-1500,2250,450;-700,900,-1300,900;-1300,900,-1300,1900;-700,-600,-1900,-600;-1900,-1200,-1900,-600;-450,-1200,-450,-2700")
 end)
 
 ---------------------------------------------------------------- ВЪЕЗД В АЭРОПОРТ: обрыв, река, серпантин, город за мостом
@@ -2041,3 +2114,144 @@ task.spawn(function()
 	end)
 	print(("FlyCrash: ракета готова — деталей корпуса %d, мест %d, огней %d"):format(#body, #seats, #flames))
 end)
+
+---------------------------------------------------------------- ТОННЕЛЬ: холм над дорогой, проезд вырезан в ландшафте
+local function buildTunnel(name, cx, cz, alongZ, length)
+	clearNamed(name)
+	local ROAD_W = 24
+	local roads = workspace:FindFirstChild("Roads")
+	local ray = RaycastParams.new()
+	ray.FilterType = Enum.RaycastFilterType.Include
+	ray.FilterDescendantsInstances = roads and { roads } or { Terrain }
+	ray.IgnoreWater = true
+	local function surfaceAt(x, z)
+		local hit = workspace:Raycast(Vector3.new(x, 600, z), Vector3.new(0, -900, 0), ray)
+		return hit and hit.Position.Y or 1.2
+	end
+	local y0 = surfaceAt(cx, cz)
+	local half = length / 2
+	for _, s in ipairs({ -1, 1 }) do
+		local x, z = cx, cz
+		if alongZ then z += s * (half - 8) else x += s * (half - 8) end
+		y0 = math.max(y0, surfaceAt(x, z))
+	end
+
+	local function offset(across, along)
+		if alongZ then return Vector3.new(cx + across, 0, cz + along) end
+		return Vector3.new(cx + along, 0, cz + across)
+	end
+	local function ball(across, up, along, radius, mat)
+		local p = offset(across, along)
+		Terrain:FillBall(Vector3.new(p.X, y0 + up, p.Z), radius, mat)
+	end
+
+	-- холм шире проезда: ядро и шары, чтобы склоны не были отвесными
+	local hillW, hillL = 260, length + 80
+	local core = alongZ and Vector3.new(hillW * 0.62, 36, hillL * 0.5) or Vector3.new(hillL * 0.5, 36, hillW * 0.62)
+	Terrain:FillBlock(CFrame.new(cx, y0 + 6, cz), core, Enum.Material.Rock)
+	ball(0, -12, 0, 57, Enum.Material.Rock)
+	ball(0, 4, 0, 36, Enum.Material.Rock)
+	ball(90, -18, 0, 52, Enum.Material.Rock)
+	ball(-90, -18, 0, 52, Enum.Material.Rock)
+	ball(50, -6, 28, 34, Enum.Material.Rock)
+	ball(-50, -6, -28, 34, Enum.Material.Rock)
+	ball(0, 14, 0, 26, Enum.Material.Grass)
+	ball(0, 10, 24, 22, Enum.Material.Grass)
+	ball(0, 10, -24, 22, Enum.Material.Grass)
+	ball(36, 6, 0, 20, Enum.Material.Grass)
+	ball(-36, 6, 0, 20, Enum.Material.Grass)
+	local cap = alongZ and Vector3.new(120, 10, length * 0.45) or Vector3.new(length * 0.45, 10, 120)
+	Terrain:FillBlock(CFrame.new(cx, y0 + 30, cz), cap, Enum.Material.Grass)
+
+	-- проезд: только ландшафт над асфальтом, шириной с дорогу плюс запас
+	local boreW, boreH = ROAD_W + 10, 24
+	local bore = alongZ and Vector3.new(boreW, boreH, length) or Vector3.new(length, boreH, boreW)
+	Terrain:FillBlock(CFrame.new(cx, y0 + boreH / 2, cz), bore, Enum.Material.Air)
+
+	local model = Instance.new("Model")
+	model.Name = name
+	model.Parent = workspace
+	local CONC = Color3.fromRGB(58, 60, 64)
+	local shellL = length - 1
+	local wallT = 8
+	local wallX = boreW / 2
+	for _, side in ipairs({ -1, 1 }) do
+		local c = offset(side * wallX, 0)
+		part(model, "Wall", alongZ and Vector3.new(wallT, boreH, shellL) or Vector3.new(shellL, boreH, wallT),
+			CFrame.new(c.X, y0 + boreH / 2, c.Z), CONC, { Material = Enum.Material.Concrete })
+	end
+	local ceilCf = CFrame.new(cx, y0 + boreH - 1, cz)
+	part(model, "Ceiling", alongZ and Vector3.new(boreW + 12, 6, shellL) or Vector3.new(shellL, 6, boreW + 12),
+		ceilCf, CONC, { Material = Enum.Material.Concrete })
+
+	local function portal(along, outward)
+		local mouth = offset(0, along)
+		local yBeam = y0 + boreH + 1.5
+		for _, side in ipairs({ -1, 1 }) do
+			local col = offset(side * (boreW / 2 - 1), along)
+			part(model, "PortalColumn", Vector3.new(4, boreH + 2, 4),
+				CFrame.new(col.X, y0 + (boreH + 2) / 2, col.Z), CONC, { Material = Enum.Material.Concrete })
+		end
+		local beamPos = Vector3.new(mouth.X, yBeam, mouth.Z)
+		local beam = part(model, "PortalBeam", Vector3.new(boreW + 8, 4, 3),
+			CFrame.lookAt(beamPos, beamPos + outward), CONC, { Material = Enum.Material.Concrete })
+		local gui = Instance.new("SurfaceGui")
+		gui.Face = Enum.NormalId.Front
+		gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		gui.PixelsPerStud = 18
+		gui.LightInfluence = 0.2
+		gui.Parent = beam
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.fromScale(1, 1)
+		label.BackgroundColor3 = Color3.fromRGB(48, 50, 54)
+		label.BorderSizePixel = 0
+		label.Font = Enum.Font.GothamBold
+		label.TextScaled = true
+		label.TextColor3 = Color3.fromRGB(236, 236, 236)
+		label.Text = "ТОННЕЛЬ"
+		label.Parent = gui
+	end
+	local axis = alongZ and Vector3.new(0, 0, 1) or Vector3.new(1, 0, 0)
+	portal(half, axis)
+	portal(-half, -axis)
+
+	local lampZ = -half + 20
+	while lampZ <= half - 20 do
+		local lp = offset(0, lampZ)
+		local lamp = part(model, "TunnelLamp", Vector3.new(2.2, 0.6, 1.2),
+			CFrame.new(lp.X, y0 + boreH - 5.6, lp.Z), Color3.fromRGB(255, 140, 40),
+			{ Material = Enum.Material.Neon, CanCollide = false, CanQuery = false })
+		local light = Instance.new("PointLight")
+		light.Color = Color3.fromRGB(255, 150, 60)
+		light.Range = 22
+		light.Brightness = 1.5
+		light.Shadows = false
+		light.Parent = lamp
+		lampZ += 25
+	end
+
+	local function spawnPoint(suffix, along, look)
+		local sp = offset(0, along)
+		part(model, "TrafficSpawn_" .. name .. "_" .. suffix, Vector3.new(4, 2, 6),
+			CFrame.lookAt(Vector3.new(sp.X, y0 + 1, sp.Z), Vector3.new(sp.X, y0 + 1, sp.Z) + look),
+			Color3.new(1, 1, 1),
+			{ Transparency = 1, CanCollide = false, CanQuery = false, CastShadow = false })
+	end
+	spawnPoint("N", half - 15, axis)
+	spawnPoint("S", -(half - 15), -axis)
+	print(("FlyCrash: тоннель %s готов, верх дороги %.1f"):format(name, y0))
+end
+
+-- ручная труба в месте: модель "Model" у этой точки, тоннель теперь строится кодом
+do
+	local spot = Vector3.new(-700, 0, -1822)
+	for _, ch in ipairs(workspace:GetChildren()) do
+		if ch:IsA("Model") and ch.Name == "Model" then
+			local ok, pivot = pcall(function() return ch:GetPivot().Position end)
+			if ok and (Vector3.new(pivot.X, 0, pivot.Z) - spot).Magnitude < 90 then
+				ch:Destroy()
+			end
+		end
+	end
+end
+buildTunnel("HillTunnel", -700, -1700, true, 140)

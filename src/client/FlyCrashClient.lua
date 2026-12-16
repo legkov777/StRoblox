@@ -74,22 +74,29 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v139"
+	vl.Text = "v141"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
 
 -- фоновая музыка. Wg.musicVol крутит кнопка: норма / тихо / выкл
-Wg.musicVol = 0.425
+-- При входе музыка не играет и не качается: первая песня грузится после нажатия «МУЗЫКА».
+Wg.musicVol = 0
+-- звук-пустышка из библиотеки получает настоящий номер только перед воспроизведением
+Wg.loadSound = function(s)
+	if s and s.SoundId == "" and s:GetAttribute("SndId") then s.SoundId = s:GetAttribute("SndId") end
+	return s
+end
 task.spawn(function()
+	while (Wg.musicVol or 0) <= 0 do task.wait(0.3) end
 	local lib = ReplicatedStorage:WaitForChild("FlyCrashSounds", 30)
 	if not lib then return end
 	local tracks = {}
 	for _, name in ipairs({
 		"Music6", "Music7", "Music8", "Music9", "Music10",
 	}) do
-		local src = lib:FindFirstChild(name) or lib:WaitForChild(name, 8)
-		if src and src:IsA("Sound") and src.SoundId ~= "" and src.SoundId ~= "rbxassetid://0" then
+		local src = lib:FindFirstChild(name) or lib:WaitForChild(name, 2)
+		if src and src:IsA("Sound") and (src.SoundId ~= "" or src:GetAttribute("SndId")) and src:GetAttribute("SndId") ~= "rbxassetid://0" then
 			table.insert(tracks, src)
 		end
 	end
@@ -103,7 +110,7 @@ task.spawn(function()
 		i = (i % #tracks) + 1
 		local old = SoundService:FindFirstChild("FlyCrashMusic")
 		if old then old:Destroy() end
-		local bg = src:Clone()
+		local bg = Wg.loadSound(src:Clone())
 		bg.Name = "FlyCrashMusic"
 		bg.Looped = false
 		bg.Volume = Wg.musicVol or 0
@@ -520,11 +527,11 @@ local toggle = make("TextButton", {
 }, gui)
 corner(toggle)
 local MUSIC_STEP = { 0.425, 0.14, 0 }
-local MUSIC_NAME = { "МУЗЫКА", "ТИХО", "ВЫКЛ" }
-Wg.musicStep = 1
+local MUSIC_NAME = { "МУЗЫКА", "ТИХО", "МУЗЫКА: ВЫКЛ" }
+Wg.musicStep = 3
 local musicBtn = make("TextButton", {
-	Text = "МУЗЫКА", Size = UDim2.new(0, 120, 0, 44), Position = UDim2.new(0, 16, 0, 220),
-	BackgroundColor3 = C.panel, TextColor3 = C.white, Font = Enum.Font.GothamBold, TextSize = 15, ZIndex = 80,
+	Text = "МУЗЫКА: ВЫКЛ", Size = UDim2.new(0, 120, 0, 44), Position = UDim2.new(0, 16, 0, 220),
+	BackgroundColor3 = Color3.fromRGB(50, 40, 40), TextColor3 = C.white, Font = Enum.Font.GothamBold, TextSize = 13, ZIndex = 80,
 }, gui)
 corner(musicBtn, 10)
 stroke(musicBtn, C.line, 2)
@@ -760,7 +767,7 @@ for _, e in ipairs({ { "Пожар", "fire" }, { "Падение", "fall" }, { "
 	pbutton(Wg.g2, e[1], C.accent, function() ChaosEvent:FireServer(e[2]) end)
 end
 Wg.g3, Wg.t3 = section("03  СВЯЗЬ И ЗВУКИ")
-for _, e in ipairs({ { "Запуск двиг.", "EngineStart" }, { "Пилоты", "Pilots" }, { "Стюардесса", "Stewardess" }, { "Тревога", "Alarm" }, { "Диспетчер", "Tower" }, { "PULL UP", "PullUp" } }) do
+for _, e in ipairs({ { "Запуск двиг.", "EngineStart" }, { "Пилоты", "Pilots" }, { "Стюардесса", "Stewardess" }, { "Тревога", "Alarm" }, { "PULL UP", "PullUp" } }) do
 	pbutton(Wg.g3, e[1], C.blue, function() ChaosEvent:FireServer("sound", e[2]) end)
 end
 Wg.gCar, Wg.tCar = section("АВАРИИ МАШИНЫ")
@@ -2083,6 +2090,7 @@ refreshHangarGate = function()
 end
 
 local function openHangar()
+	if player:GetAttribute("FCInLobby") == true then return end -- сначала лобби, ангар откроется после вылета
 	hangarOpen = true
 	player:SetAttribute("FCHangarOpen", true) -- BotRace прячет лобби-подсказку
 	pcall(function()
@@ -2242,8 +2250,8 @@ end
 local function playCoinSound()
 	local lib = ReplicatedStorage:FindFirstChild("FlyCrashSounds")
 	local s = lib and lib:FindFirstChild("Coin")
-	if s and s:IsA("Sound") and s.SoundId ~= "" then
-		local c2 = s:Clone()
+	if s and s:IsA("Sound") then
+		local c2 = Wg.loadSound(s:Clone())
 		c2.Parent = gui
 		c2:Play()
 		game:GetService("Debris"):AddItem(c2, 4)
@@ -2563,7 +2571,8 @@ local function runwayInfo(pos, look)
 	local lp = best.CFrame:PointToObjectSpace(pos)
 	local lf = best.CFrame:VectorToObjectSpace(look)
 	local dir = (lf.Z < 0) and -1 or 1
-	return { x = lp.X, dist = bd, dir = dir, ang = math.atan2(dir * lf.X, math.abs(lf.Z)), halfW = best.Size.X / 2 }
+	-- садимся на ПРАВУЮ половину полосы, если смотреть из кабины
+	return { x = lp.X + dir * best.Size.X / 4, dist = bd, dir = dir, ang = math.atan2(dir * lf.X, math.abs(lf.Z)), halfW = best.Size.X / 4 }
 end
 
 local function updateLanding(pl, st, spd, alt, vs)
@@ -2592,7 +2601,7 @@ local function updateLanding(pl, st, spd, alt, vs)
 			Wg.lRwNeed.Text = "развернись вдоль полосы"
 			Wg.lRw.TextColor3 = C.red
 		elseif math.abs(info.x) < info.halfW * 0.6 then
-			Wg.lRwNeed.Text = "по центру — отлично"
+			Wg.lRwNeed.Text = "на правой половине — отлично"
 			Wg.lRw.TextColor3 = C.green
 		else
 			local right = info.x * info.dir > 0
@@ -3200,7 +3209,7 @@ local function smoothPlanes(dt, integrate)
 				end
 			end
 			if cache.sirenSnd then
-				if on and not cache.sirenSnd.IsPlaying then cache.sirenSnd:Play()
+				if on and not cache.sirenSnd.IsPlaying then Wg.loadSound(cache.sirenSnd):Play()
 				elseif not on and cache.sirenSnd.IsPlaying then cache.sirenSnd:Stop() end
 			end
 		else
@@ -4275,7 +4284,7 @@ do
 			part(Vector3.new(2.2, 2.2, 2.2), Color3.fromRGB(255, 210, 60)),
 		}
 	end
-	local thresh = part(Vector3.new(90, 1.4, 3), Color3.fromRGB(80, 255, 140))
+	local thresh = part(Vector3.new(52, 1.4, 3), Color3.fromRGB(80, 255, 140))
 	local glideReadout = label(gui, {
 		Size = UDim2.new(0, 460, 0, 26), Position = UDim2.new(0.5, -230, 0, 64),
 		Font = Enum.Font.GothamBold, TextSize = 16, TextXAlignment = Enum.TextXAlignment.Center,
@@ -4312,7 +4321,7 @@ do
 						grp.y = math.max(grp.y, pt.Y)
 					end
 					if not g then
-						groups[key] = { axis = along, a = top - along * half, b = top + along * half, y = top.Y }
+						groups[key] = { axis = along, a = top - along * half, b = top + along * half, y = top.Y, w = math.min(p.Size.X, p.Size.Z) }
 					else
 						pull(g, top - along * half)
 						pull(g, top + along * half)
@@ -4353,7 +4362,7 @@ do
 								local score = along + side * 0.5 + (facing > 0.2 and 0 or 800)
 								if not bestScore or score < bestScore then
 									bestScore = score
-									best = { thr = Vector3.new(thr.X, g.y, thr.Z), out = out, along = along, facing = facing }
+									best = { thr = Vector3.new(thr.X, g.y, thr.Z) + Vector3.new(out.Z, 0, -out.X) * (g.w / 4), out = out, along = along, facing = facing }
 								end
 							end
 						end
@@ -4366,8 +4375,8 @@ do
 				for i, pair in ipairs(lights) do
 					local d = 40 + (i - 1) * 55
 					local base = best.thr + best.out * d + Vector3.new(0, 1.1, 0)
-					pair[1].CFrame = CFrame.new(base + right * 34)
-					pair[2].CFrame = CFrame.new(base - right * 34)
+					pair[1].CFrame = CFrame.new(base + right * 26)
+					pair[2].CFrame = CFrame.new(base - right * 26)
 					local tr = (best.along + 80 < d) and 1 or 0.05
 					pair[1].Transparency = tr
 					pair[2].Transparency = tr
@@ -4407,7 +4416,18 @@ end
 
 -- при входе: заставка, затем ангар (и ещё раз через секунду — если UI не успел)
 showSplash()
-openHangar()
+-- пока игрок в зале-лобби, экран чистый; сервер снимает FCInLobby — открываем ангар
+Wg.lobbyView = function()
+	local inside = player:GetAttribute("FCInLobby") == true
+	gui.Enabled = not inside
+	if bootGui then bootGui.Enabled = false end
+	if not inside then
+		refreshHangarGate()
+		openHangar()
+	end
+end
+Wg.lobbyView()
+player:GetAttributeChangedSignal("FCInLobby"):Connect(Wg.lobbyView)
 -- сервер просит снова показать ангар (например, после полёта в космос)
 player:GetAttributeChangedSignal("FCOpenHangar"):Connect(function()
 	task.wait(0.6)
@@ -4415,7 +4435,7 @@ player:GetAttributeChangedSignal("FCOpenHangar"):Connect(function()
 	openHangar()
 end)
 task.delay(1.2, function()
-	if not hangarOpen then
+	if not hangarOpen and player:GetAttribute("FCInLobby") ~= true then
 		refreshHangarGate()
 		openHangar()
 	end
@@ -4570,7 +4590,7 @@ do
 						end
 						if v.siren and soundOn ~= v.sirenOn then
 							v.sirenOn = soundOn
-							if soundOn then v.siren:Play() else v.siren:Stop() end
+							if soundOn then Wg.loadSound(v.siren):Play() else v.siren:Stop() end
 						end
 					end
 				end

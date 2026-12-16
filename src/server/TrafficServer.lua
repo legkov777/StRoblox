@@ -35,7 +35,7 @@ local CFG = {
 	WRECK_LIFE = 25, MAX_WRECKS = 3,
 	MAX_LEN = 42,              -- длиннее — не берём в трафик (автобусы, фуры)
 }
-local ROADS = "420,-1900,420,2600;-700,-1900,-700,1900;-2600,1900,420,1900;-2000,-1900,420,-1900;420,2600,1900,2600;420,1700,1900,1700;1900,1700,1900,2600;420,450,2250,450;420,-1500,2250,-1500;2250,-1500,2250,450;-700,900,-1300,900;-1300,900,-1300,1900;-700,-600,-2000,-600;-2000,-1900,-2000,-600;-450,-1900,-450,-2700"
+local ROADS = "420,-1900,420,2600;-700,-1900,-700,1900;-2600,1900,420,1900;-1900,-1200,420,-1200;420,2600,1900,2600;420,1700,1900,1700;1900,1700,1900,2600;420,450,2250,450;420,-1500,2250,-1500;2250,-1500,2250,450;-700,900,-1300,900;-1300,900,-1300,1900;-700,-600,-1900,-600;-1900,-1200,-1900,-600;-450,-1200,-450,-2700"
 
 local folder = workspace:FindFirstChild("Traffic") or Instance.new("Folder")
 folder.Name = "Traffic"
@@ -265,7 +265,7 @@ local function makeTemplate(src, kind, name)
 	if sirenKey and (kind == "Police" or kind == "Fire" or kind == "Rescue") then
 		local libS = ReplicatedStorage:FindFirstChild("FlyCrashSounds")
 		local srcSnd = libS and libS:FindFirstChild(sirenKey)
-		if srcSnd and srcSnd:IsA("Sound") and srcSnd.SoundId ~= "" and srcSnd.SoundId ~= "rbxassetid://0" then
+		if srcSnd and srcSnd:IsA("Sound") and (srcSnd.SoundId ~= "" or srcSnd:GetAttribute("SndId")) then
 			if siren then siren:Destroy() end
 			siren = srcSnd:Clone()
 			siren.Parent = m.PrimaryPart or m
@@ -273,6 +273,11 @@ local function makeTemplate(src, kind, name)
 	end
 	if siren then
 		siren.Name = "NPCSiren"
+		-- файл сирены скачается, только когда её включат
+		if siren.SoundId ~= "" then
+			siren:SetAttribute("SndId", siren.SoundId)
+			siren.SoundId = ""
+		end
 		siren.Looped = true
 		siren.RollOffMaxDistance = 300
 		siren.Volume = 0.75
@@ -856,8 +861,11 @@ end
 -- Машина появляется прямо в точке детали (её кладут на дорогу внутри тоннеля) и едет
 -- туда, куда смотрит перед детали (LookVector). Такие точки можно брать даже на глазах у игрока.
 local hiddenNodes = nil
+local hiddenScanAt = 0
 local function getHiddenNodes()
-	if hiddenNodes then return hiddenNodes end
+	-- пустой результат не кэшируем навсегда: тоннель WorldBuilder ставит точки в конце старта
+	if hiddenNodes and (#hiddenNodes > 0 or os.clock() - hiddenScanAt < 4) then return hiddenNodes end
+	hiddenScanAt = os.clock()
 	hiddenNodes = {}
 	for _, d in ipairs(workspace:GetDescendants()) do
 		if d:IsA("BasePart") and string.sub(d.Name, 1, 12) == "TrafficSpawn" then

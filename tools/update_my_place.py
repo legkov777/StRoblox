@@ -21,6 +21,8 @@ MANIFEST = {
     "TrafficServer": ("server/TrafficServer.lua", "Script"),
     "NaturalTerrain": ("server/NaturalTerrain.lua", "ModuleScript"),
     "BotPilots": ("server/BotPilots.lua", "Script"),
+    "TaxiRoute": ("server/TaxiRoute.lua", "Script"),
+    "MapFeatures": ("server/MapFeatures.lua", "ModuleScript"),
     "FlyCrashClient": ("client/FlyCrashClient.lua", "LocalScript"),
     "BotRace": ("client/BotRace.lua", "LocalScript"),
     "FlyCrashShared": ("shared/FlyCrashShared.lua", "ModuleScript"),
