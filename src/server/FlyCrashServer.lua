@@ -3706,6 +3706,40 @@ local function seatCovered(all, seat)
 	return false
 end
 
+-- свободное место рядом с машиной: слева, справа, сзади, спереди; если всё занято — на крышу
+local function stepOut(char, plane)
+	local cf = plane:GetPivot()
+	local _, yaw = cf:ToOrientation()
+	local base = CFrame.new(cf.Position) * CFrame.Angles(0, yaw, 0)
+	local box, size = plane:GetBoundingBox()
+	local mid = base:PointToObjectSpace(box.Position)
+	local ax, az = box:VectorToWorldSpace(Vector3.new(size.X / 2, 0, 0)), box:VectorToWorldSpace(Vector3.new(0, 0, size.Z / 2))
+	local hw = math.abs(ax:Dot(base.RightVector)) + math.abs(az:Dot(base.RightVector)) + 4
+	local hl = math.abs(ax:Dot(base.LookVector)) + math.abs(az:Dot(base.LookVector)) + 4
+	local ray = RaycastParams.new()
+	ray.FilterType = Enum.RaycastFilterType.Exclude
+	ray.FilterDescendantsInstances = { plane, char }
+	ray.RespectCanCollide = true
+	local near = OverlapParams.new()
+	near.FilterType = Enum.RaycastFilterType.Exclude
+	near.FilterDescendantsInstances = { plane, char }
+	near.RespectCanCollide = true
+	for _, o in ipairs({ { -hw, 0 }, { hw, 0 }, { 0, hl }, { 0, -hl } }) do
+		local p = base * Vector3.new(mid.X + o[1], 8, mid.Z + o[2])
+		local hit = workspace:Raycast(p, Vector3.new(0, -18, 0), ray)
+		if hit and hit.Material ~= Enum.Material.Water then
+			local spot = hit.Position + Vector3.new(0, 3.4, 0)
+			-- место свободно и между машиной и этим местом нет стены
+			local wall = workspace:Raycast(cf.Position + Vector3.new(0, 4, 0), spot - cf.Position - Vector3.new(0, 4, 0), ray)
+			if not wall and #workspace:GetPartBoundsInBox(CFrame.new(spot + Vector3.new(0, 0.4, 0)), Vector3.new(3, 4.5, 3), near) == 0 then
+				char:PivotTo(CFrame.new(spot) * CFrame.Angles(0, yaw, 0))
+				return
+			end
+		end
+	end
+	char:PivotTo(CFrame.new(box.Position + Vector3.new(0, size.Y / 2 + 4, 0)))
+end
+
 spawnFlight = function(owner, planeName, livery, at)
 	local tmpl = hangarStore:FindFirstChild(planeName)
 	if not tmpl then return end
@@ -4010,6 +4044,23 @@ spawnFlight = function(owner, planeName, livery, at)
 			if f.state.onGround then f.state.throttle = 0 end
 		end
 	end)
+	-- вышел из танка или машины: ставим рядом, иначе игрок остаётся внутри корпуса и не может выбраться
+	if f.isCar then
+		for _, seat in ipairs(f.seats) do
+			local rider = seat.Occupant
+			seat:GetPropertyChangedSignal("Occupant"):Connect(function()
+				local left = rider
+				rider = seat.Occupant
+				if rider or not left or not left.Parent then return end
+				seat.Disabled = true -- чтобы кресло сразу не усадило обратно
+				task.delay(1.2, function() if seat.Parent then seat.Disabled = false end end)
+				task.wait(0.1)
+				local char = left.Parent
+				if not char or not plane.Parent or left.Health <= 0 or left.SeatPart then return end
+				stepOut(char, plane)
+			end)
+		end
+	end
 
 	-- сразу сажаем владельца пилотом. Кресло иногда не берёт с первого раза,
 	-- и игрок остаётся стоять на полосе, хотя самолёт уже создан.

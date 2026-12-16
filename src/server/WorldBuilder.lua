@@ -2266,7 +2266,7 @@ buildTunnel("HillTunnel", -700, -1700, true, 140)
 -- Съезд в открытой выемке с подпорными стенками, потом портал и закрытая часть на глубине.
 local function buildBaseTunnel()
 	clearNamed("BaseTunnel")
-	local DEPTH = -34            -- верх дороги в закрытой части
+	local DEPTH = -37            -- верх дороги в закрытой части
 	local RAMP = 430             -- длина съезда
 	local HW = 21                -- полуширина проезда от стены до стены
 	local CLEAR = 27             -- высота свода над дорогой
@@ -2391,7 +2391,7 @@ local function buildBaseTunnel()
 				local cf, len = seg(i, i + 1)
 				local h = p.y - 1.4 - low + 3
 				Terrain:FillBlock(CFrame.new(cf.X, p.y - 1.4 - h / 2, cf.Z) * CFrame.Angles(0, math.atan2(-p.tx, -p.tz), 0),
-					Vector3.new(HW * 2 + 14, h, len + 4), Enum.Material.Ground)
+					Vector3.new(HW * 2 + 24, h, len + 4), Enum.Material.Ground)
 			end
 		end
 	end
@@ -2411,7 +2411,7 @@ local function buildBaseTunnel()
 		local cf, len = seg(i, i + 1)
 		local p = pts[i]
 		local near = math.min(p.s - pts[first].s, pts[last].s - p.s)
-		local want = p.y + CLEAR + 3 + (near < 110 and 7 * (1 - near / 110) + 2 or 2)
+		local want = p.y + CLEAR + 3 + (near < 110 and 7 * (1 - near / 110) + 5 or 5)
 		local low = math.min(p.g, p.gl, p.gr)
 		if low < want then
 			local h = want - low + 6
@@ -2430,8 +2430,10 @@ local function buildBaseTunnel()
 		local cf, len = seg(i, i + 1)
 		local p = pts[i]
 		local open = i < first or i >= last
-		local up = open and math.max(p.g, p.gl, p.gr, p.y) - p.y + 14 or CLEAR + 1
-		Terrain:FillBlock(cf * CFrame.new(0, up / 2 - 2.5, 0), Vector3.new(HW * 2 + 4, up + 5, len + 3), Enum.Material.Air)
+		-- Рельеф сглаживается и вылезает за срез на 2–3 studs: режем с запасом, а стены и свод
+		-- толстые и закрывают этот запас. Иначе земля торчит внутрь и проезд сужается.
+		local up = open and math.max(p.g, p.gl, p.gr, p.y) - p.y + 14 or CLEAR + 3.5
+		Terrain:FillBlock(cf * CFrame.new(0, up / 2 - 2.5, 0), Vector3.new(HW * 2 + 10, up + 5, len + 3), Enum.Material.Air)
 		if i % 40 == 0 then task.wait() end
 	end
 	-- деревья над выемкой и порталами убираем
@@ -2472,7 +2474,7 @@ local function buildBaseTunnel()
 		part(root, "Road", Vector3.new(HW * 2, 2, len + ext), cf * CFrame.new(0, -1, 0), ASPH, { Material = Enum.Material.Asphalt })
 		for _, s in ipairs({ -1, 1 }) do
 			part(root, "Edge", Vector3.new(0.5, 0.08, len + ext), cf * CFrame.new(s * 11, 0.04, 0), WHITE, GHOST)
-			local h, drop = CLEAR + 2, 0
+			local h, drop = CLEAR + 5, 2
 			if open then -- подпорная стенка чуть выше земли
 				local g = math.max(s < 0 and a.gl or a.gr, s < 0 and b.gl or b.gr, a.y)
 				h = math.max(1.6, g - a.y + 2.5)
@@ -2480,7 +2482,7 @@ local function buildBaseTunnel()
 				drop = 2
 			end
 			if h > 0 then
-				part(root, "Wall", Vector3.new(2, h + 2 + drop, len + ext), cf * CFrame.new(s * (HW + 1), (h - 2 - drop) / 2, 0), CONC, { Material = CM })
+				part(root, "Wall", Vector3.new(8, h + 2 + drop, len + ext), cf * CFrame.new(s * (HW + 4), (h - 2 - drop) / 2, 0), CONC, { Material = CM })
 				part(root, "Curb", Vector3.new(1.4, 0.7, len + ext), cf * CFrame.new(s * (HW - 2.5), 0.35, 0), YEL, { Material = CM, CanCollide = false, CanQuery = false })
 			end
 		end
@@ -2488,7 +2490,7 @@ local function buildBaseTunnel()
 			part(root, "Dash", Vector3.new(0.5, 0.08, math.min(len, 10)), cf * CFrame.new(0, 0.04, 0), WHITE, GHOST)
 		end
 		if not open then
-			part(root, "Ceiling", Vector3.new(HW * 2 + 4, 2, len + ext), cf * CFrame.new(0, CLEAR + 1, 0), DARK, { Material = CM })
+			part(root, "Ceiling", Vector3.new(HW * 2 + 16, 5, len + ext), cf * CFrame.new(0, CLEAR + 2.5, 0), DARK, { Material = CM })
 			local mid = (a.s + b.s) / 2
 			if mid - lampS >= 22 then
 				lampS = mid
@@ -2503,6 +2505,35 @@ local function buildBaseTunnel()
 		end
 		i = j
 	end
+
+	-- дорога от ворот базы к тоннелю: старые плиты утонули в земле, кладём заново
+	local base = workspace:FindFirstChild("MilitaryBase")
+	for _, o in ipairs(base and base:GetChildren() or {}) do
+		if o.Name == "ExitRoad" then o:Destroy() end
+	end
+	local yR = yB + 0.04
+	for _, l in ipairs({ { -2240, -1404, -2240, -1319 }, { -2229, -1330, -1900.5, -1330 }, { -1889.5, -1319, -1889.5, -1204 } }) do
+		local A, B = Vector3.new(l[1], yR, l[2]), Vector3.new(l[3], yR, l[4])
+		if l[1] == -1889.5 then -- к перекрёстку старых дорог: плавно на их высоту
+			A, B = Vector3.new(-1900, yR, -1319), Vector3.new(-1900, roadTop(-1900, -1200, "Roads", 1.3), -1204)
+		end
+		local cf, len = CFrame.lookAt((A + B) / 2, B), (B - A).Magnitude
+		Terrain:FillBlock(cf * CFrame.new(0, 8, 0), Vector3.new(46, 22, len + 4), Enum.Material.Air)
+		Terrain:FillBlock(cf * CFrame.new(0, -7.5, 0), Vector3.new(54, 7, len + 10), Enum.Material.Ground)
+		part(root, "ExitRoad", Vector3.new(22, 2, len), cf * CFrame.new(0, -1, 0), ASPH, { Material = Enum.Material.Asphalt })
+		for _, s in ipairs({ -1, 1 }) do
+			part(root, "Edge", Vector3.new(0.5, 0.08, len), cf * CFrame.new(s * 10, 0.04, 0), WHITE, GHOST)
+			local w = Instance.new("WedgePart") -- пологая обочина до земли
+			w.Name, w.Anchored = "Shoulder", true
+			w.Size = Vector3.new(len, 4, 16)
+			w.CFrame = cf * CFrame.new(s * 19, -2, 0) * CFrame.Angles(0, s > 0 and -math.pi / 2 or math.pi / 2, 0)
+			w.Color, w.Material = Color3.fromRGB(106, 127, 63), Enum.Material.Grass
+			w.Parent = root
+		end
+	end
+	-- угол у выезда и стык с тоннелем
+	part(root, "ExitRoad", Vector3.new(22, 2, 22), CFrame.new(-1900, yR - 1.02, -1330), ASPH, { Material = Enum.Material.Asphalt })
+	part(root, "ExitRoad", Vector3.new(22, 2, 22), CFrame.new(-2240, yR - 1.02, -1330), ASPH, { Material = Enum.Material.Asphalt })
 
 	-- 4) порталы и указатели
 	local function board(p, text, color)
