@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v162"
+	vl.Text = "v163"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -3748,6 +3748,13 @@ RunService.RenderStepped:Connect(function(dt)
 				Wg.goalL.Text = "В салоне преступник. Полиция сзади — не стой, пока не оторвёшься, или ссади его на остановке."
 			elseif pax > 0 then
 				Wg.goalL.Text = where ~= "" and ("Вези на остановку «" .. where .. "» и остановись.") or "Вези пассажиров до их остановки и остановись."
+			elseif stolen and pl:GetAttribute("Wanted") then
+				local red = math.floor(os.clock() * 4) % 2 == 0
+				local bust = pl:GetAttribute("Busting") or 0
+				Wg.paxL.Text = "ПОЛИЦИЯ!"
+				Wg.paxL.TextColor3 = red and C.red or C.blue
+				Wg.goalL.Text = bust > 0 and ("ЛОВЯТ: %d%% — ЖМИ ГАЗ!"):format(bust * 100)
+					or ("Оторвись или продержись ещё %d с. Не останавливайся!"):format(pl:GetAttribute("Wanted"))
 			elseif stolen then
 				Wg.paxL.Text = "УГНАНА"
 				Wg.paxL.TextColor3 = C.yellow

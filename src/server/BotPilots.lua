@@ -2078,7 +2078,8 @@ task.spawn(function()
 	end
 
 	Players.PlayerRemoving:Connect(function(p) tries[p] = nil end)
-	ev.OnServerEvent:Connect(function(p)
+	ev.OnServerEvent:Connect(function(p, what)
+		if what ~= nil then return end -- машины и техника базы: этим занят TrafficServer
 		local now = os.clock()
 		local t = tries[p]
 		if t and now - t.last < 0.05 then return end -- быстрее 20 раз в секунду не нажать

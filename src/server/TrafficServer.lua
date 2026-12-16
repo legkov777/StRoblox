@@ -388,38 +388,6 @@ local function getGhost()
 		box.CanQuery = false
 		box.CanTouch = false
 		box.Parent = g
-		local prompt = Instance.new("ProximityPrompt")
-		prompt.Name = "Take"
-		prompt.ActionText = "Забрать"
-		prompt.ObjectText = "Машина"
-		prompt.KeyboardKeyCode = Enum.KeyCode.E
-		prompt.GamepadKeyCode = Enum.KeyCode.ButtonX
-		prompt.MaxActivationDistance = 14
-		prompt.RequiresLineOfSight = false
-		prompt.HoldDuration = 0.25
-		prompt.Parent = box
-		prompt.Triggered:Connect(function(plr)
-			if not g.Parent then return end
-			local door = ServerStorage:FindFirstChild("FlyCrashAPI")
-			if not door then return end
-			local srcName = g:GetAttribute("Source") or g:GetAttribute("Model")
-			local cf = g.CFrame
-			-- сразу убрать NPC, иначе клиент рисует её поверх машины игрока
-			g:SetAttribute("Taken", true)
-			for i = #cars, 1, -1 do
-				if cars[i].ghost == g then
-					table.remove(cars, i)
-					break
-				end
-			end
-			g.Parent = nil
-			pcall(function()
-				door:Invoke("take", plr.UserId, srcName, cf)
-			end)
-			task.defer(function()
-				if g then g:Destroy() end
-			end)
-		end)
 		local att = Instance.new("Attachment")
 		att.Name = "Spray"
 		att.Parent = g
@@ -473,8 +441,6 @@ local function spawnCar(kind, at, nextNode)
 	local box = g:FindFirstChild("Hitbox")
 	if box then
 		box.Size = Vector3.new(math.max(4, g.Size.X * 0.9), 5, math.max(7, g.Size.Z * 0.85))
-		local prompt = box:FindFirstChild("Take")
-		if prompt then prompt.ObjectText = tmpl.Name end
 	end
 	g:SetAttribute("Siren", false)
 	g:SetAttribute("DentN", 0)
@@ -729,7 +695,7 @@ local function trafficLimit(c, want)
 		end
 	end
 	for _, o in ipairs(cars) do
-		if o ~= c and o.state ~= "Wrecked" then
+		if o ~= c and o.state ~= "Wrecked" and o.state ~= "Hunt" and o.state ~= "Leave" then
 			local op, odir = carPos(o)
 			local d = Vector3.new(op.X - pos.X, 0, op.Z - pos.Z)
 			local ahead = d:Dot(dir)
@@ -973,7 +939,8 @@ end
 
 -- машина игрока въехала в NPC: обе мнутся, NPC встаёт; после трёх ударов — сломана и дымит
 local function carHit(c, v)
-	if c.state == "Wrecked" or os.clock() - (c.hitT or 0) < 0.6 then return false end
+	local hunting = c.state == "Hunt"
+	if c.state == "Wrecked" or os.clock() - (c.hitT or 0) < (hunting and 1.8 or 0.6) then return false end
 	local g = c.ghost
 	local d = g.Position - v.pos
 	if math.abs(d.Y) > 10 then return false end
@@ -994,8 +961,8 @@ local function carHit(c, v)
 	g:SetAttribute("DentAt", g.CFrame:PointToObjectSpace(point))
 	g:SetAttribute("DentS", math.clamp(strength / 25, 0.25, 1.5))
 	g:SetAttribute("DentN", (g:GetAttribute("DentN") or 0) + 1)
-	c.speed = 0
-	if c.dents >= 3 and not c.broken then
+	c.speed = hunting and c.speed * 0.5 or 0
+	if c.dents >= (hunting and 5 or 3) and not c.broken then
 		c.broken = true
 		c.brakeUntil = math.huge
 		g:SetAttribute("Broken", true)
@@ -1004,7 +971,7 @@ local function carHit(c, v)
 			if table.find(cars, c) then releaseCar(c) end
 		end)
 	elseif not c.broken then
-		c.brakeUntil = os.clock() + 4
+		c.brakeUntil = os.clock() + (hunting and 0.5 or 4)
 	end
 	if api then
 		task.spawn(function() pcall(function() api:Invoke("bump", v.uid, point, strength) end) end)
@@ -1012,11 +979,14 @@ local function carHit(c, v)
 	return true
 end
 
+local huntTick -- ниже: погоня за угонщиком
 local function hazardTick()
 	-- самолёт или машина игрока на скорости сносит NPC
 	if api then
 		local ok, list = pcall(function() return api:Invoke("vehicles") end)
 		if ok and type(list) == "table" then
+			local okH, errH = pcall(huntTick, list, 0.15)
+			if not okH then warn("FlyCrash трафик: погоня: " .. tostring(errH)) end
 			for _, v in ipairs(list) do
 				if v.car then
 					for i = #cars, 1, -1 do
@@ -1069,6 +1039,378 @@ local function hazardTick()
 	end
 end
 
+---------------------------------------------------------------- УГОН МАШИНЫ: часто жать B, как с самолётом бота
+-- Клиент (BotRace) шлёт StealBot("car", призрак) или StealBot("parked", техника на базе).
+local STEAL = { PRESSES = 8, DECAY = 1.5 } -- сколько нажатий и сколько «забывается» за секунду
+local tries = {}
+
+-- водитель вылетает из машины и возмущается
+local function ejectDriver(cf)
+	local m = Instance.new("Model")
+	m.Name = "AngryDriver"
+	local shirt = Color3.fromHSV(math.random(), 0.6, 0.8)
+	local at = cf * CFrame.new(-7, 3.2, 0)
+	local torso
+	for _, d in ipairs({ { "Torso", 2, 2, 1, 0, 0, shirt }, { "Head", 1.25, 1.25, 1.25, 0, 1.65, Color3.fromRGB(234, 190, 150) },
+		{ "Arm", 1, 2, 1, -1.5, 0, Color3.fromRGB(234, 190, 150) }, { "Arm", 1, 2, 1, 1.5, 0, Color3.fromRGB(234, 190, 150) },
+		{ "Leg", 1, 2, 1, -0.5, -2, Color3.fromRGB(45, 50, 70) }, { "Leg", 1, 2, 1, 0.5, -2, Color3.fromRGB(45, 50, 70) } }) do
+		local p = Instance.new("Part")
+		p.Name, p.Size, p.Color = d[1], Vector3.new(d[2], d[3], d[4]), d[7]
+		p.Material = Enum.Material.SmoothPlastic
+		p.CFrame = at * CFrame.new(d[5], d[6], 0)
+		p.CanQuery = false
+		p.Parent = m
+		if torso then
+			local w = Instance.new("WeldConstraint")
+			w.Part0, w.Part1 = torso, p
+			w.Parent = torso
+		else
+			torso = p
+		end
+	end
+	local bb = Instance.new("BillboardGui")
+	bb.Size, bb.StudsOffset, bb.AlwaysOnTop = UDim2.fromOffset(220, 30), Vector3.new(0, 4, 0), true
+	bb.Parent = torso
+	local l = Instance.new("TextLabel")
+	l.Size, l.BackgroundTransparency = UDim2.fromScale(1, 1), 1
+	l.Font, l.TextSize, l.TextColor3, l.TextStrokeTransparency = Enum.Font.GothamBold, 17, Color3.new(1, 1, 1), 0.3
+	local say = { "Эй! Это моя машина!", "Полиция! Угоняют!", "Стой! Куда?!", "Я за неё ещё кредит не выплатил!" }
+	l.Text = say[math.random(#say)]
+	l.Parent = bb
+	m.Parent = workspace:FindFirstChild("FlyCrashDebris") or workspace
+	torso.AssemblyLinearVelocity = cf.RightVector * -16 + Vector3.new(0, 18, 0)
+	torso.AssemblyAngularVelocity = Vector3.new(0, 2, 3)
+	Debris:AddItem(m, 5)
+end
+
+local function ghostCar(g)
+	for _, c in ipairs(cars) do
+		if c.ghost == g then return c end
+	end
+	return nil
+end
+local function takeGhost(g, plr)
+	local c = ghostCar(g)
+	if not c or not api then return end
+	local srcName, cf = g:GetAttribute("Source") or g:GetAttribute("Model"), g.CFrame
+	-- сразу убрать NPC, иначе клиент рисует её поверх машины игрока
+	g:SetAttribute("Taken", true)
+	table.remove(cars, table.find(cars, c))
+	g.Parent = nil
+	local ok, done = pcall(function() return api:Invoke("take", plr.UserId, srcName, cf) end)
+	if ok and done and c.kind == "Civilian" then ejectDriver(cf) end
+	task.defer(function() g:Destroy() end)
+end
+
+task.spawn(function()
+	local net = game:GetService("ReplicatedStorage"):WaitForChild("FlyCrash")
+	local ev = net:WaitForChild("StealBot", 300)
+	if not ev then return end
+	Players.PlayerRemoving:Connect(function(p) tries[p] = nil end)
+	ev.OnServerEvent:Connect(function(p, what, obj)
+		if (what ~= "car" and what ~= "parked") or typeof(obj) ~= "Instance" or not obj.Parent then return end
+		local now = os.clock()
+		local try = tries[p]
+		if try and now - try.last < 0.05 then return end -- быстрее 20 раз в секунду не нажать
+		local ch = p.Character
+		local h = ch and ch:FindFirstChildOfClass("Humanoid")
+		local r = ch and ch:FindFirstChild("HumanoidRootPart")
+		if not (h and r and h.Health > 0) or h.SeatPart or p:GetAttribute("FCInLobby") == true then return end
+		if what == "car" then
+			local car = ghostCar(obj)
+			if not car or car.state == "Hunt" or (obj.Position - r.Position).Magnitude > car.len / 2 + 14 then return end
+			car.brakeUntil = now + 2.5 -- водитель растерялся и стоит
+		else
+			local park = workspace:FindFirstChild("MilitaryPark")
+			if obj.Parent ~= park or obj:GetAttribute("Stealable") == nil then return end
+			local size = math.max(obj:GetAttribute("FCLength") or 24, obj:GetAttribute("FCSpan") or 12)
+			if (obj:GetPivot().Position - r.Position).Magnitude > size / 2 + 18 then return end
+		end
+		if not try or try.obj ~= obj then try = { obj = obj, n = 0, at = now } end
+		try.n = math.max(0, try.n - (now - try.at) * STEAL.DECAY) + 1
+		try.at, try.last = now, now
+		tries[p] = try
+		if try.n >= STEAL.PRESSES then
+			tries[p] = nil
+			p:SetAttribute("FCSteal", nil)
+			p:SetAttribute("FCStole", true) -- ещё по инерции жмёт B: шасси и мигалку не трогаем
+			task.delay(3, function() if p.Parent then p:SetAttribute("FCStole", nil) end end)
+			if what == "car" then
+				takeGhost(obj, p)
+			else
+				pcall(function() api:Invoke("takeParked", p.UserId, obj) end)
+			end
+		else
+			p:SetAttribute("FCSteal", try.n / STEAL.PRESSES)
+		end
+	end)
+	while true do -- полоска сползает, если перестал жать
+		task.wait(0.15)
+		for p, try in pairs(tries) do
+			local n = math.max(0, try.n - (os.clock() - try.at) * STEAL.DECAY)
+			if n <= 0 then tries[p] = nil end
+			p:SetAttribute("FCSteal", n > 0 and n / STEAL.PRESSES or nil)
+		end
+	end
+end)
+
+---------------------------------------------------------------- ПОГОНЯ: угнал машину — за тобой едет полиция
+local HUNT = {
+	DELAY = 5,                -- через сколько секунд после угона появляется первая машина
+	SECOND = 22,              -- и вторая
+	TIME = 75,                -- дольше не гоняются
+	LOSE_DIST = 330, LOSE_TIME = 4, -- оторвался: так далеко и так долго
+	CATCH_TIME = 3.5,         -- столько можно простоять рядом с полицией
+	MIN_TIME = 25,            -- раньше этого не отстают, даже от спортивной машины
+	MAX = 92,                 -- предел скорости полиции (обычная машина едет ~55, спортивная ~115)
+	HITS = 5,                 -- после стольких таранов полицейская машина ломается
+}
+local hunts = {} -- [userId] = погоня
+local wallRay = RaycastParams.new()
+wallRay.FilterType = Enum.RaycastFilterType.Include
+wallRay.RespectCanCollide = true
+local floorRay = RaycastParams.new()
+floorRay.FilterType = Enum.RaycastFilterType.Include
+floorRay.RespectCanCollide = true
+local function huntFilters()
+	local SOLID = { City = true, Villages = true, Buildings = true, MapFeatures = true, MilitaryBase = true, DealerGarage = true,
+		HangarBuilding = true, Airport = true, CityAirport = true, PassengerGate = true }
+	local FLOOR = { Roads = true, Runway = true, Taxiways = true, BaseTunnel = true }
+	local walls, floors = {}, { workspace.Terrain }
+	for _, o in ipairs(workspace:GetChildren()) do
+		if SOLID[o.Name] then table.insert(walls, o) end
+		if SOLID[o.Name] or FLOOR[o.Name] then table.insert(floors, o) end
+	end
+	wallRay.FilterDescendantsInstances = walls
+	floorRay.FilterDescendantsInstances = floors
+end
+local function floorY(p, y)
+	local hit = workspace:Raycast(Vector3.new(p.X, y + 7, p.Z), Vector3.new(0, -70, 0), floorRay)
+	return hit and hit.Position.Y
+end
+
+-- где появиться: на дороге позади игрока, если её нет — просто сзади
+local function huntSpot(h)
+	local best, bs = nil, math.huge
+	for _, n in ipairs(nodes) do
+		local d = Vector3.new(n.pos.X - h.pos.X, 0, n.pos.Z - h.pos.Z)
+		local m = d.Magnitude
+		if m > 110 and m < 300 and #n.links > 0 then
+			local s = m + (d.Unit:Dot(h.look) > 0.2 and 400 or 0)
+			if s < bs then best, bs = n, s end
+		end
+	end
+	if best and bs < 300 then return Vector3.new(best.pos.X, h.pos.Y, best.pos.Z), best end
+	return h.pos - h.look * 150, nearestNode(h.pos)
+end
+local function join(h, car)
+	car.state, car.hunt, car.yaw = "Hunt", h, car.yaw or 0
+	car.draw = car.draw or car.ghost.Position
+	car.stuck, car.brakeUntil = 0, 0
+	setSiren(car, true)
+	table.insert(h.cops, car)
+end
+local function sendCop(h)
+	for _, o in ipairs(cars) do -- патруль, который уже рядом
+		if o.kind == "Police" and o.state == "Cruise" and not o.broken and (o.ghost.Position - h.pos).Magnitude < 450 then
+			join(h, o)
+			return
+		end
+	end
+	local at, node = huntSpot(h)
+	local car = node and spawnCar("Police", node)
+	if not car then return end
+	local to = Vector3.new(h.pos.X - at.X, 0, h.pos.Z - at.Z)
+	car.draw = Vector3.new(at.X, floorY(at, h.pos.Y + 30) or h.pos.Y, at.Z)
+	car.yaw = math.atan2(-to.X, -to.Z)
+	car.speed = 40
+	car.ghost.CFrame = CFrame.new(car.draw) * CFrame.Angles(0, car.yaw, 0)
+	join(h, car)
+end
+
+-- свободная езда не по рельсам дороги: к точке goal, в обход стен
+local function freeDrive(car, goal, want, dt)
+	local pos = car.draw
+	local to = Vector3.new(goal.X - pos.X, 0, goal.Z - pos.Z)
+	local aim = to.Magnitude > 1 and math.atan2(-to.X, -to.Z) or car.yaw
+	local eye = pos + Vector3.new(0, 2.5, 0)
+	local reach = math.min(math.max(16, car.speed * 0.55), math.max(to.Magnitude, 6)) + car.len / 2
+	local function open(yaw)
+		local hit = workspace:Raycast(eye, CFrame.Angles(0, yaw, 0).LookVector * reach, wallRay)
+		return hit == nil or hit.Normal.Y > 0.5
+	end
+	if not open(aim) then
+		local found = nil
+		for _, a in ipairs({ 0.45, 0.9, 1.4, 2 }) do
+			local first = (car.side or 1) * a
+			if open(aim + first) then found = aim + first elseif open(aim - first) then found, car.side = aim - first, -(car.side or 1) end
+			if found then break end
+		end
+		aim = found or car.yaw + 1.5
+		want = math.min(want, found and 38 or 8)
+	end
+	local diff = math.atan2(math.sin(aim - car.yaw), math.cos(aim - car.yaw))
+	local rate = 2.6 / (1 + car.speed / 60)
+	car.yaw += math.clamp(diff, -rate * dt, rate * dt)
+	if math.abs(diff) > 0.7 then want = math.min(want, 30) end
+	car.speed += math.clamp(want - car.speed, -70 * dt, 34 * dt)
+	local look = CFrame.Angles(0, car.yaw, 0).LookVector
+	local nxt = pos + look * car.speed * dt
+	local wall = car.speed > 1 and workspace:Raycast(eye, look * (car.len / 2 + 2 + car.speed * dt), wallRay)
+	if wall and wall.Normal.Y < 0.5 then
+		car.speed = 0
+		car.stuck = (car.stuck or 0) + dt
+		nxt = pos
+	else
+		car.stuck = math.max(0, (car.stuck or 0) - dt)
+	end
+	local hl = car.len * 0.35
+	local yf, yb = floorY(nxt + look * hl, pos.Y), floorY(nxt - look * hl, pos.Y)
+	yf, yb = yf or yb or pos.Y, yb or yf or pos.Y
+	local y = pos.Y + ((yf + yb) / 2 + 0.05 - pos.Y) * math.min(1, dt * 12)
+	car.draw = Vector3.new(nxt.X, y, nxt.Z)
+	local tilt = math.clamp(yf - yb, -hl, hl)
+	car.ghost.CFrame = CFrame.lookAt(car.draw, car.draw + Vector3.new(look.X * hl * 2, tilt, look.Z * hl * 2))
+	local steer = math.clamp(diff / 0.5, -1, 1)
+	if math.abs(steer - (car.steer or 0)) > 0.06 then
+		car.steer = steer
+		car.ghost:SetAttribute("Steer", steer)
+	end
+	local box = car.ghost:FindFirstChild("Hitbox")
+	if box then box.CFrame = car.ghost.CFrame * CFrame.new(0, box.Size.Y * 0.5 + 0.2, 0) end
+end
+
+local function huntDrive(car, dt)
+	local h = car.hunt
+	if car.broken or os.clock() < (car.brakeUntil or 0) then
+		car.speed = 0
+		return
+	end
+	if car.state == "Leave" then -- погоня кончилась: спокойно возвращается на дорогу
+		local node = car.home
+		local to = node and Vector3.new(node.pos.X - car.draw.X, 0, node.pos.Z - car.draw.Z)
+		if to and to.Magnitude < 20 and #node.links > 0 then
+			car.path, car.idx, car.t = { node, node.links[math.random(#node.links)] }, 1, 0
+			car.state, car.hunt, car.home = "Cruise", nil, nil
+			return
+		end
+		if os.clock() > car.leaveAt + 40 or (os.clock() > car.leaveAt + 8 and not seenBy(viewers(), car.draw)) then
+			releaseCar(car)
+			return
+		end
+		freeDrive(car, node and node.pos or car.draw, 42, dt)
+		return
+	end
+	local ahead = os.clock() - h.at
+	local tgt = h.pos + h.vel * math.min(ahead, 0.3)
+	local d = Vector3.new(tgt.X - car.draw.X, 0, tgt.Z - car.draw.Z).Magnitude
+	local v = h.vel.Magnitude
+	local touch = car.len / 2 + h.len / 2
+	local want
+	if d > 150 then
+		want = HUNT.MAX
+	elseif d > touch + 12 then
+		want = math.clamp(v + 12, 34, HUNT.MAX)
+	elseif v > 8 then
+		-- прижимается и подталкивает, но внутрь машины не заезжает
+		want = d < touch * 0.85 and math.max(0, v - 12) or math.min(v + 3, HUNT.MAX)
+	else
+		want = d > touch + 3 and 14 or 0
+	end
+	for _, o in ipairs(h.cops) do -- вторая машина не едет сквозь первую
+		if o ~= car and not o.broken then
+			local s = Vector3.new(o.draw.X - car.draw.X, 0, o.draw.Z - car.draw.Z)
+			if s.Magnitude < car.len and s:Dot(CFrame.Angles(0, car.yaw, 0).LookVector) > 0 then want = math.min(want, o.speed * 0.6) end
+		end
+	end
+	freeDrive(car, tgt + h.vel * math.clamp(d / 110, 0, 1.1), want, dt)
+	if d < touch * 0.75 and d > 0.1 then -- въехала по инерции: мягко выталкиваем назад
+		local away = Vector3.new(car.draw.X - h.pos.X, 0, car.draw.Z - h.pos.Z)
+		if away.Magnitude > 0.1 then car.draw += away.Unit * 14 * dt end
+	end
+	if (car.stuck or 0) > 3 and d > 70 then -- упёрлась: объезжает за кадром
+		local at = huntSpot(h)
+		car.stuck, car.speed = 0, 30
+		car.draw = Vector3.new(at.X, floorY(at, h.pos.Y + 30) or h.pos.Y, at.Z)
+		car.yaw = math.atan2(-(h.pos.X - at.X), -(h.pos.Z - at.Z))
+	end
+end
+
+local function endHunt(uid, how)
+	local h = hunts[uid]
+	if not h or h.over then return end
+	h.over = true
+	for _, car in ipairs(h.cops) do
+		if table.find(cars, car) and not car.broken then
+			setSiren(car, false)
+			car.state, car.leaveAt, car.home = "Leave", os.clock(), nearestNode(car.draw)
+		end
+	end
+	task.spawn(function()
+		pcall(function()
+			api:Invoke("wanted", uid, nil)
+			if how then api:Invoke(how, uid, h.driver) end
+		end)
+	end)
+end
+
+local netFolder = game:GetService("ReplicatedStorage"):WaitForChild("FlyCrash")
+huntTick = function(list, dt)
+	local now = os.clock()
+	local here = {}
+	for _, v in ipairs(list) do
+		if v.car and v.stolen then
+			here[v.uid] = true
+			local h = hunts[v.uid]
+			if (not h or h.id ~= v.stolen) and netFolder:GetAttribute("EnemyMode") ~= "off" then
+				if h then endHunt(v.uid) end
+				h = { id = v.stolen, start = now, cops = {}, sent = 0, lost = 0, catch = 0 }
+				hunts[v.uid] = h
+				huntFilters()
+			end
+			if h and not h.over then
+				local look = Vector3.new(v.look.X, 0, v.look.Z)
+				h.pos, h.len, h.at, h.driver = v.pos, v.len, now, v.driver
+				h.look = look.Magnitude > 0.1 and look.Unit or Vector3.new(0, 0, -1)
+				h.vel = Vector3.new(v.vel.X, 0, v.vel.Z)
+				local age = now - h.start
+				if (h.sent == 0 and age > HUNT.DELAY) or (h.sent == 1 and age > HUNT.SECOND) then
+					h.sent += 1
+					sendCop(h)
+				end
+				local near, alive = math.huge, 0
+				for _, car in ipairs(h.cops) do
+					if table.find(cars, car) and not car.broken then
+						alive += 1
+						near = math.min(near, (Vector3.new(car.draw.X, h.pos.Y, car.draw.Z) - h.pos).Magnitude - car.len / 2)
+					end
+				end
+				if h.sent > 0 then
+					h.lost = (near > HUNT.LOSE_DIST and age > HUNT.MIN_TIME) and h.lost + dt or 0
+					if near < h.len / 2 + 10 and h.vel.Magnitude < 5 then h.catch += dt else h.catch = math.max(0, h.catch - dt * 1.5) end
+					if h.catch >= HUNT.CATCH_TIME then
+						endHunt(v.uid, "busted")
+					elseif age > HUNT.TIME or h.lost > HUNT.LOSE_TIME or (alive == 0 and h.sent >= 2) then
+						endHunt(v.uid, "escaped")
+					else
+						local left, caught = math.ceil(HUNT.TIME - age), math.floor(h.catch / HUNT.CATCH_TIME * 10) / 10
+						if left ~= h.told or caught ~= h.toldC then
+							h.told, h.toldC = left, caught
+							task.spawn(function() pcall(function() api:Invoke("wanted", v.uid, left, caught) end) end)
+						end
+					end
+				end
+			end
+		end
+	end
+	for uid in pairs(hunts) do
+		if not here[uid] then
+			endHunt(uid) -- машину сдали, бросили или разбили
+			hunts[uid] = nil
+		end
+	end
+end
+
 ---------------------------------------------------------------- СТАРТ
 task.spawn(function()
 	if #nodes == 0 then
@@ -1109,8 +1451,12 @@ task.spawn(function()
 		for i = #cars, 1, -1 do
 			local c = cars[i]
 			if c then
-				step(c, dt)
-				if table.find(cars, c) then place(c, dt) end
+				if c.state == "Hunt" or c.state == "Leave" then
+					huntDrive(c, dt)
+				else
+					step(c, dt)
+					if table.find(cars, c) then place(c, dt) end
+				end
 			end
 		end
 	end)

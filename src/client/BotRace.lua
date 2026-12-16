@@ -352,13 +352,35 @@ task.spawn(function()
 		for _, pl in ipairs(flights:GetChildren()) do
 			if pl:GetAttribute("IsBot") == true and pl:GetAttribute("State") == "НА ЗЕМЛЕ" and (pl:GetAttribute("Speed") or 0) < 1 then
 				local size = math.max(pl:GetAttribute("FCLength") or 40, pl:GetAttribute("FCSpan") or 40)
-				if (pl:GetPivot().Position - r.Position).Magnitude < size / 2 + 11 then return pl end
+				if (pl:GetPivot().Position - r.Position).Magnitude < size / 2 + 11 then return pl, nil, "самолёт у " .. pl.Name end
 			end
 		end
-		return nil
+		-- машины на дороге и техника на военной базе
+		local best, bd, kind, name = nil, math.huge, nil, nil
+		local traffic = workspace:FindFirstChild("Traffic")
+		for _, q in ipairs(traffic and traffic:GetChildren() or {}) do
+			if q:IsA("BasePart") and q.Name == "NPCCar" and q:GetAttribute("Taken") ~= true and q:GetAttribute("Broken") ~= true then
+				local d = (q.Position - r.Position).Magnitude - q.Size.Z / 2
+				if d < 10 and d < bd and not (q:GetAttribute("Type") == "Police" and q:GetAttribute("Siren") == true) then
+					best, bd, kind, name = q, d, "car", q:GetAttribute("Source") or "машину"
+				end
+			end
+		end
+		local park = workspace:FindFirstChild("MilitaryPark")
+		for _, m in ipairs(park and park:GetChildren() or {}) do
+			local what = m:GetAttribute("Stealable")
+			if what and m:GetAttribute("FCWrecked") ~= true then
+				local size = math.max(m:GetAttribute("FCLength") or 24, m:GetAttribute("FCSpan") or 12)
+				local d = (m:GetPivot().Position - r.Position).Magnitude - size / 2
+				if d < 12 and d < bd then best, bd, kind, name = m, d, "parked", what end
+			end
+		end
+		return best, kind, name
 	end
+	local goal, goalKind = nil, nil
 	local function press()
-		if btn.Visible then ev:FireServer() end
+		if not btn.Visible then return end
+		if goalKind then ev:FireServer(goalKind, goal) else ev:FireServer() end
 	end
 	btn.Activated:Connect(press)
 	UserInputService.InputBegan:Connect(function(io, processed)
@@ -371,12 +393,14 @@ task.spawn(function()
 	end)
 	while true do
 		task.wait(0.2)
-		local pl = near()
+		local pl, kind, name = near()
+		goal, goalKind = pl, kind
 		btn.Visible = pl ~= nil
 		if pl then
 			local pad = string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad"
 			big.Text = touch and "СИЛА!" or (pad and "ЖМИ B!" or "ЖМИ Б!")
-			small.Text = "часто-часто — и угонишь самолёт у " .. pl.Name
+			small.TextTruncate = Enum.TextTruncate.AtEnd
+			small.Text = "часто-часто — и угонишь: " .. tostring(name)
 		end
 	end
 end)

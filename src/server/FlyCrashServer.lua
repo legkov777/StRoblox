@@ -4268,6 +4268,7 @@ local function takeVehicle(p, planeName, cf, livery)
 	local f = flights[p]
 	if f and f.isCar then -- угнал: можно сдать барыге или оставить себе
 		f.stolen = true
+		f.stolenId = os.clock()
 		f.plane:SetAttribute("Stolen", true)
 		msg(f, "Угнал! Вези к барыге в гараж у въезда на аэродром — или просто катайся.")
 	end
@@ -5938,6 +5939,44 @@ api.OnInvoke = function(action, id, a, b)
 	elseif action == "bump" then
 		if typeof(a) == "Vector3" and type(b) == "number" then carBump(id, a, b) end
 		return true
+	elseif action == "takeParked" then -- техника на военной базе
+		local p = Players:GetPlayerByUserId(id)
+		local grab = CAR.takers and CAR.takers[a]
+		return p and grab and grab(p) or false
+	elseif action == "wanted" then -- a: сколько секунд ещё ловят (nil — погони нет), b: насколько уже поймали, 0–1
+		local p = Players:GetPlayerByUserId(id)
+		local f = p and flights[p]
+		if f and f.plane.Parent then
+			if a and not f.wanted then msg(f, "Полиция! Жми на газ и не останавливайся.") end
+			f.wanted = a
+			f.plane:SetAttribute("Wanted", a)
+			f.plane:SetAttribute("Busting", b or 0)
+		end
+		return true
+	elseif action == "escaped" then
+		local p = Players:GetPlayerByUserId(id)
+		if p then addMoney(p, 50, "Ушёл от полиции") end
+		return true
+	elseif action == "busted" then -- a: за рулём был водитель
+		local p = Players:GetPlayerByUserId(id)
+		local f = p and flights[p]
+		if not f or not f.stolen then return false end
+		f.dealt = true
+		if a then
+			local m = moneyValue(p)
+			local fine = m and math.min(50, math.max(0, m.Value)) or 0
+			if m then m.Value -= fine end
+			HangarEvent:FireClient(p, "toast", "Поймали! Машину забрали, штраф $" .. fine)
+		else
+			HangarEvent:FireClient(p, "toast", "Полиция забрала брошенную машину")
+		end
+		for _, s in ipairs(f.seats) do
+			if s.Occupant then s.Occupant.Sit = false end
+		end
+		task.delay(0.6, function()
+			if flights[p] == f then destroyFlight(p) end
+		end)
+		return true
 	elseif action == "take" then
 		local p = Players:GetPlayerByUserId(id)
 		return p and takeVehicle(p, a, b) or false
@@ -5962,6 +6001,9 @@ api.OnInvoke = function(action, id, a, b)
 					radius = math.max(f.span or 6, f.length or 10) * 0.45,
 					car = f.isCar == true, uid = owner.UserId, span = f.span or 6, height = f.plane:GetAttribute("FCHeight") or 12, len = f.length or 10, width = f.span or 6,
 					kind = f.plane:GetAttribute("FCTaxi"), cap = f.capacity,
+					-- за угнанной машиной гонится полиция; с танком не связывается
+					stolen = f.stolen and not f.dealt and f.plane:GetAttribute("FCTank") ~= true and f.stolenId or nil,
+					driver = getPilot(f) ~= nil,
 				})
 			end
 		end
@@ -6397,7 +6439,7 @@ do
 
 	CAR.deal = function(p, what)
 		local f = flights[p]
-		if not f or not f.stolen or f.dealt or getPilot(f) ~= p or not atDealer(f) then return end
+		if not f or not f.stolen or f.dealt or f.wanted or getPilot(f) ~= p or not atDealer(f) then return end
 		local sell, keep = offer(f)
 		if what == "sell" then
 			f.dealt = true
@@ -6535,7 +6577,12 @@ do
 				local f = flights[p]
 				local text = nil
 				if f and atDealer(f) and getPilot(f) == p and not f.dealt then
-					if f.stolen then
+					if f.stolen and f.wanted then
+						if os.clock() - (f.dealerSaid or -100) > 8 then
+							f.dealerSaid = os.clock()
+							HangarEvent:FireClient(p, "toast", "Барыга: сначала оторвись от полиции!")
+						end
+					elseif f.stolen then
 						local sell, keep = offer(f)
 						text = f.name .. "|" .. sell .. "|" .. keep
 					elseif os.clock() - (f.dealerSaid or -100) > 20 then
@@ -7252,27 +7299,24 @@ task.spawn(function()
 			warn("FlyCrash: парковка «" .. tmpl.Name .. "» без частей — пропуск")
 			return
 		end
-		local prompt = Instance.new("ProximityPrompt")
-		prompt.ActionText = "Угнать"
-		prompt.ObjectText = tmpl.Name
-		prompt.MaxActivationDistance = 28
-		prompt.RequiresLineOfSight = false
-		prompt.HoldDuration = 0.45
-		prompt.Parent = host
+		-- угон — частыми нажатиями B рядом с техникой (TrafficServer считает, BotRace показывает полоску)
+		m:SetAttribute("Stealable", tmpl.Name)
 		m:GetAttributeChangedSignal("FCBlown"):Connect(function()
+			m:SetAttribute("Stealable", nil)
 			task.delay(60, function() park(tmpl, ox, oz, yaw) end)
 		end)
-		prompt.Triggered:Connect(function(p)
-			if not m.Parent then return end
+		CAR.takers = CAR.takers or setmetatable({}, { __mode = "k" })
+		CAR.takers[m] = function(p)
+			if not m.Parent or m:GetAttribute("FCWrecked") == true or m:GetAttribute("FCBlown") == true then return false end
 			local at = m:GetPivot()
 			if tmpl:GetAttribute("FCHeli") == true then
 				at = at * CFrame.new(0, -2, 0)
 			end
-			if takeVehicle(p, tmpl.Name, at) then
-				m:Destroy()
-				task.delay(70, function() park(tmpl, ox, oz, yaw) end)
-			end
-		end)
+			if not takeVehicle(p, tmpl.Name, at) then return false end
+			m:Destroy()
+			task.delay(70, function() park(tmpl, ox, oz, yaw) end)
+			return true
+		end
 		m.Parent = folder
 		parkedN += 1
 		print("FlyCrash: база ← " .. tmpl.Name .. (" @%.0f,%.0f"):format(ox, oz))
