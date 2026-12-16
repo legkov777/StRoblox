@@ -1026,6 +1026,17 @@ local function hazardTick()
 					for i = #cars, 1, -1 do
 						local c = cars[i]
 						local d = c.ghost.Position - v.pos
+						-- фюзеляж задел машину: взрывается и самолёт (раньше — только машина)
+						local fl = Vector3.new(v.look.X, 0, v.look.Z)
+						if fl.Magnitude > 0.1 and d.Y > -6 and d.Y < (v.height or 12) * 0.6 then
+							fl = fl.Unit
+							local along, across = math.abs(d:Dot(fl)), math.abs(d:Dot(fl:Cross(Vector3.yAxis)))
+							if along < v.len / 2 + c.len / 2 and across < (v.span or 30) * 0.05 + 4 then
+								wreck(c, v.vel)
+								task.spawn(function() pcall(function() api:Invoke("crash", v.uid, "Столкновение с машиной") end) end)
+								continue
+							end
+						end
 						if math.abs(d.Y) < 20 and Vector3.new(d.X, 0, d.Z).Magnitude < v.radius + c.len * 0.5 then
 							wreck(c, v.vel)
 						end

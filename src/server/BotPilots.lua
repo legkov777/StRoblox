@@ -1343,8 +1343,17 @@ local function place(bot, cf)
 end
 
 local lastStart = {}
-local function runwayBusy(rw, along, d)
+local function runwayBusy(rw, along, d, me)
 	if os.clock() - (lastStart[rw] or -100) < 8 then return true end
+	for _, b in ipairs(bots) do -- боты пропускают друг друга: столкновение теперь настоящее
+		local v = b.vel and b.vel.Magnitude or 0
+		if b ~= me and not b.crashed and b.cf and v > 2 then
+			local p = b.cf.Position
+			local ahead = (alongOf(rw, p.X, p.Z) - along) * d
+			local side = math.abs((p.X - rw.x) * rw.uz + (p.Z - rw.z) * rw.ux)
+			if side < 90 and p.Y < rw.top + 110 and ((v > 25 and ahead > -1100 and ahead < 500) or math.abs(ahead) < 220) then return true end
+		end
+	end
 	for _, m in ipairs(flights:GetChildren()) do
 		if m:GetAttribute("FCOwner") and m:GetAttribute("FCCar") ~= true then -- самолёт живого игрока
 			local p = m:GetPivot().Position
@@ -1367,7 +1376,7 @@ end
 local function angle(d) return (d + math.pi) % (2 * math.pi) - math.pi end
 
 -- ведёт по маршруту: каждый шаг отдаёт положение, скорость, «в воздухе ли» и пройденный путь
-local function follow(route, alive, onPose)
+local function follow(route, alive, onPose, hold)
 	local s, i, roll, yaw = 0, 1, 0, nil
 	local prev = os.clock()
 	while s < route.length - 0.5 and alive() do
@@ -1377,7 +1386,8 @@ local function follow(route, alive, onPose)
 		prev = now
 		local _, _, _, v = sample(route, s, i)
 		v = math.max(v, 4)
-		s = math.min(s + v * dt, route.length)
+		local wait4 = hold ~= nil and not (s > route.lift and s < route.touch) and hold(route, s, i, v)
+		if not wait4 then s = math.min(s + v * dt, route.length) end
 		local x, y, z
 		x, y, z, v, i = sample(route, s, i)
 		local x2, y2, z2 = sample(route, math.min(s + 12, route.length), i)
@@ -1390,9 +1400,41 @@ local function follow(route, alive, onPose)
 		local inAir = s > route.lift and s < route.touch
 		local pitch = inAir and math.atan2(dy, math.max(flat, 0.1)) or 0
 		roll = roll + ((inAir and math.max(-0.6, math.min(0.6, turn * 2.2)) or 0) - roll) * math.min(1, dt * 2)
-		onPose(CFrame.new(x, y, z) * CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0) * CFrame.Angles(0, 0, roll), v, inAir, s, now)
+		onPose(CFrame.new(x, y, z) * CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0) * CFrame.Angles(0, 0, roll), wait4 and 0 or v, inAir, s, now)
 	end
 	return yaw or 0
+end
+
+-- на рулении пилот останавливается, если впереди пересечётся с другим самолётом, и ждёт, пока тот проедет.
+-- Стоять имеет смысл, только если стоя не мешаешь; разбег и пробег после посадки не прерываем.
+local function yieldTo(bot)
+	local held = 0
+	local function radius(p) return math.max(p:GetAttribute("FCLength") or 40, p:GetAttribute("FCSpan") or 40) * 0.5 end
+	return function(route, s, i, v)
+		if v > 32 or held > 40 then return false end
+		local me, r = bot.cf.Position, radius(bot.plane)
+		for _, b in ipairs(bots) do
+			local bv = b.vel and b.vel.Magnitude or 0
+			if b ~= bot and not b.crashed and b.cf and b.plane and bv > 2 and (bv > v + 4 or b.id < bot.id) then
+				local need = (r + radius(b.plane)) * 0.85
+				local p = b.cf.Position
+				if math.abs(p.Y - me.Y) < 120 then
+					local go, stay = false, false
+					for t = 0.5, 6.5, 1 do
+						local ox, oz = p.X + b.vel.X * t, p.Z + b.vel.Z * t
+						local x, _, z = sample(route, math.min(s + v * t, route.length), i)
+						if (x - ox) ^ 2 + (z - oz) ^ 2 < need * need then go = true end
+						if (me.X - ox) ^ 2 + (me.Z - oz) ^ 2 < need * need then stay = true end
+					end
+					if go and not stay then
+						held = held + CFG.POSE_STEP
+						return true
+					end
+				end
+			end
+		end
+		return false
+	end
 end
 
 local function fly(bot, rwA, rwB, target)
@@ -1402,7 +1444,7 @@ local function fly(bot, rwA, rwB, target)
 	local route = buildRoute(from, rwA, target, rwB, bot.id, ground, terrain, speedsOf(plane, Shared.KMH))
 	-- уступаем полосу, но не вечно
 	local t = os.clock()
-	while not bot.crashed and runwayBusy(rwA, alongOf(rwA, from.x, from.z), route.dir) and os.clock() - t < 30 do task.wait(0.5) end
+	while not bot.crashed and runwayBusy(rwA, alongOf(rwA, from.x, from.z), route.dir, bot) and os.clock() - t < 60 do task.wait(0.5) end
 	lastStart[rwA] = os.clock()
 
 	plane:SetAttribute("EngineOn", true)
@@ -1430,7 +1472,7 @@ local function fly(bot, rwA, rwB, target)
 			synced = now
 			plane:PivotTo(cf)
 		end
-	end)
+	end, yieldTo(bot))
 	bot.air = false
 	if bot.crashed then return end
 	local last = route.pts[#route.pts]
@@ -1843,6 +1885,28 @@ local function touching(a, b)
 	return false
 end
 
+-- машина или танк против самолёта: сравниваем вид сверху и высоту. Под высоким крылом проехать можно, в фюзеляж — нет.
+local function carTouches(car, plane)
+	local ch, ph = car.plane:GetAttribute("FCHeight") or 5, plane.plane:GetAttribute("FCHeight") or 12
+	local up = plane.cf.Y - car.cf.Y
+	if up > ch or up < -ph then return false end
+	local S = math.max(8, plane.plane:GetAttribute("FCSpan") or 40)
+	local L = math.max(8, plane.plane:GetAttribute("FCLength") or 40)
+	local w = (car.plane:GetAttribute("FCSpan") or 7) / 2
+	local l = math.max(w + 0.5, (car.plane:GetAttribute("FCLength") or 14) / 2)
+	local d = car.cf.Position - plane.cf.Position
+	if Vector3.new(d.X, 0, d.Z).Magnitude > math.max(L, S) / 2 + l + 2 then return false end
+	local function flat(cf, x, z)
+		local p = cf * Vector3.new(x, 0, z)
+		return Vector3.new(p.X, 0, p.Z)
+	end
+	local a, b = flat(car.cf, 0, -(l - w)), flat(car.cf, 0, l - w)
+	if segDistance(a, b, flat(plane.cf, 0, -L / 2), flat(plane.cf, 0, L / 2)) < w + math.max(1.5, S * 0.05) then return true end
+	-- до крыла достаёт только высокая техника (или самолёт летит низко)
+	return up + ph * 0.55 < ch and segDistance(a, b, flat(plane.cf, -S / 2, 0), flat(plane.cf, S / 2, 0)) < w + 1.5
+end
+
+local awake = setmetatable({}, { __mode = "k" }) -- техника игрока, которая уже хоть раз тронулась с места
 local function watchCollisions()
 	local api = ServerStorage:WaitForChild("FlyCrashAPI", 60)
 	if not api then return end
@@ -1865,19 +1929,22 @@ local function watchCollisions()
 	end
 	while true do
 		task.wait()
-		local list, people = {}, {}
+		local list, people, cars = {}, {}, {}
 		for _, b in ipairs(bots) do
 			if not b.crashed and b.plane and b.plane.Parent then
 				table.insert(list, { bot = b, plane = b.plane, cf = b.cf, vel = b.vel or Vector3.new(0, 0, 0), air = b.air, name = b.name })
 			end
 		end
 		for plane, a in pairs(ambient) do
-			if plane.Parent then table.insert(list, { plane = plane, cf = a.cf, vel = a.vel, air = a.air, name = "встречный борт" }) end
+			if plane.Parent then table.insert(list, { plane = plane, cf = a.cf, vel = a.vel or Vector3.new(0, 0, 0), air = a.air, name = "встречный борт" }) end
 		end
 		for _, m in ipairs(flights:GetChildren()) do
 			local uid = m:GetAttribute("FCOwner")
-			if uid and m:GetAttribute("FCCar") ~= true and m:GetAttribute("State") ~= "КРУШЕНИЕ" then
-				table.insert(people, { uid = uid, plane = m, cf = m:GetPivot(), speed = (m:GetAttribute("Speed") or 0) / Shared.KMH,
+			if uid and m:GetAttribute("State") ~= "КРУШЕНИЕ" then
+				local kmh = m:GetAttribute("FCCar") == true and (Shared.CAR_KMH or Shared.KMH) or Shared.KMH
+				local speed = math.abs(m:GetAttribute("Speed") or 0) / kmh
+				if speed > 10 then awake[m] = true end
+				table.insert(m:GetAttribute("FCCar") == true and cars or people, { uid = uid, plane = m, cf = m:GetPivot(), speed = speed,
 					air = m:GetAttribute("State") ~= "НА ЗЕМЛЕ", name = m.Name })
 			end
 		end
@@ -1885,8 +1952,9 @@ local function watchCollisions()
 		for i, p in ipairs(people) do
 			p.body = bodyOf(p.plane, p.cf)
 			for _, o in ipairs(list) do
-				-- на земле виноват тот, кто едет носом вперёд: стоящего игрока боты не взрывают
-				local fair = p.air or (p.speed > 10 and (o.body.c - p.body.c):Dot(p.cf.LookVector) > 0)
+				-- не взрываем только самолёт, который ещё ни разу не тронулся с места: иначе игрок мог бы
+				-- погибнуть, едва появившись на стоянке
+				local fair = p.air or p.speed > 10 or (awake[p.plane] and o.vel.Magnitude > 10)
 				if fair and touching(p.body, o.body) then
 					call("crash", p.uid, "Столкновение: " .. o.name)
 					blow(o)
@@ -1900,11 +1968,27 @@ local function watchCollisions()
 				end
 			end
 		end
-		-- боты между собой — только в воздухе
+		-- машины и танки против любых самолётов: ботов, встречных и живых игроков
+		for _, c in ipairs(cars) do
+			for _, o in ipairs(list) do
+				if not (o.bot and o.bot.crashed) and (c.speed > 6 or (awake[c.plane] and o.vel.Magnitude > 10)) and carTouches(c, o) then
+					call("ram", c.uid, "Врезался в самолёт: " .. o.name)
+					blow(o)
+				end
+			end
+			for _, p in ipairs(people) do
+				if (c.speed > 6 or (awake[c.plane] and p.speed > 10)) and carTouches(c, p) then
+					call("ram", c.uid, "Врезался в самолёт: " .. p.name)
+					call("crash", p.uid, "Столкновение с машиной: " .. c.name)
+				end
+			end
+		end
+		-- боты между собой: в воздухе и на земле, если едут оба (стоящих на тесной стоянке не задеваем)
 		for i, a in ipairs(list) do
 			for j = 1, i - 1 do
 				local b = list[j]
-				if a.air and b.air and a.cf.Y > 40 and b.cf.Y > 40 and touching(a.body, b.body) then
+				local va, vb = a.vel.Magnitude, b.vel.Magnitude
+				if math.max(va, vb) > 10 and math.min(va, vb) > 2 and touching(a.body, b.body) then
 					blow(a)
 					blow(b)
 				end

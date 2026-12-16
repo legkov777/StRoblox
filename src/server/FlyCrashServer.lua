@@ -806,6 +806,11 @@ local function prepPlane(model)
 	return true
 end
 
+-- взрывы из чужих скриптов (оружие из Toolbox) тоже не должны оставлять ям в земле
+workspace.DescendantAdded:Connect(function(d)
+	if d:IsA("Explosion") then d.ExplosionType = Enum.ExplosionType.NoCraters end
+end)
+
 local hangarStore = Instance.new("Folder")
 hangarStore.Name = "FlyCrashHangar"
 hangarStore.Parent = ReplicatedStorage -- клиенты рисуют самолёты в ангаре
@@ -1987,6 +1992,30 @@ do
 			m:SetAttribute("FCCapacity", cap)
 			m:SetAttribute("FCPrice", 0)
 		end
+		-- в каждой машине минимум два места: если пассажирского нет, ставим рядом с водителем
+		do
+			local pilot = m:FindFirstChild("PilotSeat", true)
+			local spare = false
+			for _, d in ipairs(m:GetDescendants()) do
+				if d:IsA("Seat") and d ~= pilot then
+					spare = true
+					d.Disabled = false
+				end
+			end
+			if pilot and not spare then
+				local mid = pilot.CFrame:PointToObjectSpace(m:GetBoundingBox().Position).X
+				local shift = math.clamp(math.abs(mid) * 2, 2.2, 4) * (mid < 0 and -1 or 1)
+				local s = Instance.new("Seat")
+				s.Name = "PassengerSeat"
+				s.Size = Vector3.new(1.6, 0.4, 1.6)
+				s.Transparency = 1
+				s.Anchored = true
+				s.CanCollide = false
+				s.CastShadow = false
+				s.CFrame = pilot.CFrame * CFrame.new(shift, 0, 0)
+				s.Parent = pilot.Parent
+			end
+		end
 		print("FlyCrash: «" .. m.Name .. "» готов как машина")
 		return true
 	end
@@ -2153,7 +2182,12 @@ do
 					if d:IsA("Humanoid") then d:Destroy() end
 				end
 				table.insert(candidates, { m, false })
-			elseif not m:FindFirstChildOfClass("Humanoid") then
+			elseif not m:FindFirstChildOfClass("Humanoid") or looksLikeCar(m) then
+				-- у Lacetti и Jesko внутри лежит служебный Humanoid «Shadow»: раньше из-за него
+				-- машину принимали за персонажа и не забирали в гараж
+				for _, d in ipairs(m:GetChildren()) do
+					if d:IsA("Humanoid") then d:Destroy() end
+				end
 				table.insert(candidates, { m, false })
 			end
 		end
@@ -2874,6 +2908,7 @@ end
 local function boom(pos, size)
 	playSoundAt("Explosion", pos)
 	local ex = Instance.new("Explosion")
+	ex.ExplosionType = Enum.ExplosionType.NoCraters -- землю не рвём
 	ex.Position = pos
 	ex.BlastRadius = size or 8
 	ex.BlastPressure = 0
@@ -2904,6 +2939,8 @@ end
 
 ---------------------------------------------------------------- ПОЛЁТЫ
 local flights = {} -- [player] = flight
+-- машины: числа для езды и общие функции ударов (ими пользуются и самолёты, поэтому объявлено здесь)
+local CAR = { ACCEL = 13, BRAKE = 46, COAST = 4, REV_MAX = 12, REV_ACCEL = 10, GRAVITY = 90 }
 local hazards = {}
 
 local function flightPlayers(f)
@@ -3025,6 +3062,7 @@ local function explodeWreck(model, pos, opts)
 	playSoundAt("Explosion", pos)
 	playSoundAt("Crash", pos)
 	local ex = Instance.new("Explosion")
+	ex.ExplosionType = Enum.ExplosionType.NoCraters -- землю не рвём
 	ex.Position = pos
 	ex.BlastRadius = radius
 	ex.BlastPressure = opts.pressure or 180000
@@ -3128,6 +3166,7 @@ local function crash(f, reason)
 	playSoundAt("Explosion", f.core.Position)
 
 	local ex = Instance.new("Explosion")
+	ex.ExplosionType = Enum.ExplosionType.NoCraters -- землю не рвём
 	ex.Position = f.core.Position
 	ex.BlastRadius = math.max(30, f.length * 0.5)
 	ex.BlastPressure = 150000
@@ -4486,6 +4525,7 @@ HangarEvent.OnServerEvent:Connect(function(p, action, name, livery)
 				local pos = bomb.Position
 				bomb:Destroy()
 				local ex = Instance.new("Explosion")
+				ex.ExplosionType = Enum.ExplosionType.NoCraters -- землю не рвём
 				ex.Position = pos
 				ex.BlastRadius = radius
 				ex.BlastPressure = pressure
@@ -4532,14 +4572,13 @@ HangarEvent.OnServerEvent:Connect(function(p, action, name, livery)
 						for i = 1, 8 do
 							local a = i / 8 * math.pi * 2
 							local e = Instance.new("Explosion")
+							e.ExplosionType = Enum.ExplosionType.NoCraters -- землю не рвём
 							e.Position = pos + Vector3.new(math.cos(a) * 60, 4, math.sin(a) * 60)
 							e.BlastRadius = 60
 							e.BlastPressure = 300000
 							e.DestroyJointRadiusPercent = 0
 							e.Parent = workspace
 						end
-						-- воронка
-						pcall(function() workspace.Terrain:FillBall(pos, 26, Enum.Material.Air) end)
 						task.wait(1.6)
 						-- гриб: ножка и шляпа поднимаются
 						local stem = ball("Stem", Vector3.new(10, 40, 40), Color3.fromRGB(200, 110, 60), Enum.Material.SmoothPlastic,
@@ -5033,6 +5072,12 @@ local function stepHeli(f, dt, now)
 				local hit = workspace:Raycast(a, d, rayParams)
 				if hit and hit.Normal.Y < 0.45 then
 					st.pos = newPos
+					for _, other in pairs(flights) do
+						if other ~= f and hit.Instance:IsDescendantOf(other.plane) then
+							crash(other, "В тебя врезался " .. f.owner.Name)
+						end
+					end
+					CAR.blowParked(hit.Instance, vel * 0.3)
 					crash(f, probe.name .. " врезался")
 					return
 				end
@@ -5178,6 +5223,7 @@ local function stepFlight(f, dt, now)
 								crash(other, "В тебя врезался " .. f.owner.Name)
 							end
 						end
+						CAR.blowParked(hit.Instance, vel * 0.3)
 						crash(f, probe.name .. " врезался в " .. what)
 						return
 					end
@@ -5268,10 +5314,36 @@ local function stepFlight(f, dt, now)
 end
 
 ---------------------------------------------------------------- МАШИНЫ: только по земле
-local CAR = { ACCEL = 13, BRAKE = 46, COAST = 4, REV_MAX = 12, REV_ACCEL = 10, GRAVITY = 90 }
 local carRay = RaycastParams.new()
 carRay.FilterType = Enum.RaycastFilterType.Exclude
 carRay.RespectCanCollide = true
+
+-- машина въехала в самолёт: обычная взрывается, танк теряет 40% брони
+CAR.ram = function(f, why)
+	if f.state.crashed then return end
+	if f.plane:GetAttribute("FCTank") == true then
+		f.hull = math.max(0, (f.hull or 100) - 40)
+		f.plane:SetAttribute("Hull", math.floor(f.hull + 0.5))
+		if f.hull > 0 then
+			msg(f, ("Снёс самолёт! Броня %d%%"):format(math.floor(f.hull)))
+			return
+		end
+	end
+	crash(f, why)
+end
+-- стоящий на базе самолёт, в который въехали: взрыв, через минуту на площадке появится новый
+CAR.blowParked = function(inst, vel)
+	local park = workspace:FindFirstChild("MilitaryPark")
+	if not park or not inst:IsDescendantOf(park) then return false end
+	local m = inst
+	while m.Parent ~= park do m = m.Parent end
+	if not m:IsA("Model") or m:GetAttribute("FCTank") == true or m:GetAttribute("FCCar") == true or m:GetAttribute("FCBlown") then return false end
+	m:SetAttribute("FCBlown", true)
+	local prompt = m:FindFirstChildWhichIsA("ProximityPrompt", true)
+	if prompt then prompt:Destroy() end
+	CAR.wreck(m, vel)
+	return true
+end
 
 -- удар машины: клиенты мнут кузов у места удара, взрыва нет
 local function carDent(f, point, strength)
@@ -5394,6 +5466,27 @@ local function stepCar(f, dt, now)
 					fwd *= 0.93
 					moveLen = fwd * dt
 					break
+				end
+			end
+			-- фонарь или забор: сносим и едем дальше, без отскока
+			if hit and CAR.groupOf and CAR.groupOf[hit.Instance] then
+				CAR.knock(CAR.groupOf[hit.Instance], Vector3.new(dirW.X, 0, dirW.Z), math.abs(fwd))
+				fwd *= 0.9
+				hit = nil
+			end
+			if hit and math.abs(fwd) > 6 then -- самолёт: живого игрока или стоящий на базе
+				local rammed = CAR.blowParked(hit.Instance, look * fwd * 0.5)
+				for _, other in pairs(flights) do
+					if other ~= f and not other.isCar and other.plane and hit.Instance:IsDescendantOf(other.plane) then
+						crash(other, "Столкновение с машиной: " .. f.owner.Name)
+						rammed = true
+						break
+					end
+				end
+				if rammed then
+					CAR.ram(f, "Врезался в самолёт")
+					if f.state.crashed then return end
+					hit = nil
 				end
 			end
 			if hit and hit.Normal.Y < 0.6 and hit.Material ~= Enum.Material.Water then
@@ -5659,6 +5752,7 @@ local function wreckBot(model, vel)
 	playSoundAt("Crash", pos)
 	playSoundAt("Explosion", pos)
 	local ex = Instance.new("Explosion")
+	ex.ExplosionType = Enum.ExplosionType.NoCraters -- землю не рвём
 	ex.Position = pos
 	ex.BlastRadius = 30
 	ex.BlastPressure = 0
@@ -5694,6 +5788,8 @@ local function wreckBot(model, vel)
 	end
 	Debris:AddItem(model, 9)
 end
+
+CAR.wreck = wreckBot
 
 ---------------------------------------------------------------- ПАССАЖИРЫ (API для OutbreakServer)
 local api = Instance.new("BindableFunction")
@@ -5731,6 +5827,11 @@ api.OnInvoke = function(action, id, a, b)
 		local f = p and flights[p]
 		if f and not f.state.crashed then crash(f, type(a) == "string" and a or "Столкновение") end
 		return true
+	elseif action == "ram" then -- машина въехала в самолёт: машина взрывается, танк теряет часть брони
+		local p = Players:GetPlayerByUserId(id)
+		local f = p and flights[p]
+		if f then CAR.ram(f, type(a) == "string" and a or "Врезался в самолёт") end
+		return true
 	elseif action == "bump" then
 		if typeof(a) == "Vector3" and type(b) == "number" then carBump(id, a, b) end
 		return true
@@ -5756,7 +5857,7 @@ api.OnInvoke = function(action, id, a, b)
 				table.insert(list, {
 					pos = pv.Position, vel = st.vel, speed = st.speed, look = pv.LookVector,
 					radius = math.max(f.span or 6, f.length or 10) * 0.45,
-					car = f.isCar == true, uid = owner.UserId, len = f.length or 10, width = f.span or 6,
+					car = f.isCar == true, uid = owner.UserId, span = f.span or 6, height = f.plane:GetAttribute("FCHeight") or 12, len = f.length or 10, width = f.span or 6,
 					kind = f.plane:GetAttribute("FCTaxi"), cap = f.capacity,
 				})
 			end
@@ -6173,6 +6274,135 @@ local function smashTrees()
 	end
 end
 
+---------------------------------------------------------------- ФОНАРИ И ЗАБОР АЭРОДРОМА: падают от удара любой техники
+-- Детали декоративные и в запросах к миру не видны, поэтому держим свой список по клеткам 32×32.
+do
+	local CELL, cells, ready = 32, {}, false
+	-- опора, от которой начинается группа, и что к ней относится (стоят в папке подряд)
+	local KIND = { LampPole = { LampArm = true, LampHead = true }, Lamp = { LampBulb = true }, FencePost = { FenceMesh = true, FenceTop = true } }
+	CAR.groupOf = {}
+	local function register(g)
+		g.down = false
+		g.pts, g.low, g.top = {}, math.huge, -math.huge
+		for _, q in ipairs(g.parts) do
+			CAR.groupOf[q] = g
+			g.top = math.max(g.top, q.Position.Y + (q.Name == "LampArm" and 0 or q.Size.Y / 2))
+			g.low = math.min(g.low, q.Position.Y - q.Size.Y / 2)
+			if q.Name == "LampPole" or q.Name == "Lamp" or q.Name == "FencePost" then
+				table.insert(g.pts, q.Position)
+			elseif q.Name == "FenceMesh" then -- секция забора длинная: проверяем её по всей длине
+				for k = -1, 1 do table.insert(g.pts, (q.CFrame * CFrame.new(0, 0, q.Size.Z * 0.4 * k)).Position) end
+			end
+		end
+	end
+	local function index()
+		local groups = {}
+		local function scan(box)
+			local cur, want
+			for _, q in ipairs(box:GetChildren()) do
+				if q:IsA("BasePart") and KIND[q.Name] then
+					cur, want = { parts = { q } }, KIND[q.Name]
+					table.insert(groups, cur)
+				elseif cur and want[q.Name] and q:IsA("BasePart") then
+					table.insert(cur.parts, q)
+				else
+					cur = nil
+					if q:IsA("Folder") or q:IsA("Model") then scan(q) end
+				end
+			end
+		end
+		-- папок с именем City в мире две, поэтому перебираем все, а не берём первую
+		local BOXES = { MapFeatures = true, MilitaryBase = true, City = true, Roads = true, CityAirport = true }
+		for _, box in ipairs(workspace:GetChildren()) do
+			if BOXES[box.Name] then scan(box) end
+		end
+		for _, g in ipairs(groups) do
+			register(g)
+			local p = g.parts[1].Position
+			local key = math.floor(p.X / CELL) .. ":" .. math.floor(p.Z / CELL)
+			cells[key] = cells[key] or {}
+			table.insert(cells[key], g)
+		end
+		ready = true
+		print(("FlyCrash: фонарей и секций забора, которые можно снести: %d"):format(#groups))
+	end
+	task.spawn(function()
+		while not workspace:GetAttribute("MapDone") do task.wait(1) end
+		index()
+	end)
+
+	CAR.knock = function(g, dir, speed)
+		if g.down then return end
+		g.down = true
+		dir = dir.Magnitude > 0.05 and dir.Unit or Vector3.new(0, 0, -1)
+		local home, saved, old = g.parts[1].Parent, {}, g.parts
+		for i, q in ipairs(old) do
+			saved[i] = q:Clone()
+			CAR.groupOf[q] = nil
+			for _, l in ipairs(q:GetChildren()) do
+				if l:IsA("Light") then l:Destroy() end -- разбитый фонарь гаснет
+			end
+			q.Parent = felledFolder
+		end
+		local base = old[1]
+		for i, q in ipairs(old) do
+			if i > 1 then
+				local w = Instance.new("WeldConstraint")
+				w.Part0, w.Part1 = base, q
+				w.Parent = base
+			end
+			q.CanCollide = i == 1 or q.Name == "FenceMesh"
+			q.CanQuery = false
+		end
+		for _, q in ipairs(old) do q.Anchored = false end
+		pcall(function() base:SetNetworkOwner(nil) end)
+		base.AssemblyLinearVelocity = dir * math.clamp(speed * 0.45, 10, 60) + Vector3.new(0, 8, 0)
+		base.AssemblyAngularVelocity = Vector3.yAxis:Cross(dir) * 3
+		task.delay(10, function()
+			for _, q in ipairs(old) do
+				if q.Parent then q:Destroy() end
+			end
+		end)
+		-- через полторы минуты чинят
+		task.delay(90, function()
+			if not home or not home.Parent then return end
+			for _, q in ipairs(saved) do q.Parent = home end
+			g.parts = saved
+			register(g)
+		end)
+	end
+
+	CAR.smashProps = function()
+		if not ready then return end
+		for _, f in pairs(flights) do
+			local st = f.state
+			if not st.crashed and math.abs(st.speed) > 4 and f.plane.Parent and f.plane.PrimaryPart then
+				local cf = f.plane:GetPivot()
+				local hw, hl = math.max(f.span or 6, 4) * 0.5, math.max(f.length or 8, 6) * 0.5
+				local r = math.max(hw, hl) + 8
+				-- за такт машина успевает проехать вперёд: удлиняем зону на этот путь
+				local lead = math.abs(st.speed) * 0.12
+				local flat = Vector3.new(st.vel.X, 0, st.vel.Z)
+				for cx = math.floor((cf.X - r) / CELL), math.floor((cf.X + r) / CELL) do
+					for cz = math.floor((cf.Z - r) / CELL), math.floor((cf.Z + r) / CELL) do
+						for _, g in ipairs(cells[cx .. ":" .. cz] or {}) do
+							if not g.down and cf.Y < g.top and cf.Y + (f.plane:GetAttribute("FCHeight") or 6) > g.low then
+								for _, p in ipairs(g.pts) do
+									local o = cf:PointToObjectSpace(Vector3.new(p.X, cf.Y, p.Z))
+									if math.abs(o.X) < hw + 0.6 and math.abs(o.Z) < hl + 0.8 + lead then
+										CAR.knock(g, flat.Magnitude > 1 and flat or cf.LookVector, math.abs(st.speed))
+										break
+									end
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
 local eatT, treeT = 0, 0
 RunService.Heartbeat:Connect(function(dt)
 	dt = math.min(dt, 0.1)
@@ -6183,6 +6413,7 @@ RunService.Heartbeat:Connect(function(dt)
 		local posB, dirB, who = b.pos, b.dir, b.player
 		playSoundAt("Explosion", posB)
 		local exShell = Instance.new("Explosion")
+		exShell.ExplosionType = Enum.ExplosionType.NoCraters -- землю не рвём
 		exShell.Position = posB
 		exShell.BlastRadius = 32
 		exShell.BlastPressure = 90000
@@ -6341,6 +6572,8 @@ RunService.Heartbeat:Connect(function(dt)
 		treeT = 0
 		local okT, errT = pcall(smashTrees)
 		if not okT then warn("FlyCrash: деревья: " .. tostring(errT)) end
+		local okP, errP = pcall(CAR.smashProps)
+		if not okP then warn("FlyCrash: фонари и забор: " .. tostring(errP)) end
 		local okH, errH = pcall(smashBuildings)
 		if not okH then warn("FlyCrash: дома: " .. tostring(errH)) end
 	end
@@ -6651,7 +6884,8 @@ task.spawn(function()
 		return minY
 	end
 	local parkedN = 0
-	local function park(tmpl, ox, oz, yaw)
+	local park
+	park = function(tmpl, ox, oz, yaw)
 		if not tmpl then return end
 		local y = groundY(BX + ox, BZ + oz)
 		local m = tmpl:Clone()
@@ -6698,6 +6932,9 @@ task.spawn(function()
 		prompt.RequiresLineOfSight = false
 		prompt.HoldDuration = 0.45
 		prompt.Parent = host
+		m:GetAttributeChangedSignal("FCBlown"):Connect(function()
+			task.delay(60, function() park(tmpl, ox, oz, yaw) end)
+		end)
 		prompt.Triggered:Connect(function(p)
 			if not m.Parent then return end
 			local at = m:GetPivot()

@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v158"
+	vl.Text = "v159"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -528,16 +528,16 @@ local PC_ROWS = {
 }
 local PAD_ROWS = {
 	{ "LS", "На себя — нос вверх" }, { "RS", "Осмотр камерой" }, { "RT", "Газ +" }, { "LT", "Газ −" },
-	{ "B", "Шасси" }, { "LB", "Мигалка" }, { "A", "Выйти" }, { "Y", "Камера" }, { "Menu", "Ангар / ТОП" },
+	{ "B", "Шасси" }, { "LB", "Мигалка" }, { "A", "Выйти" }, { "Y", "Вид камеры" }, { "L3", "Камера ближе" }, { "Menu", "Ангар / ТОП" },
 }
 local PAD_ARMED = {
 	{ "LS", "На себя — нос вверх" }, { "RS", "Камера" }, { "RT/LT", "Газ" },
 	{ "✚ ◀▶ / RB", "Пулемёт" }, { "✚ ▼", "Бомба" }, { "✚ ▲", "Атомка" },
-	{ "B", "Шасси" }, { "A", "Выйти" }, { "Y", "Камера" },
+	{ "B", "Шасси" }, { "A", "Выйти" }, { "Y", "Вид камеры" }, { "L3", "Камера ближе" },
 }
 Wg.PAD_HELI = {
 	{ "LS", "Лететь и поворот" }, { "RS", "Осмотр камерой" }, { "RT", "Вверх" }, { "LT", "Вниз" },
-	{ "A", "Выйти" }, { "Y", "Камера" }, { "Menu", "Ангар / ТОП" },
+	{ "A", "Выйти" }, { "Y", "Вид камеры" }, { "L3", "Камера ближе" }, { "Menu", "Ангар / ТОП" },
 }
 setControlRows(PC_ROWS)
 
@@ -2423,7 +2423,7 @@ local sendTimer = 0
 local airTime = 0
 ---------------------------------------------------------------- КАМЕРА В ПОЛЁТЕ
 -- V — сменить вид, правая кнопка мыши — осмотреться, колесо — приблизить/отдалить
-local CAM_MODES = { "СЗАДИ", "ДАЛЬНИЙ ВИД", "КАБИНА", "СБОКУ" }
+local CAM_MODES = { "СЗАДИ", "ДАЛЬНИЙ ВИД", "КАБИНА", "СБОКУ", "БЛИЗКО" }
 local camMode = 1
 local orbitYaw, orbitPitch, zoom = 0, 0, 0
 local camCF = nil
@@ -2437,6 +2437,35 @@ local function nextCam()
 	toast("Камера: " .. CAM_MODES[camMode])
 end
 Wg.camBtn.MouseButton1Click:Connect(nextCam)
+
+-- пешком камера у всех на одном расстоянии; нажатие левого стика — ближе / обычно, как в PUBG
+Wg.maxZoom0 = math.max(player.CameraMaxZoomDistance, 60)
+Wg.setFootZoom = function()
+	local d = Wg.footClose and 7 or 14
+	player.CameraMinZoomDistance = 0.5
+	player.CameraMaxZoomDistance = d
+	player.CameraMinZoomDistance = d
+	Wg.zoomTick = (Wg.zoomTick or 0) + 1
+	local tick0 = Wg.zoomTick
+	task.delay(0.3, function()
+		if Wg.zoomTick ~= tick0 then return end
+		player.CameraMinZoomDistance = 0.5
+		player.CameraMaxZoomDistance = Wg.maxZoom0
+	end)
+end
+player.CharacterAdded:Connect(function() task.delay(0.5, Wg.setFootZoom) end)
+if player.Character then task.defer(Wg.setFootZoom) end
+UserInputService.InputBegan:Connect(function(io)
+	if io.KeyCode ~= Enum.KeyCode.ButtonL3 or hangarUI.Visible then return end
+	if inPlaneCam then
+		camMode = camMode == 5 and 1 or 5
+		orbitYaw, orbitPitch, zoom = 0, 0, 0
+		toast(camMode == 5 and "Камера: БЛИЗКО" or "Камера: ОБЫЧНАЯ")
+	else
+		Wg.footClose = not Wg.footClose
+		Wg.setFootZoom()
+	end
+end)
 
 UserInputService.InputBegan:Connect(function(io, processed)
 	if processed or hangarUI.Visible then return end
@@ -2528,7 +2557,11 @@ local function updatePlaneCam(pl, dt)
 		return
 	end
 
-	local dist, up, side = len * 1.3 + 12, 0.2, 0
+	-- одинаково близко у любой техники: от хвоста отступаем ровно столько, чтобы она занимала
+	-- на экране одну и ту же долю. Раньше прибавка была общей, и маленькие машины стояли далеко.
+	local wide = math.max(pl:GetAttribute("FCSpan") or 12, h * 2.2, 12)
+	local dist, up, side = len * 0.5 + wide * 0.6, 0.24, 0
+	if camMode == 5 then dist, up = len * 0.5 + wide * 0.32, 0.3 end
 	if camMode == 2 then dist, up = len * 2.6 + 30, 0.32 end
 	if camMode == 4 then side, up = math.rad(90), 0.12 end
 	dist = math.max(8, dist + zoom)
@@ -3538,6 +3571,7 @@ RunService.RenderStepped:Connect(function(dt)
 		camera.CameraType = Enum.CameraType.Custom
 		camera.FieldOfView = 70
 		if hum then camera.CameraSubject = hum end
+		Wg.setFootZoom()
 	end
 	if pl then
 		local spd = pl:GetAttribute("Speed") or 0
@@ -3706,12 +3740,6 @@ RunService.RenderStepped:Connect(function(dt)
 			throttle = math.clamp(math.floor(throttle / THR_STEP + 0.5) * THR_STEP, 0, 1)
 			thrDirWas, thrHoldT = 0, 0
 			setPlayerControls(false)
-			local camDist = seat:GetAttribute("FCCam") or 45
-			task.spawn(function()
-				player.CameraMinZoomDistance = camDist
-				task.wait(0.3)
-				player.CameraMinZoomDistance = 0.5
-			end)
 		else
 			Wg.leftPad.Visible = false
 			Wg.rightPad.Visible = false
@@ -3731,6 +3759,7 @@ RunService.RenderStepped:Connect(function(dt)
 		end
 	end
 	if not isPilot or not pl then
+		Wg.landPanel.Visible = false -- после крушения табличка посадки оставалась на экране
 		if not isPilot then
 			coach.Visible = false
 			if Wg.nitroBtn then Wg.nitroBtn.Visible = false end
@@ -4087,7 +4116,7 @@ RunService.RenderStepped:Connect(function(dt)
 	end
 end)
 
--- пешком: левый стик снова двигает персонажа; полный стик / L3 / Shift — бег
+-- пешком: левый стик снова двигает персонажа; полный стик / Shift — бег (нажатие стика — камера)
 RunService.Heartbeat:Connect(function()
 	local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
 	if not hum then return end
@@ -4097,7 +4126,6 @@ RunService.Heartbeat:Connect(function()
 	pollGamepad()
 	local mag = math.sqrt(stickX * stickX + stickY * stickY)
 	local sprint = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
-		or UserInputService:IsGamepadButtonDown(Enum.UserInputType.Gamepad1, Enum.KeyCode.ButtonL3)
 		or mag > 0.72
 	hum.WalkSpeed = sprint and 46 or 26
 end)

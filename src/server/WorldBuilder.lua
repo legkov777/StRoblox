@@ -1725,6 +1725,7 @@ task.spawn(function()
 		local vel = dirOf(b) * b.speed
 		local center = m:GetPivot().Position
 		local ex = Instance.new("Explosion")
+		ex.ExplosionType = Enum.ExplosionType.NoCraters -- землю не рвём
 		ex.Position = center
 		ex.BlastRadius = 18
 		ex.BlastPressure = 120000
