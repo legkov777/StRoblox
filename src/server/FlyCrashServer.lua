@@ -759,6 +759,16 @@ local hangarStore = Instance.new("Folder")
 hangarStore.Name = "FlyCrashHangar"
 hangarStore.Parent = ReplicatedStorage -- клиенты рисуют самолёты в ангаре
 
+-- Flights сразу: BotPilots и клиент ждут эту папку, а prepPlane ангара может идти минуты
+do
+	local flightsEarly = workspace:FindFirstChild("Flights")
+	if not flightsEarly then
+		flightsEarly = Instance.new("Folder")
+		flightsEarly.Name = "Flights"
+		flightsEarly.Parent = workspace
+	end
+end
+
 local planeNames = {}
 local carNames = {}
 local hangar = workspace:FindFirstChild("Hangar")
@@ -2799,9 +2809,12 @@ local debrisFolder = Instance.new("Folder")
 debrisFolder.Name = "FlyCrashDebris"
 debrisFolder.Parent = workspace
 
-local flightsFolder = Instance.new("Folder")
-flightsFolder.Name = "Flights"
-flightsFolder.Parent = workspace
+local flightsFolder = workspace:FindFirstChild("Flights")
+if not flightsFolder then
+	flightsFolder = Instance.new("Folder")
+	flightsFolder.Name = "Flights"
+	flightsFolder.Parent = workspace
+end
 
 local function playSoundAt(name, pos)
 	if not getSound(name) then return end
@@ -5521,7 +5534,9 @@ local function hordesAndOverrun()
 			end
 			f.hull = hull
 			f.plane:SetAttribute("Hull", math.floor(hull + 0.5))
-			if st.onGround and st.speed < 15 and not atSafeZone(st.pos) then
+			local zombiesOn = Net:GetAttribute("ZombiesEnabled")
+			if zombiesOn == nil then zombiesOn = true end
+			if st.onGround and st.speed < 15 and not atSafeZone(st.pos) and zombiesOn then
 				if now >= (f.hordeAt or math.huge) then
 					f.hordeAt = now + CFG.HORDE_EVERY
 					hordeEvent:Fire(f.core.Position, CFG.HORDE_SIZE)

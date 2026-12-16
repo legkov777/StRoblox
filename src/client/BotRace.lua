@@ -1,4 +1,4 @@
--- BotRace: табло «кто больше спас» (игроки и боты)
+-- BotRace: табло «кто больше спас» (игроки и боты) + переключатель зомби.
 -- Куда: StarterPlayer > StarterPlayerScripts -> LocalScript с именем BotRace.
 
 local Players = game:GetService("Players")
@@ -6,9 +6,11 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 local player = Players.LocalPlayer
 local Net = ReplicatedStorage:WaitForChild("FlyCrash")
+local ZombieMode = Net:WaitForChild("ZombieMode", 30)
 
 local BG, LINE = Color3.fromRGB(12, 22, 38), Color3.fromRGB(70, 170, 255)
 local TEXT, YELLOW, GREEN = Color3.fromRGB(236, 240, 245), Color3.fromRGB(255, 210, 60), Color3.fromRGB(80, 220, 130)
+local RED = Color3.fromRGB(220, 90, 80)
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "BotRace"
@@ -61,6 +63,37 @@ for i = 1, ROWS do
 	rows[i] = { name, val }
 end
 bar.Activated:Connect(function() panel.Visible = not panel.Visible end)
+
+-- переключатель зомби: справа от полоски гонки
+local zBtn = box("TextButton", UDim2.fromOffset(148, 30), UDim2.new(0.5, 145, 0, 5))
+zBtn.Font, zBtn.TextSize, zBtn.TextColor3 = Enum.Font.GothamBold, 12, TEXT
+zBtn.TextTruncate = Enum.TextTruncate.AtEnd
+local function paintZombieBtn()
+	local on = Net:GetAttribute("ZombiesEnabled")
+	if on == nil then on = true end
+	if on then
+		zBtn.Text = "Зомби: ВКЛ"
+		zBtn.BackgroundColor3 = Color3.fromRGB(40, 28, 28)
+		local stroke = zBtn:FindFirstChildOfClass("UIStroke")
+		if stroke then stroke.Color = RED end
+	else
+		zBtn.Text = "Зомби: ВЫКЛ"
+		zBtn.BackgroundColor3 = Color3.fromRGB(18, 32, 28)
+		local stroke = zBtn:FindFirstChildOfClass("UIStroke")
+		if stroke then stroke.Color = GREEN end
+	end
+end
+paintZombieBtn()
+Net:GetAttributeChangedSignal("ZombiesEnabled"):Connect(paintZombieBtn)
+zBtn.Activated:Connect(function()
+	local on = Net:GetAttribute("ZombiesEnabled")
+	if on == nil then on = true end
+	if ZombieMode then
+		ZombieMode:FireServer(not on)
+	else
+		warn("BotRace: нет RemoteEvent ZombieMode")
+	end
+end)
 
 local status, sayUntil = "ГОНКА СПАСАТЕЛЕЙ", 0
 local function render()
