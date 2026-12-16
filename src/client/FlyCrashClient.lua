@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v132"
+	vl.Text = "v139"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -186,6 +186,7 @@ end)
 
 local gui = make("ScreenGui", {
 	Name = "FlyCrashUI", ResetOnSpawn = false, IgnoreGuiInset = true,
+	DisplayOrder = 80, -- выше PilotLobby/BotRace, ниже заставки
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 }, player:WaitForChild("PlayerGui"))
 
@@ -2083,6 +2084,7 @@ end
 
 local function openHangar()
 	hangarOpen = true
+	player:SetAttribute("FCHangarOpen", true) -- BotRace прячет лобби-подсказку
 	pcall(function()
 		local gs = game:GetService("GuiService")
 		gs.GuiNavigationEnabled = true
@@ -2123,6 +2125,7 @@ end
 
 local function closeHangar()
 	hangarOpen = false
+	player:SetAttribute("FCHangarOpen", false)
 	clearPadFocus()
 	hangarUI.Visible = false
 	flightUI.Visible = true
@@ -2925,6 +2928,8 @@ end
 
 local function onPose(pl, cf, vel)
 	if typeof(pl) ~= "Instance" or typeof(cf) ~= "CFrame" then return end
+	-- ambient в Workspace/AmbientAir двигается на сервере без визуал-клона — не прячем
+	if pl:GetAttribute("IsAmbient") == true then return end
 	if pl:GetAttribute("State") == "КРУШЕНИЕ" then
 		local c = planeSmooth[pl]
 		if c then clearVisual(c) end
