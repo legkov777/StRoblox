@@ -36,7 +36,7 @@ local CFG = {
 	FIRE_TIME = 30,         -- секунд горит до взрыва
 	CHAOS_COOLDOWN = 1.2,
 	LANDING_REWARD = 20,    -- посадка без пассажиров / не в убежище
-	FARE = 25,              -- платит каждый спасённый пассажир
+	FARE = 40,              -- платит каждый спасённый пассажир
 	SAFE_RADIUS = 900,      -- радиус убежища вокруг детали SafeZone
 	HORDE_FIRST = 40,       -- через сколько секунд стоянки приходит первая орда
 	HORDE_EVERY = 30,       -- потом — каждые N секунд, пока стоишь
@@ -86,23 +86,23 @@ local META = {
 		desc = "Самый массовый самолёт в истории. Медленный, прощает ошибки и складывается как фольга при крушении." },
 	{ key = "free fly", cap = 4, cat = "ЛЁГКИЙ САМОЛЁТ", top = 302, eng = "1 × поршневой", year = 1955, price = 0,
 		desc = "Подробная Cessna из ангара. Такая же учебная и бесплатная, но уже похожа на настоящую." },
-	{ key = "737 max", cap = 70, cat = "УЗКОФЮЗЕЛЯЖНЫЙ ЛАЙНЕР", top = 839, eng = "2 × LEAP-1B", year = 2017, price = 0,
+	{ key = "737 max", cap = 70, cat = "УЗКОФЮЗЕЛЯЖНЫЙ ЛАЙНЕР", top = 839, eng = "2 × LEAP-1B", year = 2017, price = 5000,
 		desc = "Подробный 737 MAX. Салон больше, разбег длиннее, чем у простой семёрки." },
-	{ key = "atr", cap = 30, cat = "ТУРБОВИНТОВОЙ", top = 510, eng = "2 × PW127", year = 1988, price = 600,
+	{ key = "atr", cap = 30, cat = "ТУРБОВИНТОВОЙ", top = 510, eng = "2 × PW127", year = 1988, price = 1500,
 		desc = "Региональный лайнер на 48 мест. Неприхотлив, садится почти куда угодно." },
-	{ key = "707", cap = 80, cat = "УЗКОФЮЗЕЛЯЖНЫЙ ЛАЙНЕР", top = 1000, eng = "4 × JT3D", year = 1957, price = 2000,
+	{ key = "707", cap = 80, cat = "УЗКОФЮЗЕЛЯЖНЫЙ ЛАЙНЕР", top = 1000, eng = "4 × JT3D", year = 1957, price = 4500,
 		desc = "Лайнер, открывший эпоху реактивных путешествий. Тяжёлый, быстрый и требует длинной полосы." },
 	{ key = "flycrash", cap = 12, cat = "ЭКСПЕРИМЕНТАЛЬНЫЙ", top = 650, eng = "4 × турбовентиляторный", year = 2026, price = 0,
 		desc = "Испытательный борт FlyCrash. Построен, чтобы падать красиво." },
-	{ key = "challenger", cap = 10, cat = "БИЗНЕС-ДЖЕТ", top = 870, eng = "2 × CF34-3B", year = 2015, price = 300,
+	{ key = "challenger", cap = 10, cat = "БИЗНЕС-ДЖЕТ", top = 870, eng = "2 × CF34-3B", year = 2015, price = 2000,
 		desc = "Просторный бизнес-джет с Т-образным хвостом. Быстрый и послушный." },
-	{ key = "737", cap = 60, cat = "УЗКОФЮЗЕЛЯЖНЫЙ ЛАЙНЕР", top = 840, eng = "2 × CFM56", year = 1967, price = 1250,
+	{ key = "737", cap = 60, cat = "УЗКОФЮЗЕЛЯЖНЫЙ ЛАЙНЕР", top = 840, eng = "2 × CFM56", year = 1967, price = 4000,
 		desc = "Самый продаваемый лайнер в истории. Рабочая лошадка коротких рейсов." },
-	{ key = "747", cap = 120, cat = "ДЖАМБО-ДЖЕТ", top = 920, eng = "4 × PW4056", year = 1969, price = 4000,
+	{ key = "747", cap = 120, cat = "ДЖАМБО-ДЖЕТ", top = 920, eng = "4 × PW4056", year = 1969, price = 6000,
 		desc = "Королева неба с горбом второй палубы. Огромный, тяжёлый, величественный." },
-	{ key = "embraer", cap = 6, cat = "БИЗНЕС-ДЖЕТ", top = 722, eng = "2 × PW617F", year = 2007, price = 400,
+	{ key = "embraer", cap = 6, cat = "БИЗНЕС-ДЖЕТ", top = 722, eng = "2 × PW617F", year = 2007, price = 1500,
 		desc = "Лёгкий бизнес-джет: быстрый, послушный, но всего на шесть пассажиров." },
-	{ key = "ac-130", cap = 40, cat = "ВОЕННЫЙ ТРАНСПОРТНИК", top = 480, eng = "4 × T56", year = 1990, price = 0,
+	{ key = "ac-130", cap = 40, cat = "ВОЕННЫЙ ТРАНСПОРТНИК", top = 480, eng = "4 × T56", year = 1990, price = 3000,
 		desc = "Тяжёлый четырёхмоторный транспортник. Медленный, но берёт много людей и садится куда угодно." },
 	{ key = "jh-7", cap = 2, cat = "ИСТРЕБИТЕЛЬ-БОМБАРДИРОВЩИК", top = 800, eng = "2 × WS-9", year = 1988, price = 0, -- было 1400: ребёнку не управиться
 		desc = "Истребитель: пулемёт, бомбы и атомка. Почти без мест.", armed = true },
@@ -110,11 +110,11 @@ local META = {
 		desc = "Простой лайнер на 18 мест — хороший шаг после маленьких самолётов." },
 	{ key = "тарый", cap = 1, cat = "КЛАССИКА ROBLOX", top = 260, eng = "1 × винт", year = 2009, price = 0,
 		desc = "Самолётик из старого Roblox. Для ностальгии." },
-	{ key = "225", cap = 200, cat = "ТЯЖЁЛЫЙ ГРУЗОВОЙ", top = 850, eng = "6 × Д-18Т", year = 1988, price = 0,
+	{ key = "225", cap = 200, cat = "ТЯЖЁЛЫЙ ГРУЗОВОЙ", top = 850, eng = "6 × Д-18Т", year = 1988, price = 9000,
 		desc = "Самый большой самолёт из когда-либо построенных. Разгоняется долго, падает эпично." },
-	{ key = "b738", cap = 160, cat = "ПАССАЖИРСКИЙ ЛАЙНЕР", top = 840, eng = "2 × CFM56", year = 1997, price = 1200,
+	{ key = "b738", cap = 160, cat = "ПАССАЖИРСКИЙ ЛАЙНЕР", top = 840, eng = "2 × CFM56", year = 1997, price = 4000,
 		desc = "Boeing 737-800 в зелёной ливрее S7. Быстрый и вместительный." },
-	{ key = "a380", cap = 500, cat = "ДВУХПАЛУБНЫЙ ГИГАНТ", top = 900, eng = "4 × Trent 900", year = 2005, price = 3000,
+	{ key = "a380", cap = 500, cat = "ДВУХПАЛУБНЫЙ ГИГАНТ", top = 900, eng = "4 × Trent 900", year = 2005, price = 8000,
 		desc = "Airbus A380 — самый большой пассажирский самолёт. Эвакуирует всех разом." },
 	{ key = "jesko", cap = 1, cat = "АВТОМОБИЛЬ", top = 420, eng = "1 × V8 twin-turbo", year = 2021, price = 0,
 		desc = "Koenigsegg Jesko. Давит зомби на полном ходу. Один водитель.", car = true },
@@ -1954,6 +1954,25 @@ do
 		m:SetAttribute("FCHasLights", beaconN > 0 or hasWord(POLICE) or hasWord(EMERG))
 		m:SetAttribute("FCClass", 1)
 		local tank = m:GetAttribute("FCTank") == true
+		-- цена в гараже: две простые машины бесплатно, остальное — за заработанное или угнать
+		local carPrice = 400
+		if string.find(lnCar, "lacetti", 1, true) or string.find(lnCar, "vaz", 1, true) or string.find(lnCar, "2107", 1, true) then
+			carPrice = 0
+		elseif string.find(lnCar, "jesko", 1, true) or string.find(lnCar, "koenig", 1, true) then
+			carPrice = 5000
+		elseif string.find(lnCar, "btr", 1, true) then
+			carPrice = 4000
+		elseif tank then
+			carPrice = 6000
+		elseif hasWord(SPORT) then
+			carPrice = 2500
+		elseif hasWord(POLICE) then
+			carPrice = 1200
+		elseif hasWord(EMERG) then
+			carPrice = 1000
+		elseif hasWord(SLOW) then
+			carPrice = 700
+		end
 		local routeBus = (string.find(lnCar, "sprinter", 1, true) or string.find(lnCar, "маршрут", 1, true)
 			or string.find(lnCar, "газел", 1, true) or (string.find(lnCar, "bus", 1, true) and not string.find(lnCar, "airbus", 1, true)))
 			and not hasWord(POLICE)
@@ -1974,7 +1993,7 @@ do
 		m:SetAttribute("FCTopSpeed", topSpeed)
 		m:SetAttribute("FCEngines", "1 × V8 twin-turbo")
 		m:SetAttribute("FCFirstFlight", 2021)
-		m:SetAttribute("FCPrice", 0)
+		m:SetAttribute("FCPrice", carPrice)
 		m:SetAttribute("FCCapacity", 1)
 		m:SetAttribute("FCCar", true)
 		m:SetAttribute("FCArmed", false)
@@ -1994,7 +2013,6 @@ do
 			if routeBus then cap = math.max(cap, 10) end
 			if taxiCab then cap = math.clamp(math.max(cap, 3), 3, 4) end
 			m:SetAttribute("FCCapacity", cap)
-			m:SetAttribute("FCPrice", 0)
 		end
 		-- в каждой машине минимум два места: если пассажирского нет, ставим рядом с водителем
 		do
@@ -2432,7 +2450,7 @@ do
 					m:SetAttribute("FCCategory", "ВЕРТОЛЁТ")
 					m:SetAttribute("FCDescription", "Вертолёт: из ангара аэропорта или с военной базы.")
 					m:SetAttribute("FCTopSpeed", 180)
-					m:SetAttribute("FCPrice", 0)
+					m:SetAttribute("FCPrice", 2500)
 					m:SetAttribute("FCClass", 1)
 					m:SetAttribute("FCCar", false)
 					m:SetAttribute("FCBaseOnly", nil)
@@ -4247,7 +4265,13 @@ local function takeVehicle(p, planeName, cf, livery)
 		return false
 	end
 	spawnFlight(p, planeName, Shared.LIVERIES[livery] and livery or 1, cf)
-	return flights[p] ~= nil
+	local f = flights[p]
+	if f and f.isCar then -- угнал: можно сдать барыге или оставить себе
+		f.stolen = true
+		f.plane:SetAttribute("Stolen", true)
+		msg(f, "Угнал! Вези к барыге в гараж у въезда на аэродром — или просто катайся.")
+	end
+	return f ~= nil
 end
 
 ---------------------------------------------------------------- СЕТЕВЫЕ СОБЫТИЯ
@@ -4264,7 +4288,9 @@ local function flightOfPlayer(p)
 end
 
 HangarEvent.OnServerEvent:Connect(function(p, action, name, livery)
-	if action == "buy" then
+	if action == "deal" then
+		if CAR.deal then CAR.deal(p, name) end
+	elseif action == "buy" then
 		if typeof(name) ~= "string" or not hangarStore:FindFirstChild(name) then return end
 		local d = pdata[p]
 		local m = moneyValue(p)
@@ -5423,6 +5449,7 @@ local function carDent(f, point, strength)
 	local now = os.clock()
 	if now - (f.lastDent or 0) < 0.35 or not f.plane.Parent then return end
 	f.lastDent = now
+	f.bumps = (f.bumps or 0) + 1 -- мятую барыга берёт дешевле
 	DentEvent:FireAllClients(f.plane, f.plane:GetPivot():PointToObjectSpace(point), math.clamp(strength / 25, 0.25, 1.5))
 end
 
@@ -6348,6 +6375,178 @@ local function smashTrees()
 			end
 		end
 	end
+end
+
+---------------------------------------------------------------- ГАРАЖ БАРЫГИ: сюда сдают угнанные машины
+do
+	local pad -- площадка перед воротами
+	local function offer(f)
+		local full = priceOf(f.name)
+		local state = math.clamp((f.hull or 100) / 100 - 0.07 * (f.bumps or 0), 0.3, 1)
+		local sell = math.floor(math.clamp(full * 0.25, 60, 800) * state / 5 + 0.5) * 5
+		local keep = math.max(100, math.floor(full * 0.4 / 10 + 0.5) * 10)
+		local d = pdata[f.owner]
+		if d and d.owned[f.name] then keep = 0 end -- такая уже есть
+		return sell, keep
+	end
+	local function atDealer(f)
+		if not pad or not f.isCar or f.state.crashed or math.abs(f.state.fwd or 0) > 3 then return false end
+		local o = pad.CFrame:PointToObjectSpace(f.plane:GetPivot().Position)
+		return math.abs(o.X) < pad.Size.X / 2 + 3 and math.abs(o.Z) < pad.Size.Z / 2 + 3 and math.abs(o.Y) < 14
+	end
+
+	CAR.deal = function(p, what)
+		local f = flights[p]
+		if not f or not f.stolen or f.dealt or getPilot(f) ~= p or not atDealer(f) then return end
+		local sell, keep = offer(f)
+		if what == "sell" then
+			f.dealt = true
+			p:SetAttribute("FCDeal", nil)
+			addMoney(p, sell, "Сдал барыге: " .. f.name)
+			for _, s in ipairs(f.seats) do
+				if s.Occupant then s.Occupant.Sit = false end
+			end
+			task.delay(0.5, function()
+				if flights[p] == f then destroyFlight(p) end
+			end)
+			task.spawn(savePlayer, p)
+		elseif what == "keep" and keep > 0 then
+			local m, d = moneyValue(p), pdata[p]
+			if not m or not d then return end
+			if m.Value < keep then
+				HangarEvent:FireClient(p, "toast", "Не хватает: новые номера стоят $" .. keep)
+				return
+			end
+			m.Value -= keep
+			d.owned[f.name] = true
+			publishOwned(p)
+			f.stolen = false
+			f.plane:SetAttribute("Stolen", nil)
+			p:SetAttribute("FCDeal", nil)
+			HangarEvent:FireClient(p, "toast", f.name .. " теперь твоя: АНГАР → АВТО")
+			task.spawn(savePlayer, p)
+		end
+	end
+
+	local function build()
+		local old = workspace:FindFirstChild("DealerGarage")
+		if old then old:Destroy() end
+		-- место: ровная земля у въезда на аэродром, где ничего не стоит
+		local over = OverlapParams.new()
+		over.FilterType = Enum.RaycastFilterType.Exclude
+		over.FilterDescendantsInstances = { workspace.Terrain, flightsFolder }
+		local ground = RaycastParams.new()
+		ground.FilterType = Enum.RaycastFilterType.Include
+		ground.FilterDescendantsInstances = { workspace.Terrain }
+		local at
+		for _, z in ipairs({ 490, 560, 640, 720, 800, 180, 100, 20, -60, -140, -560, -640 }) do
+			local hit = workspace:Raycast(Vector3.new(-575, 200, z), Vector3.new(0, -300, 0), ground)
+			local y = hit and hit.Position.Y or 1
+			if #workspace:GetPartBoundsInBox(CFrame.new(-580, y + 12, z), Vector3.new(96, 18, 56), over) == 0 then
+				at = Vector3.new(-560, y, z)
+				break
+			end
+		end
+		if not at then
+			warn("FlyCrash: гаражу барыги не нашлось места")
+			return
+		end
+		local box = Instance.new("Model")
+		box.Name = "DealerGarage"
+		local CONC, RUST = Color3.fromRGB(120, 118, 112), Color3.fromRGB(128, 78, 52)
+		local base = CFrame.new(at) * CFrame.Angles(0, math.rad(90), 0) -- перёд (−Z) смотрит на трассу, на запад
+		local function part(name, size, cf, color, mat, ghost)
+			local q = Instance.new("Part")
+			q.Name, q.Size, q.CFrame, q.Color = name, size, base * cf, color
+			q.Material = mat or Enum.Material.Concrete
+			q.Anchored = true
+			if ghost then q.CanCollide, q.CanQuery, q.CanTouch = false, false, false end
+			q.Parent = box
+			return q
+		end
+		part("Floor", Vector3.new(44, 0.6, 34), CFrame.new(0, 0.1, 0), CONC)
+		part("Back", Vector3.new(44, 16, 1), CFrame.new(0, 8, 16.5), RUST, Enum.Material.CorrodedMetal)
+		for _, s in ipairs({ -1, 1 }) do
+			part("Side", Vector3.new(1, 16, 34), CFrame.new(s * 21.5, 8, 0), RUST, Enum.Material.CorrodedMetal)
+		end
+		part("Roof", Vector3.new(47, 1, 37), CFrame.new(0, 16.5, 0), Color3.fromRGB(70, 72, 76), Enum.Material.Metal)
+		local sign = part("Sign", Vector3.new(34, 5, 0.6), CFrame.new(0, 19.5, -17.6), Color3.fromRGB(25, 25, 28), Enum.Material.SmoothPlastic)
+		local sg = Instance.new("SurfaceGui")
+		sg.Face = Enum.NormalId.Front
+		sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		sg.PixelsPerStud = 20
+		sg.Parent = sign
+		local st = Instance.new("TextLabel")
+		st.Size, st.BackgroundTransparency, st.TextScaled = UDim2.fromScale(1, 1), 1, true
+		st.Font, st.TextColor3, st.Text = Enum.Font.GothamBlack, Color3.fromRGB(255, 210, 60), "ГАРАЖ · СКУПКА АВТО"
+		st.Parent = sg
+		-- внутри: верстак, шины, бочки
+		part("Bench", Vector3.new(14, 3, 3), CFrame.new(-11, 1.9, 13), Color3.fromRGB(110, 80, 50), Enum.Material.Wood)
+		for i = 0, 3 do
+			part("Tyre", Vector3.new(1.1, 3.4, 3.4), CFrame.new(16, 1 + i * 1.1, 12) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(28, 28, 30), Enum.Material.SmoothPlastic)
+				.Shape = Enum.PartType.Cylinder
+		end
+		for i = 0, 1 do
+			part("Barrel", Vector3.new(4, 2.8, 2.8), CFrame.new(11 + i * 3.2, 2.4, 13) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(40, 90, 150), Enum.Material.Metal)
+				.Shape = Enum.PartType.Cylinder
+		end
+		local lampP = part("Lamp", Vector3.new(6, 0.4, 2), CFrame.new(0, 15.6, -4), Color3.fromRGB(255, 240, 200), Enum.Material.Neon, true)
+		local light = Instance.new("PointLight")
+		light.Range, light.Brightness, light.Color = 40, 1.4, Color3.fromRGB(255, 225, 170)
+		light.Parent = lampP
+		-- площадка, на которой надо остановиться
+		pad = part("DealerPad", Vector3.new(26, 0.12, 30), CFrame.new(0, 0.5, -33), Color3.fromRGB(255, 200, 40), Enum.Material.Neon, true)
+		pad.Transparency = 0.55
+		part("PadSlab", Vector3.new(30, 0.6, 34), CFrame.new(0, 0.1, -33), Color3.fromRGB(60, 62, 66), Enum.Material.Asphalt)
+		-- сам барыга: кепка, тёмные очки, жилетка
+		local skin, vest = Color3.fromRGB(234, 190, 150), Color3.fromRGB(60, 70, 50)
+		local who = CFrame.new(16.5, 0.4, -19) * CFrame.Angles(0, math.rad(25), 0)
+		for _, s in ipairs({ -1, 1 }) do
+			part("Leg", Vector3.new(1, 2, 1), who * CFrame.new(s * 0.5, 1, 0), Color3.fromRGB(40, 44, 60), Enum.Material.SmoothPlastic)
+			part("Arm", Vector3.new(1, 2, 1), who * CFrame.new(s * 1.5, 3, 0), skin, Enum.Material.SmoothPlastic)
+		end
+		part("Torso", Vector3.new(2, 2, 1), who * CFrame.new(0, 3, 0), vest, Enum.Material.Fabric)
+		local headP = part("Head", Vector3.new(1.25, 1.25, 1.25), who * CFrame.new(0, 4.65, 0), skin, Enum.Material.SmoothPlastic)
+		part("Glasses", Vector3.new(1.3, 0.32, 0.2), who * CFrame.new(0, 4.8, -0.62), Color3.fromRGB(15, 15, 18), Enum.Material.SmoothPlastic)
+		part("Cap", Vector3.new(1.4, 0.45, 1.4), who * CFrame.new(0, 5.4, 0), Color3.fromRGB(150, 30, 30), Enum.Material.Fabric)
+		part("CapBrim", Vector3.new(1.3, 0.12, 0.8), who * CFrame.new(0, 5.22, -1), Color3.fromRGB(150, 30, 30), Enum.Material.Fabric)
+		local bb = Instance.new("BillboardGui")
+		bb.Size, bb.StudsOffset, bb.MaxDistance, bb.AlwaysOnTop = UDim2.fromOffset(240, 46), Vector3.new(0, 3, 0), 140, true
+		bb.Parent = headP
+		local tl = Instance.new("TextLabel")
+		tl.Size, tl.BackgroundTransparency, tl.TextWrapped = UDim2.fromScale(1, 1), 1, true
+		tl.Font, tl.TextSize, tl.TextColor3, tl.TextStrokeTransparency = Enum.Font.GothamBold, 15, Color3.fromRGB(255, 225, 120), 0.3
+		tl.Text = "Барыга: пригони тачку — не спрошу, откуда"
+		tl.Parent = bb
+		pcall(function() box.ModelStreamingMode = Enum.ModelStreamingMode.Persistent end) -- метка «БАРЫГА» видна издалека
+		box.Parent = workspace
+		print(("FlyCrash: гараж барыги — %.0f, %.0f"):format(at.X, at.Z))
+	end
+	task.spawn(function()
+		while not workspace:GetAttribute("MapDone") do task.wait(1) end
+		local ok, err = pcall(build)
+		if not ok then
+			warn("FlyCrash: гараж барыги: " .. tostring(err))
+			return
+		end
+		while true do
+			task.wait(0.3)
+			for _, p in ipairs(Players:GetPlayers()) do
+				local f = flights[p]
+				local text = nil
+				if f and atDealer(f) and getPilot(f) == p and not f.dealt then
+					if f.stolen then
+						local sell, keep = offer(f)
+						text = f.name .. "|" .. sell .. "|" .. keep
+					elseif os.clock() - (f.dealerSaid or -100) > 20 then
+						f.dealerSaid = os.clock()
+						HangarEvent:FireClient(p, "toast", "Барыга: твою не возьму. Угони — тогда поговорим")
+					end
+				end
+				if p:GetAttribute("FCDeal") ~= text then p:SetAttribute("FCDeal", text) end
+			end
+		end
+	end)
 end
 
 ---------------------------------------------------------------- ФОНАРИ И ЗАБОР АЭРОДРОМА: падают от удара любой техники

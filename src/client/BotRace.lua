@@ -85,13 +85,15 @@ local function listView()
 	local h = c and c:FindFirstChildOfClass("Humanoid")
 	local cam = workspace.CurrentCamera
 	local onFoot = h ~= nil and h.SeatPart == nil and cam ~= nil and cam.CameraType ~= Enum.CameraType.Scriptable
-	local auto = player:GetAttribute("FCInLobby") == true or onFoot
+	local menu = player:GetAttribute("FCInLobby") == true or player:GetAttribute("FCMenuOpen") == true
+	bar.Visible = menu -- место в гонке, враги, рация и список — в лобби и по кнопке «ЕЩЁ»
+	local auto = player:GetAttribute("FCInLobby") == true or (onFoot and menu)
 	if auto ~= autoWas then
 		autoWas, forced = auto, nil
 	end
 	local on = auto
 	if forced ~= nil then on = forced end
-	panel.Visible = on and not (touch and punchShown) and player:GetAttribute("FCChatOpen") ~= true
+	panel.Visible = on and menu and not (touch and punchShown) and player:GetAttribute("FCChatOpen") ~= true
 end
 bar.Activated:Connect(function()
 	forced = not panel.Visible
@@ -125,6 +127,7 @@ notice.Font, notice.TextSize, notice.TextColor3 = Enum.Font.GothamBlack, 18, TEX
 notice.Visible = false
 notice.Parent = zGui
 local function paintZombieBtn()
+	zBtn.Visible = player:GetAttribute("FCInLobby") == true or player:GetAttribute("FCMenuOpen") == true
 	local m = MODE[Net:GetAttribute("EnemyMode") or "zombies"] or MODE.zombies
 	local stroke = zBtn:FindFirstChildOfClass("UIStroke")
 	if stroke then stroke.Color = m[2] end
@@ -149,6 +152,7 @@ Net:GetAttributeChangedSignal("EnemyMode"):Connect(function()
 	task.delay(3, function() if mine == noticeN then notice.Visible = false end end)
 end)
 player:GetAttributeChangedSignal("FCInLobby"):Connect(paintZombieBtn)
+player:GetAttributeChangedSignal("FCMenuOpen"):Connect(paintZombieBtn)
 UserInputService.LastInputTypeChanged:Connect(paintZombieBtn)
 local function nextEnemy()
 	if not ZombieMode then return end
@@ -465,6 +469,14 @@ task.spawn(function()
 	menu.BackgroundTransparency = 0.05
 	menu.Visible = false
 	menu.Parent = radio
+	local function showRadio()
+		local on = player:GetAttribute("FCInLobby") == true or player:GetAttribute("FCMenuOpen") == true
+		open.Visible = on
+		if not on then menu.Visible = false end
+	end
+	player:GetAttributeChangedSignal("FCInLobby"):Connect(showRadio)
+	player:GetAttributeChangedSignal("FCMenuOpen"):Connect(showRadio)
+	showRadio()
 
 	local log = Instance.new("Frame")
 	log.BackgroundTransparency = 1

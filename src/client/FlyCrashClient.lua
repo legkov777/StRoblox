@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v161"
+	vl.Text = "v162"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -384,6 +384,8 @@ task.spawn(function()
 		local own = flightsFolder:FindFirstChild(player.Name)
 		local pax = own and own:GetAttribute("Passengers") or 0
 		local toSafe = pax > 0
+		local dealer = own and own:GetAttribute("Stolen") == true and workspace:FindFirstChild("DealerGarage")
+		dealer = dealer and dealer:FindFirstChild("DealerPad")
 		local ca = workspace:FindFirstChild("CityAirport")
 		local city = ca and ca:FindFirstChild("CityTerminal")
 		local from = own and own:GetAttribute("PickupZone")
@@ -399,6 +401,11 @@ task.spawn(function()
 			end
 		elseif city and (city.Position - camPos).Magnitude < (home.Position - camPos).Magnitude then
 			target = city
+		end
+		if dealer then
+			target, name, toSafe = dealer, "БАРЫГА", false
+		elseif not own or (own:GetAttribute("FCCar") == true and not toSafe) then
+			hide = true -- пешком и просто в машине метки не нужны
 		end
 		local col = toSafe and SAFE_COL or HOME_COL
 		local km = (camera.CFrame.Position - target.Position).Magnitude * Shared.REAL_M / 1000 * 3
@@ -743,6 +750,40 @@ topBtn.MouseButton1Click:Connect(function()
 	layoutFlightPanels()
 end)
 
+---------------------------------------------------------------- «ЕЩЁ»: всё редкое спрятано за одной кнопкой
+-- ХАОС, ТОП, музыка, пауза, враги, рация и список игроков видны, только пока она нажата (атрибут FCMenuOpen).
+Wg.menuOpen = function() return player:GetAttribute("FCMenuOpen") == true end
+Wg.moreBtn = make("TextButton", {
+	Text = "ЕЩЁ", Size = UDim2.new(0, 110, 0, 44), Position = UDim2.new(1, -130, 0, 44),
+	BackgroundColor3 = C.panel, TextColor3 = C.white, Font = Enum.Font.GothamBold, TextSize = 15, ZIndex = 80,
+}, gui)
+corner(Wg.moreBtn, 10)
+stroke(Wg.moreBtn, C.line, 2)
+Wg.flipMenu = function() player:SetAttribute("FCMenuOpen", not Wg.menuOpen()) end
+Wg.moreBtn.MouseButton1Click:Connect(function() Wg.flipMenu() end)
+Wg.msgAt, Wg.keysUntil, Wg.keysSeen = -100, 0, {}
+player:GetAttributeChangedSignal("FCMessageT"):Connect(function() Wg.msgAt = os.clock() end)
+Wg.tidy = function()
+	local open = Wg.menuOpen()
+	local row = open and not hangarOpen
+	topBtn.Visible, musicBtn.Visible, pauseBtn.Visible, toggle.Visible = row, row, row, row
+	Wg.moreBtn.Visible = not hangarOpen and player:GetAttribute("FCInLobby") ~= true
+	local padNow = string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad" and not Wg.everRideNow
+	Wg.moreBtn.Text = (open and "СКРЫТЬ" or "ЕЩЁ") .. (padNow and "  ▼" or "") -- ▼ крестовина вниз (пешком)
+	if not open then
+		topPanel.Visible = false
+		if Wg.chaosPanel then Wg.chaosPanel.Visible = false end
+	end
+	msgBox.Visible = open or os.clock() - Wg.msgAt < 7 -- сообщение повисело 7 секунд и ушло
+end
+task.spawn(function()
+	while true do
+		Wg.tidy()
+		task.wait(0.15)
+	end
+end)
+player:GetAttributeChangedSignal("FCMenuOpen"):Connect(function() Wg.tidy() end)
+
 ---------------------------------------------------------------- ПУЛЬТ ХАОСА
 local panel = make("ScrollingFrame", {
 	Name = "ChaosPanel",
@@ -755,6 +796,7 @@ corner(panel)
 make("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10), PaddingTop = UDim.new(0, 10), PaddingBottom = UDim.new(0, 10) }, panel)
 make("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, panel)
 toggle.MouseButton1Click:Connect(function() panel.Visible = not panel.Visible end)
+Wg.chaosPanel = panel
 
 local order = 0
 local function nextOrder() order += 1 return order end
@@ -908,7 +950,9 @@ local function bindDrag(root, handle)
 	end)
 end
 
--- пешком: карточка «вызвать самолёт»
+-- пешком: карточка «вызвать самолёт». Нужна, пока игрок ещё ни на чём не ездил, после крушения и в «ЕЩЁ»;
+-- в остальное время хватает кнопки АНГАР сверху.
+Wg.cardOn = function() return needHangarBtn or not Wg.everRode or Wg.menuOpen() end
 Wg.callCard = make("Frame", {
 	Size = UDim2.new(0, 340, 0, 120), AnchorPoint = Vector2.new(0.5, 1),
 	Position = UDim2.new(0.5, 0, 1, -30), BackgroundColor3 = C.panel, BackgroundTransparency = 0.05,
@@ -1234,7 +1278,7 @@ local function applyControlMode(mode)
 	if mode == "foot" then
 		Wg.leftPad.Visible = false
 		Wg.rightPad.Visible = false
-		Wg.callCard.Visible = true
+		Wg.callCard.Visible = Wg.cardOn()
 		hud.Visible = false
 	elseif isPlane then
 		Wg.callCard.Visible = false
@@ -1474,7 +1518,7 @@ UserInputService.InputBegan:Connect(function(io, processed)
 		end
 	elseif io.KeyCode == Enum.KeyCode.DPadDown then
 		local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-		if hum and hum.SeatPart then HangarEvent:FireServer("weapon", "bomb") end
+		if hum and hum.SeatPart then HangarEvent:FireServer("weapon", "bomb") else Wg.flipMenu() end
 	elseif io.KeyCode == Enum.KeyCode.M or io.KeyCode == Enum.KeyCode.ButtonR3 then
 		if Wg.cycleMusic then Wg.cycleMusic() end
 	elseif io.KeyCode == Enum.KeyCode.P then
@@ -1621,7 +1665,8 @@ local function layoutPilotUI()
 		menuBtn.TextSize = 16
 		menuBtn.Text = "АНГАР"
 		toggle.Size = UDim2.new(0, 80, 0, 40)
-		toggle.Position = UDim2.new(1, -110, 0, 40)
+		toggle.Position = UDim2.new(1, -110, 0, 86)
+		Wg.moreBtn.Size, Wg.moreBtn.Position, Wg.moreBtn.TextSize = UDim2.new(0, 80, 0, 40), UDim2.new(1, -110, 0, 40), 14
 		toggle.TextSize = 14
 		topBtn.Position = UDim2.new(1, -320, 0, 40)
 	else
@@ -1633,7 +1678,8 @@ local function layoutPilotUI()
 		menuBtn.TextSize = 18
 		menuBtn.Text = "АНГАР"
 		toggle.Size = UDim2.new(0, 110, 0, 44)
-		toggle.Position = UDim2.new(1, -130, 0, 44)
+		toggle.Position = UDim2.new(1, -752, 0, 44)
+		Wg.moreBtn.Size, Wg.moreBtn.Position, Wg.moreBtn.TextSize = UDim2.new(0, 110, 0, 44), UDim2.new(1, -130, 0, 44), 15
 		toggle.TextSize = 15
 	end
 	if refreshHangarGate then refreshHangarGate() end
@@ -2114,7 +2160,7 @@ refreshHangarGate = function()
 		Wg.callCard.AnchorPoint = Vector2.new(0, 1)
 		Wg.callCard.Position = UDim2.new(0, 20, 1, -220)
 	end
-	Wg.callCard.Visible = (uiMode == "foot")
+	Wg.callCard.Visible = (uiMode == "foot") and Wg.cardOn()
 	if needHangarBtn then
 		Wg.callBtn.Text = "✈  В АНГАР"
 	else
@@ -2251,6 +2297,66 @@ HangarEvent.OnClientEvent:Connect(function(action, text, extra)
 		refreshHangarGate()
 	end
 end)
+
+---------------------------------------------------------------- БАРЫГА: продать угнанную или оставить себе
+do
+	local CAS = game:GetService("ContextActionService")
+	local box = make("Frame", {
+		Size = UDim2.fromOffset(460, 150), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 150),
+		BackgroundColor3 = C.bg, BackgroundTransparency = 0.05, Visible = false, ZIndex = 62,
+	}, gui)
+	corner(box, 12)
+	stroke(box, C.yellow, 3)
+	local title = label(box, {
+		Position = UDim2.new(0, 16, 0, 10), Size = UDim2.new(1, -32, 0, 44), Font = Enum.Font.GothamBold, TextSize = 17,
+		TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 63,
+	})
+	local function button(x, color)
+		local q = make("TextButton", {
+			Size = UDim2.fromOffset(208, 72), Position = UDim2.new(0, x, 0, 64), BackgroundColor3 = color, TextColor3 = C.bg,
+			Font = Enum.Font.GothamBlack, TextSize = 18, TextWrapped = true, ZIndex = 63,
+		}, box)
+		corner(q, 10)
+		return q
+	end
+	local sellB, keepB = button(16, C.green), button(236, C.yellow)
+	local function send(what) HangarEvent:FireServer("deal", what) end
+	sellB.MouseButton1Click:Connect(function() send("sell") end)
+	keepB.MouseButton1Click:Connect(function() send("keep") end)
+	local bound = false
+	local function paint()
+		local f = string.split(player:GetAttribute("FCDeal") or "", "|")
+		local on = f[3] ~= nil
+		box.Visible = on
+		if on then
+			local pad = string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad"
+			local touch = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+			local k1, k2 = pad and "X  ·  " or (touch and "" or "1  ·  "), pad and "B  ·  " or (touch and "" or "2  ·  ")
+			title.Text = "Барыга: «" .. f[1] .. "»? Беру. Или перебью номера — будет твоя."
+			sellB.Text = k1 .. "ПРОДАТЬ\n+$" .. f[2]
+			keepB.Visible = f[3] ~= "0"
+			keepB.Text = k2 .. "ОСТАВИТЬ\n−$" .. f[3]
+			sellB.Size = UDim2.fromOffset(keepB.Visible and 208 or 428, 72)
+		end
+		if on ~= bound then
+			bound = on
+			if on then
+				CAS:BindActionAtPriority("FCDealSell", function(_, state)
+					if state == Enum.UserInputState.Begin then send("sell") end
+					return Enum.ContextActionResult.Sink
+				end, false, 7000, Enum.KeyCode.ButtonX, Enum.KeyCode.One)
+				CAS:BindActionAtPriority("FCDealKeep", function(_, state)
+					if state == Enum.UserInputState.Begin then send("keep") end
+					return Enum.ContextActionResult.Sink
+				end, false, 7000, Enum.KeyCode.ButtonB, Enum.KeyCode.Two)
+			else
+				CAS:UnbindAction("FCDealSell")
+				CAS:UnbindAction("FCDealKeep")
+			end
+		end
+	end
+	player:GetAttributeChangedSignal("FCDeal"):Connect(paint)
+end
 
 ---------------------------------------------------------------- ДЕНЬГИ: анимация
 local shownMoney = 0
@@ -3555,6 +3661,7 @@ RunService.RenderStepped:Connect(function(dt)
 		if Wg.setChaosCar then Wg.setChaosCar(carChaos) end
 	end
 	local seatedInPlane = seat ~= nil and seat:IsDescendantOf(flightsFolder) and pl ~= nil
+	Wg.everRideNow = seatedInPlane
 	-- кто сидит в самолёте, тому подсказки «Сесть пассажиром» не нужны
 	ProximityPromptService.Enabled = not seatedInPlane
 	if seatedInPlane then
@@ -3581,9 +3688,11 @@ RunService.RenderStepped:Connect(function(dt)
 		local carNow = pl:GetAttribute("FCCar") == true
 		if Wg.carHud ~= carNow then
 			Wg.carHud = carNow
-			for _, w in ipairs({ Wg.altL, Wg.thrL, Wg.pitchL, Wg.vsL, Wg.gearL, Wg.stateL }) do
+			for _, w in ipairs({ Wg.altL, Wg.thrL, Wg.gearL }) do
 				w.Parent.Visible = not carNow
 			end
+			-- тангаж, вертикальная скорость и состояние ребёнку не нужны: посадку ведёт своя табличка
+			for _, w in ipairs({ Wg.pitchL, Wg.vsL, Wg.stateL }) do w.Parent.Visible = false end
 			Wg.stallNeedL.Visible = not carNow
 			if carNow then
 				hud.Size = UDim2.fromOffset(280, 72)
@@ -3623,8 +3732,9 @@ RunService.RenderStepped:Connect(function(dt)
 		if not isPilot then Wg.thrL.Text = tostring(pl:GetAttribute("Throttle") or 0) .. "%" end
 		local pax, cap = pl:GetAttribute("Passengers") or 0, pl:GetAttribute("Capacity") or 0
 		local wasMission = mission.Visible
-		mission.Visible = true
-		if not wasMission then task.defer(layoutFlightPanels) end
+		local stolen = pl:GetAttribute("Stolen") == true
+		mission.Visible = not carNow or pax > 0 or stolen or pl:GetAttribute("TaxiChase") == true
+		if mission.Visible ~= wasMission then task.defer(layoutFlightPanels) end
 		Wg.paxL.Text = ("%d / %d пассажиров"):format(pax, cap)
 		Wg.paxL.TextColor3 = pax >= cap and C.green or C.text
 		local safe = workspace:FindFirstChild("SafeZone", true)
@@ -3638,8 +3748,12 @@ RunService.RenderStepped:Connect(function(dt)
 				Wg.goalL.Text = "В салоне преступник. Полиция сзади — не стой, пока не оторвёшься, или ссади его на остановке."
 			elseif pax > 0 then
 				Wg.goalL.Text = where ~= "" and ("Вези на остановку «" .. where .. "» и остановись.") or "Вези пассажиров до их остановки и остановись."
+			elseif stolen then
+				Wg.paxL.Text = "УГНАНА"
+				Wg.paxL.TextColor3 = C.yellow
+				Wg.goalL.Text = "Вези к барыге: жёлтая площадка у гаража. Целую берёт дороже."
 			else
-				Wg.goalL.Text = "Катайся по городу и дави зомби — за них платят."
+				Wg.goalL.Text = ""
 			end
 		elseif dist < 900 then
 			Wg.goalL.Text = pax > 0 and "Ты в убежище! Сядь и остановись — пассажиры выйдут и заплатят." or "Ты в убежище. Лети обратно в аэропорт за новыми пассажирами."
@@ -3679,6 +3793,7 @@ RunService.RenderStepped:Connect(function(dt)
 					baseTxt = ("  ·  база %d/%d"):format(gN, gMax)
 				end
 			end
+			Wg.zombL.Visible = Wg.menuOpen()
 			Wg.zombL.Text = Wg.foe(("Зомби убито: %d  ·  на карте: %d%s"):format(zk and zk.Value or 0, zl and #zl:GetChildren() or 0, baseTxt))
 		end
 		local hull = pl:GetAttribute("Hull") or 100
@@ -3700,8 +3815,7 @@ RunService.RenderStepped:Connect(function(dt)
 				Wg.distL.Text = ("В салоне: %d"):format(pax)
 				Wg.distL.TextColor3 = C.yellow
 			else
-				Wg.distL.Text = "СВОБОДЕН"
-				Wg.distL.TextColor3 = C.text
+				Wg.distL.Text = ""
 			end
 		elseif pax > 0 then
 			Wg.distL.Text = ("До убежища: %.1f км"):format(km)
@@ -3818,7 +3932,15 @@ RunService.RenderStepped:Connect(function(dt)
 	elseif Wg.nitroBtn then
 		Wg.nitroBtn.Visible = false
 	end
-	controls.Visible = not isTouch()
+	do -- подсказка по кнопкам: первые 12 секунд в каждом виде техники, потом только через «ЕЩЁ»
+		local kind = tankNow and "tank" or (driving and "car" or (pl:GetAttribute("FCHeli") == true and "heli" or "plane"))
+		if not Wg.keysSeen[kind] then
+			Wg.keysSeen[kind] = true
+			Wg.keysUntil = os.clock() + 12
+		end
+		Wg.everRode = true
+	end
+	controls.Visible = not isTouch() and (Wg.menuOpen() or os.clock() < Wg.keysUntil)
 	if not hangarOpen then
 		menuBtn.Visible = true
 	end
