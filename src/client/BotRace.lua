@@ -91,7 +91,7 @@ local function listView()
 	end
 	local on = auto
 	if forced ~= nil then on = forced end
-	panel.Visible = on and not (touch and punchShown)
+	panel.Visible = on and not (touch and punchShown) and player:GetAttribute("FCChatOpen") ~= true
 end
 bar.Activated:Connect(function()
 	forced = not panel.Visible
@@ -208,6 +208,9 @@ task.spawn(function()
 	if not punchEvent then return end
 	local btn = box("TextButton", UDim2.fromOffset(96, 96), UDim2.new(1, -24, 0.5, 0))
 	btn.AnchorPoint = Vector2.new(1, 0.5)
+	if not touch then -- на большом экране — внизу, рядом с кнопкой ангара: справа чат
+		btn.AnchorPoint, btn.Position = Vector2.new(0, 1), UDim2.new(0.5, 190, 1, -40)
+	end
 	btn.Font, btn.TextSize, btn.TextColor3 = Enum.Font.GothamBlack, 20, Color3.new(1, 1, 1)
 	btn.BackgroundColor3, btn.BackgroundTransparency = RED, 0.1
 	btn.Text = "УДАР"
@@ -366,23 +369,93 @@ task.spawn(function()
 
 	local log = Instance.new("Frame")
 	log.BackgroundTransparency = 1
-	log.AnchorPoint, log.Position, log.Size = Vector2.new(0.5, 0), UDim2.new(0.5, 0, 0, 96), UDim2.new(0.5, 0, 0, 100)
+	log.AnchorPoint, log.Position, log.Size = Vector2.new(1, 0), UDim2.new(1, -12, 0, 96), UDim2.fromOffset(380, 130)
 	log.Parent = radio
 	local stack = Instance.new("UIListLayout")
-	stack.SortOrder, stack.HorizontalAlignment = Enum.SortOrder.LayoutOrder, Enum.HorizontalAlignment.Center
+	stack.SortOrder, stack.HorizontalAlignment = Enum.SortOrder.LayoutOrder, Enum.HorizontalAlignment.Right
 	stack.Padding = UDim.new(0, 3)
 	stack.Parent = log
 
-	-- на большом экране сверху слева деньги и табличка «Система»: окно чата — ниже, посередине
-	if not touch then
-		local window = TextChatService:FindFirstChildOfClass("ChatWindowConfiguration")
-		if window then
-			pcall(function()
-				window.VerticalAlignment = Enum.VerticalAlignment.Center
-				window.HeightScale = 0.8
-			end)
+	-- Окно чата Roblox обычно свёрнуто: последние реплики показывает лента справа, она сама обходит панели.
+	-- Открыл чат — окно встаёт справа, карта и список игроков на это время уходят.
+	local StarterGui = game:GetService("StarterGui")
+	local window = TextChatService:FindFirstChildOfClass("ChatWindowConfiguration")
+	local inputBar = TextChatService:FindFirstChildOfClass("ChatInputBarConfiguration")
+	if window then
+		pcall(function()
+			window.HorizontalAlignment = Enum.HorizontalAlignment.Right
+			window.VerticalAlignment = Enum.VerticalAlignment.Center
+			window.HeightScale = 0.8
+		end)
+	end
+	local openSince = 0
+	local function chatOpen()
+		local ok, yes = pcall(function() return StarterGui:GetCore("ChatActive") end)
+		return ok and yes == true
+	end
+	local function closeChat() return (pcall(function() StarterGui:SetCore("ChatActive", false) end)) end
+	task.spawn(function()
+		for _ = 1, 20 do
+			if closeChat() then break end
+			task.wait(0.5)
+		end
+		while true do
+			task.wait(0.25)
+			local on = chatOpen()
+			if on ~= (player:GetAttribute("FCChatOpen") == true) then
+				player:SetAttribute("FCChatOpen", on)
+				openSince = os.clock()
+			end
+			if on then
+				local ok, typing = pcall(function() return inputBar ~= nil and inputBar.IsFocused end)
+				if ok and typing then openSince = os.clock() end
+				if os.clock() - openSince > 25 then closeChat() end -- забыли закрыть — сворачиваем сами
+			end
+			log.Visible = not on
+		end
+	end)
+
+	-- лента: справа, ниже всех открытых справа панелей; не помещается — встаёт левее них
+	local function shownFrame(g)
+		while g and g:IsA("GuiObject") do
+			if not g.Visible then return false end
+			g = g.Parent
+		end
+		return g ~= nil and g:IsA("ScreenGui") and g.Enabled
+	end
+	local function placeLog()
+		local cam = workspace.CurrentCamera
+		if not cam then return end
+		local size = cam.ViewportSize
+		local main = player.PlayerGui:FindFirstChild("FlyCrashUI")
+		local boxes = {}
+		for _, name in ipairs({ "Mission", "TopPanel", "ChaosPanel", "NavMap" }) do
+			local g = main and main:FindFirstChild(name, true)
+			if g and shownFrame(g) then table.insert(boxes, g) end
+		end
+		if shownFrame(panel) then table.insert(boxes, panel) end
+		table.sort(boxes, function(a, b) return a.AbsolutePosition.Y < b.AbsolutePosition.Y end)
+		local y, wide = 96, 0
+		for _, g in ipairs(boxes) do
+			local p, s = g.AbsolutePosition, g.AbsoluteSize
+			local top = p.Y - radio.AbsolutePosition.Y
+			if p.X > size.X * 0.5 and top < y + 130 then
+				y = math.max(y, top + s.Y + 8)
+				wide = math.max(wide, s.X + 12)
+			end
+		end
+		if y + 130 > size.Y * 0.85 then
+			log.Position = UDim2.new(1, -12 - wide, 0, 96)
+		else
+			log.Position = UDim2.new(1, -12, 0, y)
 		end
 	end
+	task.spawn(function()
+		while true do
+			pcall(placeLog)
+			task.wait(0.3)
+		end
+	end)
 
 	local canChat = false
 	task.spawn(function()
@@ -399,17 +472,7 @@ task.spawn(function()
 	end
 	local n = 0
 	local lines = {}
-	local function show(name, text)
-		local sum = 0
-		for i = 1, #name do sum = sum + string.byte(name, i) end
-		local rich = ('<font color="%s"><b>%s:</b></font> %s'):format(COLORS[sum % #COLORS + 1], escape(name), escape(text))
-		local shown = false
-		if canChat then
-			local channels = TextChatService:FindFirstChild("TextChannels")
-			local general = channels and channels:FindFirstChild("RBXGeneral")
-			if general then shown = pcall(function() general:DisplaySystemMessage(rich) end) end
-		end
-		if shown and not touch then return end
+	local function addLine(rich)
 		n = n + 1
 		local l = Instance.new("TextLabel")
 		l.LayoutOrder = n
@@ -424,6 +487,9 @@ task.spawn(function()
 		pad.PaddingTop, pad.PaddingBottom = UDim.new(0, 3), UDim.new(0, 3)
 		pad.Parent = l
 		Instance.new("UICorner").Parent = l
+		local limit = Instance.new("UISizeConstraint")
+		limit.MaxSize = Vector2.new(380, 60)
+		limit.Parent = l
 		l.Parent = log
 		table.insert(lines, l)
 		if #lines > 4 then table.remove(lines, 1):Destroy() end
@@ -435,7 +501,25 @@ task.spawn(function()
 			end
 		end)
 	end
+	local function show(name, text)
+		local sum = 0
+		for i = 1, #name do sum = sum + string.byte(name, i) end
+		local rich = ('<font color="%s"><b>%s:</b></font> %s'):format(COLORS[sum % #COLORS + 1], escape(name), escape(text))
+		if canChat then -- в истории чата Roblox реплика тоже остаётся
+			local channels = TextChatService:FindFirstChild("TextChannels")
+			local general = channels and channels:FindFirstChild("RBXGeneral")
+			if general then pcall(function() general:DisplaySystemMessage(rich) end) end
+		end
+		addLine(rich)
+	end
 	chatEvent.OnClientEvent:Connect(show)
+	-- что пишут живые игроки, тоже видно в ленте
+	TextChatService.MessageReceived:Connect(function(msg)
+		if not msg.TextSource then return end
+		local who = Players:GetPlayerByUserId(msg.TextSource.UserId)
+		local clean = string.gsub(msg.Text, "<", "&lt;")
+		addLine(('<font color="#FFFFFF"><b>%s:</b></font> %s'):format(escape(who and who.DisplayName or msg.TextSource.Name), clean))
+	end)
 
 	open.Activated:Connect(function() menu.Visible = not menu.Visible end)
 	for i, phrase in ipairs(QUICK) do

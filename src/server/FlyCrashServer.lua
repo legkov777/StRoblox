@@ -1950,37 +1950,6 @@ do
 			m:SetAttribute("FCPrice", 0)
 		end
 		print("FlyCrash: «" .. m.Name .. "» готов как машина")
-		local plate = nil
-		if typeof(m:GetAttribute("FCPlate")) == "string" then plate = m:GetAttribute("FCPlate")
-		elseif string.find(lnCar, "btr-70", 1, true) then plate = "БТР-70"
-		elseif string.find(lnCar, "btr-80", 1, true) then plate = "БТР-80"
-		elseif string.find(lnCar, "btr-152", 1, true) then plate = "БТР-152"
-		elseif string.find(lnCar, "abrams", 1, true) then plate = "Abrams"
-		elseif string.find(lnCar, "military car", 1, true) then plate = "Военный грузовик"
-		elseif string.find(lnCar, "tank 4", 1, true) then plate = "Танк 4"
-		elseif string.find(lnCar, "tank 3", 1, true) then plate = "Танк 3"
-		elseif string.find(lnCar, "tank", 1, true) then plate = "Танк" end
-		if plate then
-			local host = m:FindFirstChild("Core") or m.PrimaryPart
-			if host then
-				local gui = Instance.new("BillboardGui")
-				gui.Name = "FCName"
-				gui.Size = UDim2.fromOffset(160, 32)
-				gui.StudsOffset = Vector3.new(0, m:GetExtentsSize().Y * 0.5 + 2.5, 0)
-				gui.AlwaysOnTop = false
-				gui.MaxDistance = 160
-				gui.Parent = host
-				local lab = Instance.new("TextLabel")
-				lab.Size = UDim2.fromScale(1, 1)
-				lab.BackgroundColor3 = Color3.fromRGB(16, 22, 16)
-				lab.BackgroundTransparency = 0.3
-				lab.TextColor3 = Color3.fromRGB(236, 224, 170)
-				lab.Font = Enum.Font.GothamBold
-				lab.TextSize = 18
-				lab.Text = plate
-				lab.Parent = gui
-			end
-		end
 		return true
 	end
 

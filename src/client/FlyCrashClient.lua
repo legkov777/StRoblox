@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v147"
+	vl.Text = "v148"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -290,7 +290,7 @@ Wg.zombL = label(mission, { Size = UDim2.new(1, 0, 0, 18), TextSize = 14, Font =
 -- прочность корпуса: зомби ломают стоящий самолёт — видно заранее, до взрыва
 do
 	Wg.hullBox = make("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 58), Size = UDim2.fromOffset(340, 36),
+		AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 110), Size = UDim2.fromOffset(340, 28),
 		BackgroundColor3 = C.bg, BackgroundTransparency = 0.1, BorderSizePixel = 0, Visible = false, ZIndex = 30,
 	}, flightUI)
 	corner(Wg.hullBox, 8)
@@ -504,11 +504,11 @@ local PC_ROWS = {
 	{ "↑ ↓", "Нос вверх / вниз" }, { "G", "Шасси" }, { "V", "Камера" }, { "ПКМ", "Осмотр" }, { "R", "Заново" }, { "F", "Выйти" }, { "H", "Ангар" },
 }
 local PAD_ROWS = {
-	{ "LS", "Нос и поворот" }, { "RS", "Осмотр камерой" }, { "RT", "Газ +" }, { "LT", "Газ −" },
+	{ "LS", "На себя — нос вверх" }, { "RS", "Осмотр камерой" }, { "RT", "Газ +" }, { "LT", "Газ −" },
 	{ "B", "Шасси" }, { "LB", "Мигалка" }, { "A", "Выйти" }, { "Y", "Камера" }, { "Menu", "Ангар / ТОП" },
 }
 local PAD_ARMED = {
-	{ "LS", "Нос и поворот" }, { "RS", "Камера" }, { "RT/LT", "Газ" },
+	{ "LS", "На себя — нос вверх" }, { "RS", "Камера" }, { "RT/LT", "Газ" },
 	{ "✚ ◀▶ / RB", "Пулемёт" }, { "✚ ▼", "Бомба" }, { "✚ ▲", "Атомка" },
 	{ "B", "Шасси" }, { "A", "Выйти" }, { "Y", "Камера" },
 }
@@ -718,6 +718,7 @@ end)
 
 ---------------------------------------------------------------- ПУЛЬТ ХАОСА
 local panel = make("ScrollingFrame", {
+	Name = "ChaosPanel",
 	Size = UDim2.new(0, 236, 0.5, 0), Position = UDim2.new(1, -246, 0, 86),
 	BackgroundColor3 = C.bg, BackgroundTransparency = 0.08, BorderSizePixel = 0,
 	ScrollBarThickness = 4, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
@@ -1300,9 +1301,9 @@ local function applyControlMode(mode)
 			Wg.gearBtn.Size = UDim2.fromOffset(96, 42)
 			Wg.gearBtn.Position = UDim2.fromOffset(216, -48)
 			Wg.steerStick.cap.Text = "НОС И КРЕН"
-			Wg.steerStick.top.Text = "ВВЕРХ"
+			Wg.steerStick.top.Text = "НОС ВНИЗ"
 			Wg.steerStick.mid.Text = ""
-			Wg.steerStick.bot.Text = "ВНИЗ"
+			Wg.steerStick.bot.Text = "НОС ВВЕРХ"
 			Wg.gasStick.cap.Text = "СКОРОСТЬ"
 			Wg.gasStick.top.Text = "БОЛЬШЕ"
 			Wg.gasStick.mid.Text = ""
@@ -1563,6 +1564,8 @@ layoutFlightPanels = function()
 		Wg.pauseBtn.TextSize = phone and 13 or 15
 	end
 	-- топ не перекрывает центр
+	topPanel.Name = "TopPanel"
+	mission.Name = "Mission"
 	topPanel.Position = UDim2.new(1, phone and -240 or -310, 0, phone and 78 or 88)
 	topPanel.Size = UDim2.new(0, phone and 230 or 300, 0, 0)
 	-- подсказка ниже HUD, не поверх топа
@@ -1570,7 +1573,10 @@ layoutFlightPanels = function()
 		coach.Visible = false
 	end
 	coach.Size = UDim2.new(0, phone and 300 or 480, 0, phone and 84 or 92)
-	coach.Position = UDim2.new(0.5, phone and -150 or -240, 0, phone and 78 or 110)
+	-- сверху вниз: скорость, прочность корпуса, подсказка — ничего не накрывает друг друга
+	Wg.hullBox.Position = UDim2.new(0.5, 0, 0, phone and 76 or 110)
+	coach.Position = UDim2.new(0.5, phone and -150 or -240, 0, phone and 108 or 144)
+	if Wg.landPanel then Wg.landPanel.Position = UDim2.new(0.5, -210, 0, phone and 108 or 144) end
 	coachScale.Scale = phone and 0.88 or 1
 end
 local function layoutPilotUI()
@@ -2533,6 +2539,7 @@ local landPanel = make("Frame", {
 	Position = UDim2.new(0.5, -210, 0, 108), BackgroundColor3 = C.bg, BackgroundTransparency = 0.08, BorderSizePixel = 0,
 }, flightUI)
 corner(landPanel, 8)
+Wg.landPanel = landPanel
 make("UIStroke", { Color = C.green, Thickness = 2 }, landPanel)
 make("UIPadding", { PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14), PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 10) }, landPanel)
 make("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, landPanel)
@@ -2652,7 +2659,7 @@ local function updateCoach(pl, st, spd, alt)
 		end
 	elseif st == "НА ЗЕМЛЕ" then
 		local stall = pl:GetAttribute("StallKmh") or math.floor(takeoff * 0.8)
-		setCoach("ШАГ 3 из 3", padUI and ("Взлёт! Стик вверх. В воздухе держи ≥ %d км/ч."):format(stall) or (touch and ("Левый джойстик вверх — нос. В воздухе не ниже %d км/ч."):format(stall) or ("Стрелка вверх! В воздухе не ниже %d км/ч."):format(stall)), 1)
+		setCoach("ШАГ 3 из 3", padUI and ("Взлёт! Стик на себя. В воздухе держи ≥ %d км/ч."):format(stall) or (touch and ("Левый джойстик на себя — нос вверх. В воздухе не ниже %d км/ч."):format(stall) or ("Стрелка вверх! В воздухе не ниже %d км/ч."):format(stall)), 1)
 	elseif st == "СВАЛИВАНИЕ" then
 		local stall = pl:GetAttribute("StallKmh") or math.floor(takeoff * 0.8)
 		setCoach("СВАЛИВАНИЕ", ("Скорость %d < %d км/ч! Полный газ и опусти нос — иначе упадёшь."):format(spd, stall), nil)
@@ -3378,6 +3385,7 @@ do
 		frame.Position = UDim2.new(0.5, sx + (ox or 0), 0.5, sy + (oy or 0))
 	end
 	Wg.navMap = map
+	map.Name = "NavMap"
 	function Wg.updateNav(pivot, pax)
 		local pos = pivot.Position
 		local look = pivot.LookVector
@@ -3509,7 +3517,7 @@ RunService.RenderStepped:Connect(function(dt)
 			Wg.stallNeedL.Visible = not carNow
 			if carNow then
 				hud.Size = UDim2.fromOffset(280, 72)
-				hud.Position = UDim2.new(0.5, -140, 0, 28)
+				hud.Position = UDim2.new(0.5, -140, 0, 36)
 				Wg.speedL.Parent.Size = UDim2.fromOffset(260, 68)
 				Wg.speedL.TextSize = 42
 				Wg.speedL.Position = UDim2.new(0, 12, 0, 18)
@@ -3635,7 +3643,7 @@ RunService.RenderStepped:Connect(function(dt)
 		end
 		if Wg.navMap then
 			local carNow = pl:GetAttribute("FCCar") == true
-			Wg.navMap.Visible = not carNow
+			Wg.navMap.Visible = not carNow and player:GetAttribute("FCChatOpen") ~= true -- открытый чат стоит на месте карты
 			if not carNow then Wg.updateNav(pl:GetPivot(), pax) end
 		end
 	else
@@ -3777,8 +3785,10 @@ RunService.RenderStepped:Connect(function(dt)
 	local thrDir = 0
 	local steer = 0
 	-- геймпад: левый стик = нос (Y) и поворот (X), RT/LT = газ ступенями
+	-- самолёт: стик на себя — нос вверх, от себя — вниз. Вертолёт и машина: от себя — вперёд
+	local stickSign = (not driving and pl:GetAttribute("FCHeli") ~= true) and -1 or 1
 	if math.abs(stickY) > dead then
-		pitch = stickY
+		pitch = stickY * stickSign
 	elseif held.takeoff or held.up or (not typing and key(Enum.KeyCode.Up)) then
 		pitch = 1
 	elseif held.down or (not typing and key(Enum.KeyCode.Down)) then
@@ -3840,7 +3850,7 @@ RunService.RenderStepped:Connect(function(dt)
 	end
 	if Wg.steerStick and Wg.leftZone and Wg.leftZone.Visible and Wg.touchSteerHeld then
 		steer = Wg.touchX or 0
-		if not driving then pitch = Wg.touchY or 0 end
+		if not driving then pitch = (Wg.touchY or 0) * stickSign end
 	end
 	-- режим plane/car уже выставлен в applyControlMode
 	-- пулемёт: удержание кнопки / RB / пробел
