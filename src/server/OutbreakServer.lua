@@ -19,6 +19,10 @@ local CFG = {
 	CIV_RUN = 20,              -- пассажиры бегают быстрее зомби, но не намного
 	DAMAGE = 15,               -- урон игроку за укус
 	HIT_COOLDOWN = 1,
+	PUNCH_HITS = 2,            -- со скольких ударов игрока зомби умирает
+	PUNCH_RANGE = 10,          -- с какого расстояния достаёт удар
+	PUNCH_COOLDOWN = 0.4,      -- не чаще одного удара за столько секунд
+	PUNCH_STUN = 0.9,          -- сколько секунд зомби приходит в себя после удара
 	ZOMBIE_RESPAWN = 8,
 	CIV_RESPAWN = 5,
 	BOARD_SEARCH = 700,        -- с какого расстояния пассажир видит самолёт
@@ -253,6 +257,12 @@ local function zombieBrain(m, hum, root, rusher)
 	local guard = m:GetAttribute("FCGuard") == true
 	while m.Parent and hum.Health > 0 do
 		local now = os.clock()
+		if now < (m:GetAttribute("StunUntil") or 0) then -- получил удар: пятится и не кусает
+			hum:MoveTo(root.Position)
+			lastPos = root.Position
+			task.wait(0.1)
+			continue
+		end
 		local prey, dist = nearestPrey(root.Position, guard and 240 or nil)
 		if guard and prey and not inGuardBase(prey.root.Position) and dist > 70 then
 			prey, dist = nil, nil
@@ -408,6 +418,71 @@ local function setZombiesEnabled(on, who)
 		clearZombies()
 	end
 end
+
+---------------------------------------------------------------- УДАР ИГРОКА
+-- Клиент присылает только «ударил». Кого достал, считает сервер: ближайший зомби рядом, лучше тот, что впереди.
+local punchEvent = Instance.new("RemoteEvent")
+punchEvent.Name = "ZombiePunch"
+punchEvent.Parent = Net
+local lastPunch = {}
+Players.PlayerRemoving:Connect(function(p) lastPunch[p] = nil end)
+
+local function punchTarget(root)
+	local best, bestScore
+	for _, z in ipairs(zombiesLive:GetChildren()) do
+		local h = z:FindFirstChildOfClass("Humanoid")
+		local r = rootOf(z)
+		if h and r and h.Health > 0 then
+			local to = r.Position - root.Position
+			local d = to.Magnitude
+			if d < CFG.PUNCH_RANGE then
+				local score = d + (to:Dot(root.CFrame.LookVector) < 0 and 6 or 0)
+				if not best or score < bestScore then best, bestScore = { m = z, hum = h, root = r }, score end
+			end
+		end
+	end
+	return best
+end
+
+punchEvent.OnServerEvent:Connect(function(player)
+	local now = os.clock()
+	if now - (lastPunch[player] or 0) < CFG.PUNCH_COOLDOWN then return end
+	lastPunch[player] = now
+	local c = player.Character
+	local h = c and c:FindFirstChildOfClass("Humanoid")
+	local r = c and c:FindFirstChild("HumanoidRootPart")
+	if not (h and r and h.Health > 0) or h.SeatPart or player:GetAttribute("FCInLobby") == true then return end
+	local z = punchTarget(r)
+	if not z then return end
+
+	local hits = (z.m:GetAttribute("PunchHits") or 0) + 1
+	local dead = hits >= CFG.PUNCH_HITS
+	z.m:SetAttribute("PunchHits", hits)
+	z.m:SetAttribute("StunUntil", now + CFG.PUNCH_STUN)
+	-- отлетает от игрока
+	local away = Vector3.new(z.root.Position.X - r.Position.X, 0, z.root.Position.Z - r.Position.Z)
+	away = away.Magnitude > 0.1 and away.Unit or r.CFrame.LookVector
+	pcall(function()
+		z.root.AssemblyLinearVelocity = away * (dead and 45 or 28) + Vector3.new(0, dead and 30 or 16, 0)
+	end)
+	-- красная вспышка
+	local flash = Instance.new("Highlight")
+	flash.FillColor = Color3.fromRGB(255, 40, 40)
+	flash.FillTransparency = 0.35
+	flash.OutlineTransparency = 1
+	flash.Parent = z.m
+	game:GetService("Debris"):AddItem(flash, 0.25)
+	if dead then
+		z.hum.Health = 0
+	else
+		z.hum.Health = math.max(1, z.hum.MaxHealth * (1 - hits / CFG.PUNCH_HITS))
+	end
+	if api then
+		task.spawn(function()
+			pcall(function() api:Invoke("zombiePunch", player.UserId, dead) end)
+		end)
+	end
+end)
 
 if zombieModeEvent then
 	zombieModeEvent.OnServerEvent:Connect(function(player, on)

@@ -161,6 +161,77 @@ task.spawn(function()
 	end
 end)
 
+---------------------------------------------------------------- УДАР ПО ЗОМБИ
+-- Левая кнопка мыши, R2 на геймпаде или кнопка «УДАР» на экране. Попадание и очки считает сервер.
+task.spawn(function()
+	local punchEvent = Net:WaitForChild("ZombiePunch", 120)
+	if not punchEvent then return end
+	local btn = box("TextButton", UDim2.fromOffset(96, 96), UDim2.new(1, -24, 0.5, 0))
+	btn.AnchorPoint = Vector2.new(1, 0.5)
+	btn.Font, btn.TextSize, btn.TextColor3 = Enum.Font.GothamBlack, 20, Color3.new(1, 1, 1)
+	btn.BackgroundColor3, btn.BackgroundTransparency = RED, 0.1
+	btn.Text = "УДАР"
+	btn.Visible = false
+	btn:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(0.5, 0)
+
+	local swish = Instance.new("Sound")
+	swish.SoundId = "rbxasset://sounds/swordslash.wav"
+	swish.Volume = 0.5
+	swish.Parent = gui
+
+	local function fighter() -- персонаж, если он живой и стоит на ногах
+		local c = player.Character
+		local h = c and c:FindFirstChildOfClass("Humanoid")
+		local r = c and c:FindFirstChild("HumanoidRootPart")
+		if h and r and h.Health > 0 and not h.SeatPart and player:GetAttribute("FCInLobby") ~= true then return h, r end
+	end
+	local function nearZombie(r, dist)
+		local zf = workspace:FindFirstChild("ZombiesLive")
+		for _, z in ipairs(zf and zf:GetChildren() or {}) do
+			local h = z:FindFirstChildOfClass("Humanoid")
+			local zr = z:FindFirstChild("HumanoidRootPart") or z:FindFirstChild("Torso")
+			if h and zr and h.Health > 0 and (zr.Position - r.Position).Magnitude < dist then return true end
+		end
+		return false
+	end
+
+	local track, trackFor
+	local last = 0
+	local function punch()
+		local h, r = fighter()
+		if not h or os.clock() - last < 0.45 or not nearZombie(r, 30) then return end
+		last = os.clock()
+		if trackFor ~= h then
+			trackFor, track = h, nil
+			local animator = h:FindFirstChildOfClass("Animator")
+			if animator then
+				local a = Instance.new("Animation")
+				a.AnimationId = h.RigType == Enum.HumanoidRigType.R15 and "rbxassetid://522635514" or "rbxassetid://129967390"
+				local ok, t = pcall(function() return animator:LoadAnimation(a) end)
+				if ok and t then
+					t.Priority = Enum.AnimationPriority.Action
+					t.Looped = false
+					track = t
+				end
+			end
+		end
+		if track then track:Play(0.05) end
+		swish:Play()
+		punchEvent:FireServer()
+	end
+
+	btn.Activated:Connect(punch)
+	UserInputService.InputBegan:Connect(function(io, processed)
+		if processed then return end
+		if io.UserInputType == Enum.UserInputType.MouseButton1 or io.KeyCode == Enum.KeyCode.ButtonR2 then punch() end
+	end)
+	while true do
+		task.wait(0.2)
+		local h, r = fighter()
+		btn.Visible = h ~= nil and nearZombie(r, 30)
+	end
+end)
+
 ---------------------------------------------------------------- ЛОББИ: подсказка, отсчёт и «В ИГРУ»
 local lobby = Instance.new("ScreenGui")
 lobby.Name = "PilotLobby"

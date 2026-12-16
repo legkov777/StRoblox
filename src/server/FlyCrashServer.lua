@@ -48,6 +48,7 @@ local CFG = {
 	CHAOS_BONUS = 50,
 	PASSENGER_REWARD = 25,
 	ZOMBIE_REWARD = 10,
+	ZOMBIE_HIT_REWARD = 4,  -- за удар, который ещё не убил
 	START_MONEY = 300,
 	HARD_LANDING_VY = -50,  -- studs/с; на приборе это -25 м/с (быстрее — крушение)
 	CLIMB_DRAG = 20 * 3.75 / Shared.KMH,
@@ -5559,7 +5560,13 @@ local api = Instance.new("BindableFunction")
 api.Name = "FlyCrashAPI"
 api.Parent = ServerStorage
 api.OnInvoke = function(action, id, a, b)
-	if action == "wreck" then
+	if action == "zombiePunch" then -- a: зомби убит этим ударом
+		local p = Players:GetPlayerByUserId(id)
+		if not p then return false end
+		if a then addZombieKills(p, 1) end
+		addMoney(p, a and CFG.ZOMBIE_REWARD or CFG.ZOMBIE_HIT_REWARD, a and "Зомби убит" or "Удар")
+		return true
+	elseif action == "wreck" then
 		wreckBot(a, b)
 		return true
 	elseif action == "crash" then
