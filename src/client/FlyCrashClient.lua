@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v153"
+	vl.Text = "v154"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -200,7 +200,30 @@ local gui = make("ScreenGui", {
 local flightUI = make("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1 }, gui)
 local hangarUI = make("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Visible = false }, gui)
 
+-- режим «Охрана»: в надписях вместо зомби — охрана
+Wg.FOE = {
+	{ "Зомби убито", "Охраны побито" }, { "Сбит зомби", "Сбит охранник" }, { "Зомби убит", "Охранник побит" }, { "Зомби в салоне", "Охрана в салоне" },
+	{ "Зомби разнесли", "Охрана разбила" }, { "зомби не разнесли", "охрана не разбила" }, { "Зомби ломают", "Охрана ломает" },
+	{ "Толпа зомби бежит", "Отряд бежит" }, { "ОРДА ИДЁТ", "ОХРАНА ИДЁТ" }, { "ОРДА ЧЕРЕЗ", "ОХРАНА ЧЕРЕЗ" }, { "пришла орда", "пришла охрана" },
+	{ "ЗОМБИ У САМОЛЁТА", "ОХРАНА У САМОЛЁТА" }, { "ЗОМБИ ЛОМАЮТ", "ОХРАНА ЛОМАЕТ" }, { "подпускай зомби", "подпускай охрану" },
+	{ "дави зомби — за них", "сбивай охрану — за это" }, { "(%d) зомби", "%1 из охраны" }, { "зомби", "охрана" }, { "Зомби", "Охрана" },
+}
+Wg.foe = function(text)
+	local mode = Net:GetAttribute("EnemyMode")
+	if type(text) ~= "string" then return text end
+	if mode == "off" then -- врагов нет: убираем советы про них
+		text = string.gsub(text, " Не подпускай зомби!", "")
+		text = string.gsub(text, ", пока не пришла орда", "")
+		text = string.gsub(text, " и дави зомби — за них платят", "")
+		return text
+	end
+	if mode ~= "guards" then return text end
+	for _, r in ipairs(Wg.FOE) do text = string.gsub(text, r[1], r[2]) end
+	return text
+end
+
 local function toast(text)
+	text = Wg.foe(text)
 	local t = label(gui, {
 		Size = UDim2.new(0, 420, 0, 44), Position = UDim2.new(0.5, -210, 0, 120),
 		BackgroundColor3 = C.bg, BackgroundTransparency = 0.05, Font = Enum.Font.GothamBold,
@@ -449,7 +472,7 @@ Wg.msgL = label(msgBox, {
 	Font = Enum.Font.Gotham, TextSize = 15, TextWrapped = true, Text = "Жми АНГАР внизу экрана — выбрать самолёт.", ZIndex = 21,
 }, msgBox)
 player:GetAttributeChangedSignal("FCMessageT"):Connect(function()
-	Wg.msgL.Text = player:GetAttribute("FCMessage") or ""
+	Wg.msgL.Text = Wg.foe(player:GetAttribute("FCMessage") or "")
 	task.defer(function() layoutFlightPanels() end)
 end)
 
@@ -2268,6 +2291,7 @@ end
 
 -- крупное «+$100» с подписью и разлетающимися монетками
 rewardPopup = function(amount, reason)
+	reason = Wg.foe(reason)
 	playCoinSound()
 	local holder = make("Frame", {
 		Size = UDim2.new(0, 560, 0, 150), Position = UDim2.new(0.5, -280, 0.36, -75),
@@ -3582,15 +3606,16 @@ RunService.RenderStepped:Connect(function(dt)
 		else
 			Wg.goalL.Text = "Лети на остров-убежище на востоке (зелёный маяк) и сядь там."
 		end
+		Wg.goalL.Text = Wg.foe(Wg.goalL.Text)
 		-- опасность: орда и зомби у самолёта
 		local zn = pl:GetAttribute("ZombiesNear") or 0
 		local hin = pl:GetAttribute("HordeIn") or -1
 		local blink = (math.floor(os.clock() * 3) % 2 == 0)
 		if zn > 0 and st == "НА ЗЕМЛЕ" then
-			Wg.dangerL.Text = ("ЗОМБИ У САМОЛЁТА: %d — ВЗЛЕТАЙ!"):format(zn)
+			Wg.dangerL.Text = Wg.foe(("ЗОМБИ У САМОЛЁТА: %d — ВЗЛЕТАЙ!"):format(zn))
 			Wg.dangerL.TextColor3 = blink and C.red or C.white
 		elseif hin >= 0 then
-			Wg.dangerL.Text = ("ОРДА ЧЕРЕЗ %d С"):format(hin)
+			Wg.dangerL.Text = Wg.foe(("ОРДА ЧЕРЕЗ %d С"):format(hin))
 			Wg.dangerL.TextColor3 = (hin <= 10 and blink) and C.red or C.yellow
 		else
 			Wg.dangerL.Text = ""
@@ -3610,7 +3635,7 @@ RunService.RenderStepped:Connect(function(dt)
 					baseTxt = ("  ·  база %d/%d"):format(gN, gMax)
 				end
 			end
-			Wg.zombL.Text = ("Зомби убито: %d  ·  на карте: %d%s"):format(zk and zk.Value or 0, zl and #zl:GetChildren() or 0, baseTxt)
+			Wg.zombL.Text = Wg.foe(("Зомби убито: %d  ·  на карте: %d%s"):format(zk and zk.Value or 0, zl and #zl:GetChildren() or 0, baseTxt))
 		end
 		local hull = pl:GetAttribute("Hull") or 100
 		Wg.hullBox.Visible = hull < 100
@@ -3619,7 +3644,7 @@ RunService.RenderStepped:Connect(function(dt)
 			Wg.hullFill.Size = UDim2.new(k, -8 * k, 1, -8)
 			Wg.hullFill.BackgroundColor3 = k > 0.5 and C.green or (k > 0.25 and C.yellow or C.red)
 			local hit = zn > 0 and st == "НА ЗЕМЛЕ"
-			Wg.hullL.Text = hit and ("КОРПУС %d%% — ЗОМБИ ЛОМАЮТ!"):format(hull) or ("КОРПУС %d%%"):format(hull)
+			Wg.hullL.Text = hit and Wg.foe(("КОРПУС %d%% — ЗОМБИ ЛОМАЮТ!"):format(hull)) or ("КОРПУС %d%%"):format(hull)
 			Wg.hullL.TextColor3 = C.white
 			Wg.hullStroke.Color = (hit and blink) and C.red or C.line
 		end

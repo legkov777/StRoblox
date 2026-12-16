@@ -49,6 +49,9 @@ end
 if Net and Net:GetAttribute("ZombiesEnabled") == nil then
 	Net:SetAttribute("ZombiesEnabled", true)
 end
+-- кто нападает: "zombies", "guards" (солдаты вместо зомби, без рычания) или "off"
+if Net and Net:GetAttribute("EnemyMode") == nil then Net:SetAttribute("EnemyMode", "zombies") end
+local function enemyMode() return Net and Net:GetAttribute("EnemyMode") or "zombies" end
 local zombieModeEvent = Net and Net:FindFirstChild("ZombieMode")
 if Net and not (zombieModeEvent and zombieModeEvent:IsA("RemoteEvent")) then
 	if zombieModeEvent then zombieModeEvent:Destroy() end
@@ -146,6 +149,12 @@ if #store:GetChildren() == 0 then
 	if z then z.Parent = store end
 end
 
+-- моделей солдат в месте нет — охранник в тёмной форме
+if #guardStore:GetChildren() == 0 then
+	local g = rig(Color3.fromRGB(235, 190, 150), Color3.fromRGB(45, 52, 45), Color3.fromRGB(30, 34, 30), "Охрана")
+	if g then g.Parent = guardStore end
+end
+
 -- несколько вариантов пассажиров (разная одежда)
 local civTemplates = {}
 local SKINS = { Color3.fromRGB(255, 220, 190), Color3.fromRGB(235, 190, 150), Color3.fromRGB(180, 130, 95), Color3.fromRGB(120, 85, 60) }
@@ -208,7 +217,7 @@ end
 local spawnZombie, spawnCivilian -- объявлены ниже
 
 ---------------------------------------------------------------- ЗОМБИ
-local function nearestPrey(pos, maxDist)
+local function nearestPrey(pos, maxDist, playersOnly)
 	local best, bestD = nil, maxDist or CFG.AGGRO
 	for _, p in ipairs(Players:GetPlayers()) do
 		local c = p.Character
@@ -219,7 +228,7 @@ local function nearestPrey(pos, maxDist)
 			if d < bestD then best, bestD = { hum = h, root = r }, d end
 		end
 	end
-	for _, c in ipairs(civFolder:GetChildren()) do
+	for _, c in ipairs(playersOnly and {} or civFolder:GetChildren()) do -- охрана мирных не трогает
 		local h = c:FindFirstChildOfClass("Humanoid")
 		local r = rootOf(c)
 		if h and r and h.Health > 0 then
@@ -266,7 +275,7 @@ local function zombieBrain(m, hum, root, rusher)
 			task.wait(0.1)
 			continue
 		end
-		local prey, dist = nearestPrey(root.Position, guard and 240 or nil)
+		local prey, dist = nearestPrey(root.Position, guard and 240 or nil, m:GetAttribute("FCSoldier") == true)
 		if guard and prey and not inGuardBase(prey.root.Position) and dist > 70 then
 			prey, dist = nil, nil
 		end
@@ -327,7 +336,8 @@ local zombieCount = 0
 spawnZombie = function(atPos, infected, rusher, guard)
 	if not guard and not zombiesEnabled() then return end
 	local pool = store:GetChildren()
-	if guard and #guardStore:GetChildren() > 0 then
+	local soldier = not guard and enemyMode() == "guards"
+	if (guard or soldier) and #guardStore:GetChildren() > 0 then
 		pool = guardStore:GetChildren()
 	end
 	if #pool == 0 or #zombiesLive:GetChildren() >= CFG.MAX_ZOMBIES then return end
@@ -337,6 +347,11 @@ spawnZombie = function(atPos, infected, rusher, guard)
 	if not hum or not root then
 		m:Destroy()
 		return
+	end
+	if soldier then
+		m:SetAttribute("FCSoldier", true)
+		m.Name = "Охранник"
+		hum.DisplayName = "Охранник"
 	end
 	if guard then
 		infected = true
@@ -356,7 +371,7 @@ spawnZombie = function(atPos, infected, rusher, guard)
 	m.Parent = zombiesLive
 	pcall(function() root:SetNetworkOwner(nil) end)
 	setupAnimation(m, hum)
-	if not guard then
+	if not guard and not soldier then
 		local lib = game:GetService("ReplicatedStorage"):FindFirstChild("FlyCrashSounds")
 		local src = lib and lib:FindFirstChild("Zombies")
 		if src and src:IsA("Sound") and (src.SoundId ~= "" or src:GetAttribute("SndId")) and not root:FindFirstChild("ZombieGrowl") then
@@ -402,23 +417,6 @@ local function fillZombies()
 	while zombiesEnabled() and zombieCount < CFG.ZOMBIES do
 		spawnZombie()
 		task.wait(0.05)
-	end
-end
-
-local function setZombiesEnabled(on, who)
-	on = on == true
-	print("OutbreakServer: зомби " .. (on and "ВКЛ" or "ВЫКЛ") .. (who and (" (" .. who .. ")") or ""))
-	-- AttributeChanged ниже сам очистит/наполнит ZombiesLive
-	if Net then
-		if Net:GetAttribute("ZombiesEnabled") == on then
-			if on then fillZombies() else clearZombies() end
-		else
-			Net:SetAttribute("ZombiesEnabled", on)
-		end
-	elseif on then
-		fillZombies()
-	else
-		clearZombies()
 	end
 end
 
@@ -582,12 +580,46 @@ punchEvent.OnServerEvent:Connect(function(player)
 	end
 end)
 
+local settings = nil
+pcall(function() settings = game:GetService("DataStoreService"):GetDataStore("FlyCrash_Enemy_v1") end)
+local MODES = { zombies = true, guards = true, off = true }
+local function setEnemyMode(mode, who)
+	if not MODES[mode] or not Net or mode == enemyMode() then return end
+	print("OutbreakServer: враги — " .. mode .. (who and (" (" .. who .. ")") or ""))
+	Net:SetAttribute("EnemyMode", mode)
+	clearZombies()
+	local on = mode ~= "off"
+	if Net:GetAttribute("ZombiesEnabled") ~= on then
+		Net:SetAttribute("ZombiesEnabled", on) -- заполнит слушатель ниже
+	elseif on then
+		task.spawn(fillZombies)
+	end
+end
 if zombieModeEvent then
-	zombieModeEvent.OnServerEvent:Connect(function(player, on)
-		if typeof(on) ~= "boolean" then return end
-		setZombiesEnabled(on, player and player.Name)
+	local lastSwitch = {}
+	Players.PlayerRemoving:Connect(function(p) lastSwitch[p] = nil end)
+	zombieModeEvent.OnServerEvent:Connect(function(player, mode)
+		if type(mode) ~= "string" or not MODES[mode] then return end
+		if os.clock() - (lastSwitch[player] or -1) < 0.4 then return end
+		lastSwitch[player] = os.clock()
+		setEnemyMode(mode, player.Name)
+		-- выбор запоминается: в следующий раз он включится сам
+		task.spawn(function()
+			task.wait(3)
+			if settings and player.Parent and enemyMode() == mode then
+				pcall(function() settings:SetAsync("p_" .. player.UserId, mode) end)
+			end
+		end)
 	end)
 end
+-- первый, кто зашёл на сервер, получает свой прошлый выбор
+local function restoreMode(p)
+	if not settings or #Players:GetPlayers() > 1 then return end
+	local ok, mode = pcall(function() return settings:GetAsync("p_" .. p.UserId) end)
+	if ok and type(mode) == "string" then setEnemyMode(mode, p.Name) end
+end
+Players.PlayerAdded:Connect(restoreMode)
+for _, p in ipairs(Players:GetPlayers()) do task.spawn(restoreMode, p) end
 -- Studio: можно переключить атрибут FlyCrash.ZombiesEnabled вручную
 if Net then
 	Net:GetAttributeChangedSignal("ZombiesEnabled"):Connect(function()

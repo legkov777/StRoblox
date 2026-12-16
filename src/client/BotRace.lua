@@ -104,34 +104,65 @@ task.spawn(function()
 	end
 end)
 
--- зомби: справа сверху, не над ангаром
+-- кто нападает: зомби, охрана или никто. Кнопка видна и в лобби; с геймпада — крестовина вправо (пешком), на клавиатуре — K
+local zGui = Instance.new("ScreenGui")
+zGui.Name = "EnemySwitch"
+zGui.ResetOnSpawn = false
+zGui.IgnoreGuiInset = true
+zGui.DisplayOrder = 92
+zGui.Parent = player:WaitForChild("PlayerGui")
 local zBtn = box("TextButton", UDim2.fromOffset(132, 28), UDim2.new(0.5, 50, 0, 4))
-zBtn.Font, zBtn.TextSize, zBtn.TextColor3 = Enum.Font.GothamBold, 11, TEXT
-zBtn.TextTruncate = Enum.TextTruncate.AtEnd
+zBtn.Font, zBtn.TextSize, zBtn.TextColor3 = Enum.Font.GothamBold, 12, TEXT
+zBtn.Parent = zGui
+local MODE = {
+	zombies = { "ЗОМБИ", RED, "guards" },
+	guards = { "ОХРАНА", YELLOW, "off" },
+	off = { "НЕТ", GREEN, "zombies" },
+}
+local notice = box("TextLabel", UDim2.fromOffset(420, 40), UDim2.new(0.5, 0, 0, 250))
+notice.AnchorPoint = Vector2.new(0.5, 0)
+notice.Font, notice.TextSize, notice.TextColor3 = Enum.Font.GothamBlack, 18, TEXT
+notice.Visible = false
+notice.Parent = zGui
 local function paintZombieBtn()
-	local on = Net:GetAttribute("ZombiesEnabled")
-	if on == nil then on = true end
-	if on then
-		zBtn.Text = "Зомби: ВКЛ"
-		zBtn.BackgroundColor3 = Color3.fromRGB(40, 28, 28)
-		local stroke = zBtn:FindFirstChildOfClass("UIStroke")
-		if stroke then stroke.Color = RED end
+	local m = MODE[Net:GetAttribute("EnemyMode") or "zombies"] or MODE.zombies
+	local stroke = zBtn:FindFirstChildOfClass("UIStroke")
+	if stroke then stroke.Color = m[2] end
+	if player:GetAttribute("FCInLobby") == true then -- в лобби крупно и с подсказкой
+		local pad = string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad"
+		zBtn.Size, zBtn.Position, zBtn.TextSize = UDim2.fromOffset(330, 40), UDim2.new(0.5, -165, 0, 96), 15
+		zBtn.Text = "ВРАГИ: " .. m[1] .. (pad and "  (крестовина вправо)" or (touch and "  (нажми)" or "  (клавиша K)"))
 	else
-		zBtn.Text = "Зомби: ВЫКЛ"
-		zBtn.BackgroundColor3 = Color3.fromRGB(18, 32, 28)
-		local stroke = zBtn:FindFirstChildOfClass("UIStroke")
-		if stroke then stroke.Color = GREEN end
+		zBtn.Size, zBtn.Position, zBtn.TextSize = UDim2.fromOffset(132, 28), UDim2.new(0.5, 50, 0, 4), 12
+		zBtn.Text = "Враги: " .. m[1]
 	end
 end
 paintZombieBtn()
-Net:GetAttributeChangedSignal("ZombiesEnabled"):Connect(paintZombieBtn)
-zBtn.Activated:Connect(function()
-	local on = Net:GetAttribute("ZombiesEnabled")
-	if on == nil then on = true end
-	if ZombieMode then
-		ZombieMode:FireServer(not on)
-	else
-		warn("BotRace: нет RemoteEvent ZombieMode")
+local noticeN = 0
+Net:GetAttributeChangedSignal("EnemyMode"):Connect(function()
+	paintZombieBtn()
+	local mode = Net:GetAttribute("EnemyMode")
+	notice.Text = mode == "off" and "Врагов больше нет" or (mode == "guards" and "Теперь нападает охрана" or "Теперь нападают зомби")
+	notice.Visible = true
+	noticeN = noticeN + 1
+	local mine = noticeN
+	task.delay(3, function() if mine == noticeN then notice.Visible = false end end)
+end)
+player:GetAttributeChangedSignal("FCInLobby"):Connect(paintZombieBtn)
+UserInputService.LastInputTypeChanged:Connect(paintZombieBtn)
+local function nextEnemy()
+	if not ZombieMode then return end
+	local m = MODE[Net:GetAttribute("EnemyMode") or "zombies"] or MODE.zombies
+	ZombieMode:FireServer(m[3])
+end
+zBtn.Activated:Connect(nextEnemy)
+UserInputService.InputBegan:Connect(function(io, processed)
+	if io.KeyCode == Enum.KeyCode.DPadRight then
+		local c = player.Character
+		local h = c and c:FindFirstChildOfClass("Humanoid")
+		if h and not h.SeatPart then nextEnemy() end -- в истребителе крестовина стреляет
+	elseif io.KeyCode == Enum.KeyCode.K and not processed then
+		nextEnemy()
 	end
 end)
 

@@ -5844,7 +5844,10 @@ local function hordesAndOverrun()
 			end
 			f.hull = hull
 			f.plane:SetAttribute("Hull", math.floor(hull + 0.5))
-			if st.onGround and st.speed < 15 and not atSafeZone(st.pos) then
+			if Net:GetAttribute("EnemyMode") == "off" then
+				f.hordeAt = now + CFG.HORDE_FIRST -- враги выключены: ни орды, ни отсчёта, ни тревоги
+				f.plane:SetAttribute("HordeIn", -1)
+			elseif st.onGround and st.speed < 15 and not atSafeZone(st.pos) then
 				if now >= (f.hordeAt or math.huge) then
 					f.hordeAt = now + CFG.HORDE_EVERY
 					hordeEvent:Fire(f.core.Position, CFG.HORDE_SIZE)

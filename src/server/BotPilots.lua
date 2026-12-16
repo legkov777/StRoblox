@@ -244,6 +244,10 @@ end
 
 ---------------------------------------------------------------- ВНЕШНОСТЬ ПИЛОТОВ
 local Net = ReplicatedStorage:WaitForChild("FlyCrash")
+-- про зомби говорим, только когда они включены
+local function calm(text)
+	return Net:GetAttribute("EnemyMode") ~= "zombies" and (string.find(text, "омби", 1, true) or string.find(text, "рда ", 1, true)) ~= nil
+end
 
 local looks = { hair = {}, hat = {}, shirt = {}, pants = {} }
 local SLOT = { [41] = "hair", [8] = "hat", [11] = "shirt", [12] = "pants" }
@@ -1457,7 +1461,8 @@ local function parkAirport(bot, sec)
 	turnAround(bot, MAIN)
 	local t, load, nextLoad = os.clock(), 0, 0
 	local goal = rng:NextInteger(math.max(1, math.ceil(bot.capacity * 0.4)), bot.capacity)
-	if rng:NextNumber() < 0.6 then bubble(bot, pick(SAY.board)) end
+	local line = pick(SAY.board)
+	if rng:NextNumber() < 0.6 and not calm(line) then bubble(bot, line) end
 	if rng:NextNumber() < CFG.HELP_CHANCE then askHelp(bot) end
 	while not bot.crashed and (os.clock() - t < sec or load < goal) do
 		sendPose(bot, bot.cf, Vector3.new(0, 0, 0)) -- чтобы самолёт увидели и только что вошедшие
@@ -1466,7 +1471,8 @@ local function parkAirport(bot, sec)
 			load = load + 1
 			plane:SetAttribute("Passengers", load)
 		end
-		if rng:NextNumber() < 0.04 then bubble(bot, pick(SAY.board)) end
+		line = pick(SAY.board)
+		if rng:NextNumber() < 0.04 and not calm(line) then bubble(bot, line) end
 		task.wait(1)
 	end
 	bot.load = load
@@ -2269,7 +2275,9 @@ task.spawn(function()
 		local list, people = ready(), Players:GetPlayers()
 		if #list > 1 and #people > 0 and #people < 4 and os.clock() - lastHuman > 25 then
 			if #deck == 0 then
-				for _, t in ipairs(TALK) do table.insert(deck, t) end
+				for _, t in ipairs(TALK) do
+					if not calm(t[1]) and not calm(t[2] or "") then table.insert(deck, t) end
+				end
 			end
 			local t, p = table.remove(deck, rng:NextInteger(1, #deck)), pick(people)
 			local a = rng:NextInteger(1, #list)
