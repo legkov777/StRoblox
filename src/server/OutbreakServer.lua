@@ -2,9 +2,14 @@
 -- Пассажиры толпятся у терминала и бегут к любому стоящему самолёту игрока, где есть места.
 -- Зомби охотятся на игроков и пассажиров. Укушенный пассажир сам становится зомби.
 -- Свои модели зомби можно положить в папку Workspace > Zombies.
+--
+-- Режим зомби: ReplicatedStorage/FlyCrash атрибут ZombiesEnabled (bool, по умолчанию true).
+-- Переключатель в UI (BotRace) или RemoteEvent FlyCrash/ZombieMode (FireServer(bool)).
+-- При выключении зомби исчезают, орды/урон корпуса тоже смотрят на этот флаг.
 
 local Players = game:GetService("Players")
 local ServerStorage = game:GetService("ServerStorage")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local CFG = {
 	ZOMBIES = 14,              -- сколько зомби одновременно
@@ -21,6 +26,24 @@ local CFG = {
 	ZOMBIE_AREA = { x = { 450, 1100 }, z = { -900, 900 } },   -- поля к востоку от аэропорта
 	CIV_AREA = { x = { -250, -216 }, z = { -120, 960 } },     -- посадочный перрон у рулёжки (где стоят самолёты)
 }
+
+local Net = ReplicatedStorage:WaitForChild("FlyCrash", 60)
+local function zombiesEnabled()
+	if not Net then return true end
+	local v = Net:GetAttribute("ZombiesEnabled")
+	if v == nil then return true end
+	return v == true
+end
+if Net and Net:GetAttribute("ZombiesEnabled") == nil then
+	Net:SetAttribute("ZombiesEnabled", true)
+end
+local zombieModeEvent = Net and Net:FindFirstChild("ZombieMode")
+if Net and not (zombieModeEvent and zombieModeEvent:IsA("RemoteEvent")) then
+	if zombieModeEvent then zombieModeEvent:Destroy() end
+	zombieModeEvent = Instance.new("RemoteEvent")
+	zombieModeEvent.Name = "ZombieMode"
+	zombieModeEvent.Parent = Net
+end
 
 local ANIM = {
 	R15 = { walk = "rbxassetid://507777826", idle = "rbxassetid://507766388" },
@@ -216,6 +239,7 @@ end
 
 local zombieCount = 0
 spawnZombie = function(atPos, infected)
+	if not zombiesEnabled() then return end
 	local templates = store:GetChildren()
 	if #templates == 0 then return end
 	local m = templates[math.random(#templates)]:Clone()
@@ -239,11 +263,60 @@ spawnZombie = function(atPos, infected)
 		if not infected then
 			zombieCount -= 1
 			task.delay(CFG.ZOMBIE_RESPAWN, function()
-				if zombieCount < CFG.ZOMBIES then spawnZombie() end
+				if zombiesEnabled() and zombieCount < CFG.ZOMBIES then spawnZombie() end
 			end)
 		end
 	end)
 	task.spawn(zombieBrain, m, hum, root)
+end
+
+local function clearZombies()
+	for _, z in ipairs(zombiesLive:GetChildren()) do
+		z:Destroy()
+	end
+	zombieCount = 0
+end
+
+local function fillZombies()
+	if not zombiesEnabled() then return end
+	while zombieCount < CFG.ZOMBIES do
+		spawnZombie()
+		task.wait(0.05)
+	end
+end
+
+local function setZombiesEnabled(on, who)
+	on = on == true
+	print("OutbreakServer: зомби " .. (on and "ВКЛ" or "ВЫКЛ") .. (who and (" (" .. who .. ")") or ""))
+	-- AttributeChanged ниже сам очистит/наполнит ZombiesLive
+	if Net then
+		if Net:GetAttribute("ZombiesEnabled") == on then
+			if on then fillZombies() else clearZombies() end
+		else
+			Net:SetAttribute("ZombiesEnabled", on)
+		end
+	elseif on then
+		fillZombies()
+	else
+		clearZombies()
+	end
+end
+
+if zombieModeEvent then
+	zombieModeEvent.OnServerEvent:Connect(function(player, on)
+		if typeof(on) ~= "boolean" then return end
+		setZombiesEnabled(on, player and player.Name)
+	end)
+end
+-- Studio: можно переключить атрибут FlyCrash.ZombiesEnabled вручную
+if Net then
+	Net:GetAttributeChangedSignal("ZombiesEnabled"):Connect(function()
+		if zombiesEnabled() then
+			fillZombies()
+		else
+			clearZombies()
+		end
+	end)
 end
 
 ---------------------------------------------------------------- ПАССАЖИРЫ
@@ -337,7 +410,12 @@ for _ = 1, CFG.CIVILIANS do
 	spawnCivilian()
 	task.wait(0.1)
 end
-for _ = 1, CFG.ZOMBIES do
-	spawnZombie()
-	task.wait(0.2)
+if zombiesEnabled() then
+	for _ = 1, CFG.ZOMBIES do
+		spawnZombie()
+		task.wait(0.2)
+	end
+else
+	print("OutbreakServer: старт без зомби (ZombiesEnabled=false)")
 end
+print("OutbreakServer: ZombiesEnabled=", zombiesEnabled())

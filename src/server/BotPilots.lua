@@ -181,22 +181,78 @@ local function sample(route, s, i)
 end
 
 ---------------------------------------------------------------- МИР
-local Net = ReplicatedStorage:WaitForChild("FlyCrash")
-local PoseEvent = Net:WaitForChild("Pose", 60)
-local hangar = ReplicatedStorage:WaitForChild("FlyCrashHangar", 120)
-local flights = workspace:WaitForChild("Flights", 120)
-local Shared = require(ReplicatedStorage:WaitForChild("FlyCrashShared"))
-if not (PoseEvent and hangar and flights) then
-	warn("BotPilots: не нашёл Pose / FlyCrashHangar / Flights — боты выключены")
+-- Важно: FlyCrashServer создаёт Flights ПОЗЖЕ ангара (после prepPlane).
+-- Раньше WaitForChild("Flights", 120) на старте убивал ботов, если ангар готовился дольше.
+local Net = ReplicatedStorage:WaitForChild("FlyCrash", 120)
+if not Net then
+	warn("BotPilots: нет ReplicatedStorage/FlyCrash — боты выключены")
 	return
 end
+local Shared = require(ReplicatedStorage:WaitForChild("FlyCrashShared", 120))
+
+local function ensurePose()
+	local ev = Net:FindFirstChild("Pose")
+	if ev and ev:IsA("UnreliableRemoteEvent") then return ev end
+	-- ждём, пока FlyCrashServer успеет создать Pose
+	local t = os.clock()
+	while os.clock() - t < 90 do
+		ev = Net:FindFirstChild("Pose")
+		if ev and ev:IsA("UnreliableRemoteEvent") then return ev end
+		task.wait(0.25)
+	end
+	-- запасной вариант: создаём сами (клиент FlyCrashClient тоже ждёт Pose)
+	if ev then ev:Destroy() end
+	ev = Instance.new("UnreliableRemoteEvent")
+	ev.Name = "Pose"
+	ev.Parent = Net
+	warn("BotPilots: создал Pose сам — FlyCrashServer не успел")
+	return ev
+end
+
+local PoseEvent = ensurePose()
+local hangar = ReplicatedStorage:WaitForChild("FlyCrashHangar", 180)
+if not hangar then
+	warn("BotPilots: нет FlyCrashHangar — боты выключены")
+	return
+end
+
 local t0 = os.clock()
-while os.clock() - t0 < 120 and not (workspace:GetAttribute("WorldReady") and Net:GetAttribute("Planes")) do
+while os.clock() - t0 < 180 and not (workspace:GetAttribute("WorldReady") and Net:GetAttribute("Planes")) do
 	task.wait(0.5)
 end
--- карта достраивается уже после WorldReady
-while os.clock() - t0 < 60 and not workspace:FindFirstChild("CityAirport") do task.wait(0.5) end
-task.wait(5)
+if not Net:GetAttribute("Planes") then
+	warn("BotPilots: атрибут Planes так и не появился — жду самолёты в ангаре напрямую")
+end
+-- ждём, пока prepPlane положит в ангар хотя бы одну модель с Root
+do
+	local tw = os.clock()
+	while os.clock() - tw < 120 do
+		local ready = 0
+		for _, m in ipairs(hangar:GetChildren()) do
+			if m:IsA("Model") and m:FindFirstChild("Root") and m:FindFirstChild("Core") then
+				ready += 1
+			end
+		end
+		if ready > 0 then break end
+		task.wait(0.5)
+	end
+end
+-- Flights: создаём сами, если сервер ещё не успел
+local flights = workspace:FindFirstChild("Flights")
+if not flights then
+	flights = Instance.new("Folder")
+	flights.Name = "Flights"
+	flights.Parent = workspace
+	print("BotPilots: создал Workspace/Flights (FlyCrashServer ещё не создал)")
+end
+-- карта достраивается уже после WorldReady — ждём CityAirport отдельно, но не блокируем навсегда
+do
+	local tw = os.clock()
+	while os.clock() - tw < 90 and not workspace:FindFirstChild("CityAirport") do
+		task.wait(0.5)
+	end
+end
+task.wait(2)
 
 local function readRunway(rw, name)
 	local model = workspace:FindFirstChild("Runway")
@@ -283,12 +339,18 @@ end
 local templates = {}
 do
 	local all = {}
+	local seen = 0
 	for _, m in ipairs(hangar:GetChildren()) do
+		if not m:IsA("Model") then continue end
+		seen += 1
 		local span, len = m:GetAttribute("FCSpan") or 0, m:GetAttribute("FCLength") or 0
-		local ok = m:IsA("Model") and m:FindFirstChild("Root") and m:FindFirstChild("Core")
+		local hasFrame = m:FindFirstChild("Root") and m:FindFirstChild("Core")
+		-- размах > длины*0.55 отсекает машины; если паспорт ещё кривой — доверяем флагам FC*
+		local wingish = (span > 0 and len > 0 and span > len * 0.55) or (span == 0 and len == 0)
+		local ok = hasFrame
 			and m:GetAttribute("FCCar") ~= true and m:GetAttribute("FCHeli") ~= true
 			and m:GetAttribute("FCTank") ~= true and m:GetAttribute("FCArmed") ~= true
-			and span > len * 0.55 -- у машин «размаха» нет
+			and wingish
 		local low = string.lower(m.Name)
 		for _, w in ipairs(NOT_PLANE) do
 			if string.find(low, w, 1, true) then ok = false end
@@ -297,12 +359,15 @@ do
 	end
 	table.sort(all, function(a, b) return a.parts < b.parts end)
 	for _, t in ipairs(all) do
-		if t.parts <= CFG.MAX_PARTS and t.size <= CFG.MAX_SPAN then table.insert(templates, t.m) end
+		if t.parts <= CFG.MAX_PARTS and (t.size == 0 or t.size <= CFG.MAX_SPAN) then
+			table.insert(templates, t.m)
+		end
 	end
 	if #templates == 0 then
-		for i = 1, math.min(2, #all) do table.insert(templates, all[i].m) end
+		for i = 1, math.min(3, #all) do table.insert(templates, all[i].m) end
 		if #all > 0 then warn("BotPilots: лёгких самолётов нет, беру самые простые из тяжёлых — может тормозить") end
 	end
+	print(("BotPilots: в ангаре моделей %d, кандидатов %d, берём %d"):format(seen, #all, #templates))
 end
 if #templates == 0 then
 	warn("BotPilots: в ангаре нет подходящих самолётов — боты выключены")
@@ -314,15 +379,27 @@ local function makePlane(bot)
 	plane.Name = "Bot_" .. bot.name
 	local root = plane:FindFirstChild("Root")
 	plane.PrimaryPart = root
-	pcall(Shared.applyLivery, plane, rng:NextInteger(1, #Shared.LIVERIES))
+	local livers = Shared.LIVERIES
+	if type(livers) == "table" and #livers > 0 then
+		pcall(Shared.applyLivery, plane, rng:NextInteger(1, #livers))
+	end
 	for _, d in ipairs(plane:GetDescendants()) do
 		if d:IsA("Seat") or d:IsA("VehicleSeat") or d:IsA("ProximityPrompt") or d:IsA("Sound") then
 			d:Destroy()
 		elseif d:IsA("BasePart") then
 			-- призрачный самолёт: игрок не разобьётся о бота
-			d.Anchored, d.CanCollide, d.CanQuery, d.CanTouch, d.CastShadow = true, false, false, false, false
+			-- CanQuery оставляем true у Root/Core — клиентский Pose/клон стабильнее находит модель
+			local keepQuery = d.Name == "Root" or d.Name == "Core"
+			d.Anchored = true
+			d.CanCollide = false
+			d.CanQuery = keepQuery
+			d.CanTouch = false
+			d.CastShadow = false
 		end
 	end
+	-- метка для гонки/отладки: это бот, не игрок
+	plane:SetAttribute("FCBot", true)
+	plane:SetAttribute("FCOwnerName", bot.name)
 	-- винты крутит клиент, ему нужны втулка и группа каждой лопасти
 	local groups, order = {}, 0
 	for _, d in ipairs(plane:GetDescendants()) do
