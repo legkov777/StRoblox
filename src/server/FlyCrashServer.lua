@@ -2808,7 +2808,7 @@ local function loadPlayer(p)
 			for _, c in ipairs(type(h.cars) == "table" and h.cars or {}) do
 				if type(c) == "table" and type(c.n) == "string" and #cars < 3 then table.insert(cars, c) end
 			end
-			table.insert(homes, { l = tonumber(h.l) or 2, lot = tonumber(h.lot), cars = cars })
+			table.insert(homes, { l = tonumber(h.l) or 2, lot = tonumber(h.lot), shut = h.shut == true or nil, cars = cars })
 		end
 	end
 	pdata[p] = { owned = owned, used = used, homes = homes, permits = math.clamp(saved and tonumber(saved.permits) or 0, 0, 2), noSave = noSave }
@@ -7190,6 +7190,29 @@ task.spawn(function()
 		pcall(function() Shared.applyLivery(m, car.l or 1) end)
 		local spot = CFrame.lookAt(c.slots[i], c.slots[i] + Vector3.new(1, 0, 0))
 		m:PivotTo(spot)
+		-- место шириной 12: широкую машину показываем чуть меньше и ставим ровно по середине видимых частей
+		local function bounds()
+			local lo, hi = Vector3.new(1e6, 1e6, 1e6), Vector3.new(-1e6, -1e6, -1e6)
+			for _, d in ipairs(m:GetDescendants()) do
+				if d:IsA("BasePart") and d.CanCollide then
+					local cf, h = spot:ToObjectSpace(d.CFrame), d.Size / 2
+					local r, u, l = cf.RightVector * h.X, cf.UpVector * h.Y, cf.LookVector * h.Z
+					local e = Vector3.new(math.abs(r.X) + math.abs(u.X) + math.abs(l.X), math.abs(r.Y) + math.abs(u.Y) + math.abs(l.Y),
+						math.abs(r.Z) + math.abs(u.Z) + math.abs(l.Z))
+					lo, hi = lo:Min(cf.Position - e), hi:Max(cf.Position + e)
+				end
+			end
+			return lo, hi
+		end
+		local lo, hi = bounds()
+		if hi.X > lo.X then
+			local k = math.min(1, 10.4 / (hi.X - lo.X), 35 / (hi.Z - lo.Z), 10 / (hi.Y - lo.Y))
+			if k < 1 then
+				m:ScaleTo(m:GetScale() * k)
+				lo, hi = bounds()
+			end
+			m:PivotTo(m:GetPivot() + spot:VectorToWorldSpace(Vector3.new(-(lo.X + hi.X) / 2, 0.05 - lo.Y, -(lo.Z + hi.Z) / 2)))
+		end
 		local host = m:FindFirstChild("Core") or m.PrimaryPart or m:FindFirstChildWhichIsA("BasePart", true)
 		if not host then m:Destroy() return nil end
 		local pr = Instance.new("ProximityPrompt")
@@ -7221,13 +7244,24 @@ task.spawn(function()
 		for _, m in ipairs(c.parked or {}) do m:Destroy() end
 		c.parked = {}
 		local d = c.owner and pdata[c.owner]
-		for i, car in ipairs(d and c.rec and c.rec.cars or {}) do
-			local okC, m = pcall(parkedCopy, c, i, car)
+		-- место закреплено за машиной: забрал одну — остальные не сдвигаются
+		local taken, list = {}, d and c.rec and c.rec.cars or {}
+		for _, car in ipairs(list) do
+			if not c.slots[car.b or 0] or taken[car.b] then car.b = nil else taken[car.b] = true end
+		end
+		for _, car in ipairs(list) do
+			for b = 1, SLOTS do
+				if not car.b and not taken[b] then
+					car.b = b
+					taken[b] = true
+				end
+			end
+			local okC, m = pcall(parkedCopy, c, car.b, car)
 			if okC and m then table.insert(c.parked, m) end
 		end
 	end
 
-	---------------- замок: войти можно с ключом от хозяина или пока он сам дома
+	---------------- замок: войти можно с ключом от хозяина или пока он сам дома (если он не закрылся: rec.shut)
 	local ask = Instance.new("RemoteEvent") -- сервер → хозяину: (userId, имя); хозяин → серверу: (userId, пустить?)
 	ask.Name = "HouseAsk"
 	ask.Parent = Net
@@ -7245,12 +7279,13 @@ task.spawn(function()
 	local function lockReset(c)
 		c.guests, c.asked, c.late = {}, {}, {}
 		c.model:SetAttribute("Owner", c.owner and c.owner.UserId or nil)
+		c.showLock(c.owner ~= nil, c.rec ~= nil and c.rec.shut == true)
 	end
 	local function ring(c, p)
 		if not c.owner then return end
 		if c.owner == p then return end
 		if c.guests[p] then say(p, "У тебя уже есть ключ, заходи") return end
-		if ownerHome(c) then say(p, "Хозяин дома, дверь открыта") return end
+		if ownerHome(c) and not c.rec.shut then say(p, "Хозяин дома, дверь открыта") return end
 		local now = os.clock()
 		if c.asked[p] and now - c.asked[p] < 20 then say(p, "Ждём ответа хозяина") return end
 		c.asked[p] = now
@@ -7291,7 +7326,7 @@ task.spawn(function()
 			task.wait(0.2)
 			for _, c in ipairs(houses) do
 				if c.owner and c.owner.Parent then
-					local home = ownerHome(c)
+					local home = ownerHome(c) and not c.rec.shut
 					local door, gate = false, false
 					for _, p in ipairs(Players:GetPlayers()) do
 						local r, hum, ch = rootOf(p)
@@ -7307,7 +7342,7 @@ task.spawn(function()
 								-- хозяин ушёл: даём время выйти самому
 								if not c.late[p] then
 									c.late[p] = os.clock()
-									say(p, "Хозяина нет дома. Выходи или попроси ключ")
+									say(p, c.rec.shut and "Хозяин закрыл дом. Выходи или позвони в дверь" or "Хозяина нет дома. Выходи или попроси ключ")
 								elseif os.clock() - c.late[p] > 8 then
 									c.late[p] = nil
 									task.spawn(putOut, c, p, hum, ch)
@@ -7349,11 +7384,21 @@ task.spawn(function()
 		lockReset(c)
 		paint(c)
 		c.bell.Triggered:Connect(function(p) ring(c, p) end)
-		c.keys.Triggered:Connect(function(p)
-			if c.owner ~= p then return end
-			c.guests, c.asked = {}, {}
-			say(p, "Ключи забраны. Без тебя в дом никто не войдёт")
-		end)
+		for _, q in ipairs(c.keys) do
+			q.Triggered:Connect(function(p)
+				if c.owner ~= p then return end
+				c.guests, c.asked = {}, {}
+				say(p, "Ключи у гостей забраны")
+			end)
+		end
+		for _, q in ipairs(c.locks) do
+			q.Triggered:Connect(function(p)
+				if c.owner ~= p or not c.rec then return end
+				c.rec.shut = not c.rec.shut or nil
+				c.showLock(true, c.rec.shut == true)
+				say(p, c.rec.shut and "Дом закрыт: войдут только те, кому ты дал ключ" or "Дом открыт для всех, пока ты внутри")
+			end)
+		end
 		c.prompt.Triggered:Connect(function(p)
 			local d, m = pdata[p], moneyValue(p)
 			if not d or not m then return end
@@ -7470,7 +7515,13 @@ task.spawn(function()
 					if not busy then
 						f.homeGone = f.homeGone or os.clock()
 						if os.clock() - f.homeGone > 0.8 then -- игрок уже вышел и стоит рядом
-							table.insert(cars, { n = f.name, l = f.livery, s = f.stolen == true or nil })
+							local used, bay, best = {}, nil, math.huge -- ближайшее свободное место
+							for _, q in ipairs(cars) do used[q.b or 0] = true end
+							for b = 1, SLOTS do
+								local far = (c.slots[b] - here).Magnitude
+								if not used[b] and far < best then bay, best = b, far end
+							end
+							table.insert(cars, { n = f.name, l = f.livery, s = f.stolen == true or nil, b = bay })
 							destroyFlight(p)
 							showCars(c)
 							say(p, f.name .. " в гараже")

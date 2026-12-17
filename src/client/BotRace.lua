@@ -1022,9 +1022,11 @@ task.spawn(function()
 			prompts = {}
 			local root = workspace:FindFirstChild("Cottages")
 			for _, house in ipairs(root and root:GetChildren() or {}) do
-				local bell = house:FindFirstChild("DoorBell")
-				for _, q in ipairs(bell and bell:GetChildren() or {}) do
-					if q:IsA("ProximityPrompt") then table.insert(prompts, { q, house }) end
+				for _, name in ipairs({ "DoorBell", "DoorPanel" }) do
+					local bell = house:FindFirstChild(name)
+					for _, q in ipairs(bell and bell:GetChildren() or {}) do
+						if q:IsA("ProximityPrompt") then table.insert(prompts, { q, house }) end
+					end
 				end
 			end
 		end

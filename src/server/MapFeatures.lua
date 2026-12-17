@@ -1162,9 +1162,28 @@ local function cottage(index, root)
 	C.bell = prompt(bell, "Звонок", "Попроситься в гости", 9)
 	C.bell:SetAttribute("For", "guest")
 	C.bell.Enabled = false
-	C.keys = prompt(bell, "Замок", "Забрать ключи у гостей", 6)
-	C.keys:SetAttribute("For", "owner")
-	C.keys.Enabled = false
+	-- кнопки хозяина: снаружи у звонка и внутри у двери
+	local panel = B("DoorPanel", 10.6, 11.4, 4, 5, 0.8, 1.1, C_YEL, Mat.Neon)
+	C.locks, C.keys = {}, {}
+	for _, part in ipairs({ bell, panel }) do
+		local lock, key = prompt(part, "Замок", "", 7), prompt(part, "Ключи", "Забрать у гостей", 7)
+		key.KeyboardKeyCode, key.GamepadKeyCode = Enum.KeyCode.G, Enum.KeyCode.ButtonY
+		key.UIOffset = Vector2.new(0, 76)
+		for _, q in ipairs({ lock, key }) do
+			q:SetAttribute("For", "owner")
+			q.Enabled = false
+		end
+		table.insert(C.locks, lock)
+		table.insert(C.keys, key)
+	end
+	local state = tag(bell, "", C_YEL, 5)
+	function C.showLock(owned, shut)
+		state.Text = not owned and "" or shut and "ВХОД ПО ЗВОНКУ" or "ХОЗЯИН ДОМА — ОТКРЫТО"
+		state.TextColor3 = shut and C_YEL or rgb(120, 255, 150)
+		for _, q in ipairs(C.locks) do
+			q.ActionText = shut and "Пускать всех, пока я дома" or "Никого не пускать без звонка"
+		end
+	end
 	-- двор: фонарь, номер дома, живая изгородь и деревья за домом
 	local num = B("HouseNumber", 21.5, 24.5, 8.2, 10.6, -0.3, 0, accent)
 	sign(num, Enum.NormalId.Right, "№ " .. index, C_WHITE, accent)
