@@ -4306,6 +4306,9 @@ spawnFlight = function(owner, planeName, livery, at)
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
 		if not hum or hum.Health <= 0 or hum.SeatPart then return end
 		if p == owner and not f.noSit and not f.pilotSeat.Occupant then
+			f.pilotSeat.Disabled = false -- после выхода кресло выключено на секунду
+			f.input.pitch, f.input.steer, f.input.vert = 0, 0, 0
+			f.state.steerSm = 0
 			f.pilotSeat:Sit(hum)
 			return
 		end
@@ -5993,33 +5996,73 @@ task.spawn(function()
 		end
 	end
 end)
--- арест другого игрока: только если он недавно угнал машину или дрался
+-- арест другого игрока. Нарушителя (угнал машину, дрался) — в камеру участка на 20 секунд,
+-- обычного игрока можно только остановить на проверку документов: 5 секунд, не чаще раза в полторы минуты
+CAR.checked = setmetatable({}, { __mode = "k" })
 local function arrestPlayer(cop, who)
 	local now = workspace:GetServerTimeNow()
-	if not copFlight(cop) or not who or who == cop or who:GetAttribute("FCCop") or (who:GetAttribute("FCCrime") or 0) < now then return false end
+	if not copFlight(cop) or not who or who == cop or who:GetAttribute("FCCop") or who:GetAttribute("FCInLobby") == true or who:GetAttribute("FCJailed") then return false end
+	local function tell(p, text) if p.Parent then HangarEvent:FireClient(p, "toast", text) end end
+	local wanted = (who:GetAttribute("FCCrime") or 0) > now
 	local cr = cop.Character and cop.Character:FindFirstChild("HumanoidRootPart")
 	local ch = who.Character
 	local h, r = ch and ch:FindFirstChildOfClass("Humanoid"), ch and ch:FindFirstChild("HumanoidRootPart")
 	if not cr or not h or not r or h.Health <= 0 or r.Anchored or (cr.Position - r.Position).Magnitude > 18 then return false end
+	if not wanted then
+		if h.SeatPart then return false end
+		if os.clock() - (CAR.checked[who] or -999) < 90 then
+			tell(cop, who.DisplayName .. ": документы уже проверены")
+			return false
+		end
+		CAR.checked[who] = os.clock()
+		r.Anchored = true
+		tell(who, "Полиция! Проверка документов, стой на месте")
+		tell(cop, "Проверяем документы: " .. who.DisplayName)
+		task.delay(5, function()
+			if r.Parent then r.Anchored = false end
+			tell(who, "Всё в порядке, можешь идти")
+			tell(cop, who.DisplayName .. " ничего не нарушал. Отпустили")
+		end)
+		return true
+	end
 	local tf = flights[who]
 	if h.SeatPart then
 		if not tf or not tf.isCar or math.abs(tf.state.fwd or 0) > 12 then
-			HangarEvent:FireClient(cop, "toast", "Сначала заставь его остановиться!")
+			tell(cop, "Сначала заставь его остановиться!")
 			return false
 		end
 		h.Sit = false
 		task.wait(0.5)
 	end
 	who:SetAttribute("FCCrime", nil)
-	if tf and tf.stolen and tf.isCar and flights[who] == tf then destroyFlight(who) end -- угнанное возвращают хозяину
-	if not r.Parent then return false end
-	r.Anchored = true
-	HangarEvent:FireClient(who, "toast", "Ты арестован! Полицейский: " .. cop.DisplayName .. ". Отпустят через 8 секунд")
-	HangarEvent:FireClient(cop, "toast", "Арестован нарушитель: " .. who.DisplayName)
+	who:SetAttribute("FCJailed", true)
+	if tf and tf.isCar and flights[who] == tf then destroyFlight(who) end -- угнанное возвращают хозяину
+	local station = workspace:FindFirstChild("PoliceStation")
+	local pad = station and station:FindFirstChild("StationPad")
 	addMoney(cop, 60, "Арест")
-	task.delay(8, function()
+	tell(cop, "Арестован: " .. who.DisplayName .. ". Он в камере")
+	tell(who, "Ты арестован! Полицейский: " .. cop.DisplayName .. ". Отпустят через 20 секунд")
+	local cell = pad and pad.CFrame * CFrame.new(-11, 3.6, 34) -- за решёткой, лицом к дороге
+	if not cell and r.Parent then r.Anchored = true end
+	task.spawn(function()
+		local t0 = os.clock()
+		while who.Parent and os.clock() - t0 < 20 do
+			local body = who.Character
+			local hum, root = body and body:FindFirstChildOfClass("Humanoid"), body and body:FindFirstChild("HumanoidRootPart")
+			if cell and hum and root and hum.Health > 0 and ((root.Position - cell.Position) * Vector3.new(1, 0, 1)).Magnitude > 21 then
+				hum.Sit = false
+				task.wait(0.1)
+				if body.Parent then body:PivotTo(cell) end
+			end
+			task.wait(0.4)
+		end
 		if r.Parent then r.Anchored = false end
-		if who.Parent then HangarEvent:FireClient(who, "toast", "Свободен. Больше не нарушай!") end
+		if not who.Parent then return end
+		who:SetAttribute("FCJailed", nil)
+		local body = who.Character
+		local root = body and body:FindFirstChild("HumanoidRootPart")
+		if cell and root and (root.Position - cell.Position).Magnitude < 40 then body:PivotTo(pad.CFrame * CFrame.new(0, 3.6, 0)) end
+		tell(who, "Свободен. Больше не нарушай!")
 	end)
 	return true
 end
@@ -7716,7 +7759,7 @@ do
 			ev:FireClient(p, list, calls[p] ~= nil)
 		elseif what == "cancel" then
 			if calls[p] then calls[p].cancel = true end
-		elseif what == "go" and type(id) == "string" and not calls[p] and p:GetAttribute("FCInLobby") ~= true then
+		elseif what == "go" and type(id) == "string" and not calls[p] and not p:GetAttribute("FCJailed") and p:GetAttribute("FCInLobby") ~= true then
 			for _, q in ipairs(places(p)) do
 				if q.id == id then
 					local call = {}

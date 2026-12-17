@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v181"
+	vl.Text = "v182"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -3970,7 +3970,11 @@ RunService.RenderStepped:Connect(function(dt)
 		Wg.leftPad.Visible = isPilot and isTouch()
 		controls.Visible = isPilot and not isTouch()
 		setJumpBlock(isPilot)
+		for k in pairs(held) do held[k] = false end -- кнопка, зажатая при выходе, не остаётся нажатой до следующей посадки
+		Wg.touchSteerHeld, Wg.touchLookHeld = false, false
+		Wg.touchX, Wg.touchY = 0, 0
 		if isPilot then
+			pollGamepad()
 			throttle = (pl and pl:GetAttribute("Throttle") or 0) / 100
 			throttle = math.clamp(math.floor(throttle / THR_STEP + 0.5) * THR_STEP, 0, 1)
 			thrDirWas, thrHoldT = 0, 0
@@ -4136,11 +4140,9 @@ RunService.RenderStepped:Connect(function(dt)
 		thrDir = 1
 	elseif held.thrDown or (not typing and key(Enum.KeyCode.S)) or (not armed and pad(Enum.KeyCode.ButtonL1)) then
 		thrDir = -1
-	elseif (not isTouch()) and math.abs(stickY) <= dead then
-		-- только геймпад/клавиатура: на телефоне ThrottleFloat = дубль джойстика
-		if seat.ThrottleFloat > 0.5 then thrDir = 1
-		elseif seat.ThrottleFloat < -0.5 then thrDir = -1 end
 	end
+	-- ThrottleFloat / SteerFloat кресла не читаем: стик и клавиши опрошены выше, а кресло помнит положение стика
+	-- на момент посадки. Сел второй раз на ходу — и машину всё время уводило в сторону
 	if math.abs(stickX) > dead then
 		steer = stickX
 	elseif held.right then
@@ -4152,11 +4154,7 @@ RunService.RenderStepped:Connect(function(dt)
 			steer = 1
 		elseif key(Enum.KeyCode.A) or key(Enum.KeyCode.Left) then
 			steer = -1
-		elseif not isTouch() then
-			steer = seat.SteerFloat
 		end
-	elseif not isTouch() then
-		steer = seat.SteerFloat
 	end
 	if Wg.steerStick and Wg.leftZone and Wg.leftZone.Visible and Wg.touchSteerHeld then
 		steer = Wg.touchX or 0
@@ -4314,8 +4312,6 @@ RunService.RenderStepped:Connect(function(dt)
 			pedal = -1
 		elseif math.abs(stickY) > 0.5 then
 			pedal = stickY
-		elseif not isTouch() then
-			pedal = seat.ThrottleFloat
 		end
 		pitch = math.clamp(pedal, -1, 1)
 		throttle = math.max(pitch, 0)

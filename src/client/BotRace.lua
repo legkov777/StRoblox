@@ -913,9 +913,13 @@ task.spawn(function()
 		local now = workspace:GetServerTimeNow()
 		for _, p in ipairs(Players:GetPlayers()) do
 			local pr = p ~= player and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
-			if pr and not pr.Anchored and not p:GetAttribute("FCCop") and (p:GetAttribute("FCCrime") or 0) > now then
+			if pr and not pr.Anchored and not p:GetAttribute("FCCop") and not p:GetAttribute("FCJailed") and p:GetAttribute("FCInLobby") ~= true then
 				local d = (pr.Position - r.Position).Magnitude
-				if d < 16 and d - 20 < score then best, score, text = p, d - 20, "АРЕСТОВАТЬ: " .. p.DisplayName end
+				if (p:GetAttribute("FCCrime") or 0) > now then
+					if d < 16 and d - 20 < score then best, score, text = p, d - 20, "АРЕСТОВАТЬ: " .. p.DisplayName end
+				elseif d < 10 and d - 5 < score then
+					best, score, text = p, d - 5, "ПРОВЕРИТЬ: " .. p.DisplayName
+				end
 			end
 		end
 		local civ = workspace:FindFirstChild("Civilians")
