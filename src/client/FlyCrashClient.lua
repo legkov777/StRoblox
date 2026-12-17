@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v171"
+	vl.Text = "v172"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -402,7 +402,11 @@ task.spawn(function()
 		elseif city and (city.Position - camPos).Magnitude < (home.Position - camPos).Magnitude then
 			target = city
 		end
-		if dealer then
+		local jail = own and own:GetAttribute("FCJail") and workspace:FindFirstChild("PoliceStation")
+		jail = jail and jail:FindFirstChild("StationPad")
+		if jail then
+			target, name, toSafe = jail, "УЧАСТОК", false
+		elseif dealer then
 			target, name, toSafe = dealer, "БАРЫГА", false
 		elseif not own or (own:GetAttribute("FCCar") == true and not toSafe) then
 			hide = true -- пешком и просто в машине метки не нужны

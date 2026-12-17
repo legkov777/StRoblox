@@ -1931,7 +1931,7 @@ do
 			return false
 		end
 		local SPORT = { "jesko", "koenig", "ferrari", "lambo", "porsche", "mclaren", "bugatti", "mustang", "corvette", "supra", "gtr", "sport", "hyper", "huracan", "aventador", "camaro", "viper", "senna" }
-		local POLICE = { "politie", "police", "полиц", "sheriff", "polizei", "cop", "interceptor" }
+		local POLICE = { "politie", "police", "полиц", "sheriff", "polizei", "cop", "interceptor", "skoda" } -- Skoda в гараже — польская POLICJA
 		local EMERG = { "brandweer", "fire", "пожар", "feuerwehr", "ambu", "скор", "rescue", "medic" }
 		local SLOW = { "jeep", "truck", "cyber", "suv", "van", "bus", "btr" }
 		local tier, carLabel = 200, "АВТОМОБИЛЬ"
@@ -2049,7 +2049,7 @@ do
 			carPrice = 6000
 		elseif hasWord(SPORT) then
 			carPrice = 2500
-		elseif hasWord(POLICE) then
+		elseif hasWord(POLICE) and not string.find(lnCar, "skoda", 1, true) then
 			carPrice = 1200
 		elseif hasWord(EMERG) then
 			carPrice = 1000
@@ -2065,6 +2065,7 @@ do
 		elseif taxiCab then
 			carLabel = "ТАКСИ"
 		end
+		m:SetAttribute("FCPolice", (hasWord(POLICE) or string.find(lnCar, "rijkswaterstaat", 1, true) ~= nil) or nil)
 		m:SetAttribute("FCCategory", carLabel)
 		m:SetAttribute("FCTaxi", routeBus and "route" or (taxiCab and "cab" or nil))
 		m:SetAttribute("FCDescription", routeBus and "Маршрутка. Катайся по городу и дави зомби. S / LT — тормоз и задний ход, A — выйти."
@@ -4354,6 +4355,7 @@ local function takeVehicle(p, planeName, cf, livery)
 	if f and f.isCar then -- угнал: можно сдать барыге или оставить себе
 		f.stolen = true
 		f.stolenId = os.clock()
+		if f.plane:GetAttribute("FCPolice") ~= true then p:SetAttribute("FCCrime", workspace:GetServerTimeNow() + 180) end
 		f.plane:SetAttribute("Stolen", true)
 		msg(f, "Угнал! Вези к барыге в гараж через дорогу от аэродрома — или просто катайся.")
 	end
@@ -5931,7 +5933,84 @@ CAR.wreck = wreckBot
 local api = Instance.new("BindableFunction")
 api.Name = "FlyCrashAPI"
 api.Parent = ServerStorage
+-- ПОЛИЦИЯ: кто за рулём полицейской машины или ехал в ней — полицейский, пока машина цела и он не пересел
+local function copFlight(p)
+	local owner = p and Players:GetPlayerByUserId(p:GetAttribute("FCCop") or 0)
+	local f = owner and flights[owner]
+	return f and f.plane:GetAttribute("FCPolice") == true and not f.state.crashed and f or nil, owner
+end
+task.spawn(function()
+	while true do
+		task.wait(0.5)
+		for owner, f in pairs(flights) do
+			if f.plane.Parent and not f.state.crashed and not f.dealt then
+				local police = f.plane:GetAttribute("FCPolice") == true and not f.wanted
+				if police then owner:SetAttribute("FCCop", owner.UserId) end
+				for _, s in ipairs(f.seats) do
+					local rider = s.Occupant and Players:GetPlayerFromCharacter(s.Occupant.Parent)
+					if rider then
+						if police then
+							rider:SetAttribute("FCCop", owner.UserId)
+						elseif rider:GetAttribute("FCCop") then
+							rider:SetAttribute("FCCop", nil)
+						end
+					end
+				end
+			end
+		end
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p:GetAttribute("FCCop") and not copFlight(p) then p:SetAttribute("FCCop", nil) end
+		end
+	end
+end)
+-- арест другого игрока: только если он недавно угнал машину или дрался
+local function arrestPlayer(cop, who)
+	local now = workspace:GetServerTimeNow()
+	if not copFlight(cop) or not who or who == cop or who:GetAttribute("FCCop") or (who:GetAttribute("FCCrime") or 0) < now then return false end
+	local cr = cop.Character and cop.Character:FindFirstChild("HumanoidRootPart")
+	local ch = who.Character
+	local h, r = ch and ch:FindFirstChildOfClass("Humanoid"), ch and ch:FindFirstChild("HumanoidRootPart")
+	if not cr or not h or not r or h.Health <= 0 or r.Anchored or (cr.Position - r.Position).Magnitude > 18 then return false end
+	local tf = flights[who]
+	if h.SeatPart then
+		if not tf or not tf.isCar or math.abs(tf.state.fwd or 0) > 12 then
+			HangarEvent:FireClient(cop, "toast", "Сначала заставь его остановиться!")
+			return false
+		end
+		h.Sit = false
+		task.wait(0.5)
+	end
+	who:SetAttribute("FCCrime", nil)
+	if tf and tf.stolen and tf.isCar and flights[who] == tf then destroyFlight(who) end -- угнанное возвращают хозяину
+	if not r.Parent then return false end
+	r.Anchored = true
+	HangarEvent:FireClient(who, "toast", "Ты арестован! Полицейский: " .. cop.DisplayName .. ". Отпустят через 8 секунд")
+	HangarEvent:FireClient(cop, "toast", "Арестован нарушитель: " .. who.DisplayName)
+	addMoney(cop, 60, "Арест")
+	task.delay(8, function()
+		if r.Parent then r.Anchored = false end
+		if who.Parent then HangarEvent:FireClient(who, "toast", "Свободен. Больше не нарушай!") end
+	end)
+	return true
+end
 api.OnInvoke = function(action, id, a, b)
+	if action == "copCar" then -- машина полицейского: где стоит и кто в экипаже
+		local f, owner = copFlight(Players:GetPlayerByUserId(id))
+		if not f then return nil end
+		return { owner = owner.UserId, token = f.token, pos = f.plane:GetPivot().Position, radius = (f.length or 14) / 2, speed = math.abs(f.state.fwd or 0) }
+	elseif action == "copJail" then -- сколько задержанных в машине
+		local owner = Players:GetPlayerByUserId(id)
+		local f = owner and flights[owner]
+		if f then f.plane:SetAttribute("FCJail", a > 0 and a or nil) end
+		return true
+	elseif action == "copEarn" then
+		local p = Players:GetPlayerByUserId(id)
+		local sum = math.clamp(math.floor(tonumber(a) or 0), 0, 500)
+		if p and sum > 0 then addMoney(p, sum, tostring(b)) end
+		return true
+	elseif action == "copPlayer" then
+		return arrestPlayer(Players:GetPlayerByUserId(id), Players:GetPlayerByUserId(a))
+	end
 	if action == "zombiePunch" then -- a: зомби убит этим ударом
 		local p = Players:GetPlayerByUserId(id)
 		if not p then return false end

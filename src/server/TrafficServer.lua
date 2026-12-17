@@ -247,7 +247,7 @@ local function classify(name)
 	for _, w in ipairs({ "ambu", "скор", "rescue" }) do
 		if string.find(n, w, 1, true) then return "Rescue" end
 	end
-	for _, w in ipairs({ "politie", "police", "полиц", "sheriff", "polizei", "rijkswaterstaat" }) do
+	for _, w in ipairs({ "politie", "police", "полиц", "sheriff", "polizei", "rijkswaterstaat", "skoda" }) do
 		if string.find(n, w, 1, true) then return "Police" end
 	end
 	return "Civilian"
@@ -1414,7 +1414,7 @@ local floorRay = RaycastParams.new()
 floorRay.FilterType = Enum.RaycastFilterType.Include
 floorRay.RespectCanCollide = true
 local function huntFilters()
-	local SOLID = { City = true, Villages = true, Buildings = true, MapFeatures = true, MilitaryBase = true, DealerGarage = true,
+	local SOLID = { City = true, Villages = true, Buildings = true, MapFeatures = true, MilitaryBase = true, DealerGarage = true, PoliceStation = true,
 		HangarBuilding = true, Airport = true, CityAirport = true, PassengerGate = true }
 	local FLOOR = { Roads = true, Runway = true, Taxiways = true, BaseTunnel = true }
 	local walls, floors = {}, { workspace.Terrain }

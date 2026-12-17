@@ -780,3 +780,69 @@ task.spawn(function()
 	end
 	player:GetAttributeChangedSignal("FCShift"):Connect(paint)
 end)
+
+---------------------------------------------------------------- АРЕСТ: кнопка рядом с нарушителем, если ты полицейский
+task.spawn(function()
+	local ev = Net:WaitForChild("PoliceArrest", 300)
+	if not ev then return end
+	local CAS = game:GetService("ContextActionService")
+	local btn = box("TextButton", UDim2.fromOffset(330, 60), UDim2.new(0.5, 0, 0.62, 0))
+	btn.AnchorPoint = Vector2.new(0.5, 0.5)
+	btn.BackgroundColor3, btn.BackgroundTransparency = Color3.fromRGB(30, 80, 180), 0.05
+	btn.Font, btn.TextSize, btn.TextColor3 = Enum.Font.GothamBlack, 20, Color3.new(1, 1, 1)
+	btn.Visible = false
+	local target, bound = nil, false
+	local function arrest()
+		if target and target.Parent then ev:FireServer(target) end
+	end
+	btn.Activated:Connect(arrest)
+	local function find()
+		if not player:GetAttribute("FCCop") or player:GetAttribute("FCShift") then return nil end
+		local c = player.Character
+		local h, r = c and c:FindFirstChildOfClass("Humanoid"), c and c:FindFirstChild("HumanoidRootPart")
+		if not h or not r or h.Health <= 0 or h.SeatPart then return nil end
+		local best, score, text = nil, math.huge, nil
+		local now = workspace:GetServerTimeNow()
+		for _, p in ipairs(Players:GetPlayers()) do
+			local pr = p ~= player and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+			if pr and not pr.Anchored and not p:GetAttribute("FCCop") and (p:GetAttribute("FCCrime") or 0) > now then
+				local d = (pr.Position - r.Position).Magnitude
+				if d < 16 and d - 20 < score then best, score, text = p, d - 20, "АРЕСТОВАТЬ: " .. p.DisplayName end
+			end
+		end
+		local civ = workspace:FindFirstChild("Civilians")
+		for _, m in ipairs(civ and civ:GetChildren() or {}) do
+			local mr = m:FindFirstChild("HumanoidRootPart")
+			if mr and not m:GetAttribute("Cuffed") then
+				local d = (mr.Position - r.Position).Magnitude
+				local thief = m:GetAttribute("Thief") == true
+				if d < (thief and 12 or 7) then
+					local s = d - (thief and 15 or 0) -- вор рядом важнее прохожего
+					if s < score then best, score, text = m, s, thief and "АРЕСТОВАТЬ ВОРА" or "ЗАДЕРЖАТЬ" end
+				end
+			end
+		end
+		return best, text
+	end
+	while true do
+		task.wait(0.12)
+		local text
+		target, text = find()
+		btn.Visible = target ~= nil
+		if target then
+			local pad = string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad"
+			btn.Text = (pad and "Y · " or (touch and "" or "F · ")) .. text
+		end
+		if (target ~= nil) ~= bound then
+			bound = target ~= nil
+			if bound then
+				CAS:BindActionAtPriority("CopArrest", function(_, state)
+					if state == Enum.UserInputState.Begin then arrest() end
+					return Enum.ContextActionResult.Sink
+				end, false, 6000, Enum.KeyCode.ButtonY, Enum.KeyCode.F)
+			else
+				CAS:UnbindAction("CopArrest")
+			end
+		end
+	end
+end)

@@ -558,6 +558,29 @@ local LINES = {
 	car = { "Эй! Это моя машина!", "Полиция! Угоняют!", "Стой! Куда?!", "Я за неё ещё кредит не выплатил!" },
 	talk = { "А он ему и говорит…", "Ха-ха-ха!", "Да ладно?!", "Слышал, зомби видели?", "Пойдём в Макдоналдс?", "Я вчера на самолёте летал.", "Погода сегодня — класс.", "Ты где пропадал?" },
 }
+LINES.cuffed = { "Я ничего не делал!", "Полегче, начальник!", "Мне положен звонок!", "Ладно, ладно, иду…", "Вы ещё пожалеете!" }
+LINES.free = { "Свобода!", "Фух, пронесло!", "Прощайте, лопухи!" }
+LINES.thief = { "Не догонишь!", "Это не я!", "Атас, полиция!", "Ха-ха, кошелёк мой!" }
+local holds = {} -- [владелец полицейской машины] = { token = машина, list = { кто сидит сзади } }
+local copCache = {}
+local function copCar(userId) -- запрос не чаще двух раз в секунду
+	local c = copCache[userId]
+	if not c or os.clock() - c.at > 0.5 then
+		local ok, info = pcall(function() return api:Invoke("copCar", userId) end)
+		c = { at = os.clock(), info = ok and info or nil }
+		copCache[userId] = c
+	end
+	return c.info
+end
+local function nearestCop(pos, dist)
+	local best, bd = nil, dist
+	for _, p in ipairs(Players:GetPlayers()) do
+		local r = p:GetAttribute("FCCop") and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+		local d = r and (r.Position - pos).Magnitude
+		if d and d < bd then best, bd = r, d end
+	end
+	return best
+end
 local function pickMood()
 	local r = math.random()
 	for _, e in ipairs(MOODS) do
@@ -664,6 +687,7 @@ local function punchCivilian(c, from, now, player)
 	local n = CFG.CIV_COINS[hits]
 	if mood == "rich" then n = hits == 1 and 8 or nil end -- отдал всё сразу
 	if n then dropCoins(c.root.Position, n) end
+	if not player:GetAttribute("FCCop") then player:SetAttribute("FCCrime", workspace:GetServerTimeNow() + 45) end -- за драку могут арестовать
 end
 
 punchEvent.OnServerEvent:Connect(function(player)
@@ -819,6 +843,59 @@ local function civBrain(m, hum, root, area)
 		if now < (m:GetAttribute("StunUntil") or 0) then -- сбит с ног
 			task.wait(0.2)
 			continue
+		end
+		-- задержан: идёт за полицейским и садится в его машину
+		local cuffed = m:GetAttribute("Cuffed")
+		if cuffed then
+			local cop = Players:GetPlayerByUserId(cuffed)
+			local cr = cop and cop.Character and cop.Character:FindFirstChild("HumanoidRootPart")
+			local d = cr and (cr.Position - pos).Magnitude or math.huge
+			local car = cop and copCar(cuffed)
+			if not car or d > 170 then
+				m:SetAttribute("Cuffed", nil)
+				m:SetAttribute("Thief", nil)
+				say(m, "free")
+				task.wait(0.5)
+				continue
+			end
+			local h = holds[car.owner]
+			if not h or h.token ~= car.token then
+				h = { token = car.token, list = {} }
+				holds[car.owner] = h
+			end
+			local toCar = Vector3.new(car.pos.X - pos.X, 0, car.pos.Z - pos.Z).Magnitude
+			if toCar < car.radius + 8 and car.speed < 6 and #h.list < 4 then
+				table.insert(h.list, { kind = m:GetAttribute("CuffKind"), by = cuffed, body = m:Clone() })
+				pcall(function()
+					api:Invoke("copJail", car.owner, #h.list)
+					api:Invoke("cafeToast", cuffed, ("В машине задержанных: %d из 4. Вези в участок — метка на экране"):format(#h.list))
+				end)
+				m:Destroy()
+				task.delay(CFG.CIV_RESPAWN, spawnCivilian)
+				return
+			end
+			-- рядом с машиной идёт прямо к ней, иначе — за полицейским
+			local goal = toCar < 26 and car.pos or cr.Position - cr.CFrame.LookVector * 4
+			if toCar < 26 or d > 5.5 then
+				hum.WalkSpeed = d > 30 and 42 or d > 10 and 27 or 14
+				hum:MoveTo(Vector3.new(goal.X, pos.Y, goal.Z))
+			end
+			task.wait(0.2)
+			continue
+		end
+		-- вор: увидел полицейского — бежит, но медленнее бегущего игрока
+		if m:GetAttribute("Thief") then
+			local cr = nearestCop(pos, 75)
+			if cr then
+				local away = Vector3.new(pos.X - cr.Position.X, 0, pos.Z - cr.Position.Z)
+				away = away.Magnitude > 0.1 and away.Unit or Vector3.new(1, 0, 0)
+				local turn = CFrame.Angles(0, math.sin(now * 0.9 + pos.X) * 0.6, 0) -- петляет
+				hum.WalkSpeed = 23
+				hum:MoveTo(pos + turn:VectorToWorldSpace(away) * 40)
+				if math.random() < 0.03 then say(m, "thief") end
+				task.wait(0.3)
+				continue
+			end
 		end
 		-- драка: бежит за обидчиком и бьёт, как зомби. Выдыхается через 15 секунд или после шести ударов
 		if now < (m:GetAttribute("FightUntil") or 0) then
@@ -1035,6 +1112,227 @@ do
 		end
 	end)
 end
+
+---------------------------------------------------------------- ПОЛИЦИЯ: арест, участок и камера
+task.spawn(function()
+	local PAY = { thief = { 80, "Пойман вор" }, brawl = { 50, "Пойман драчун" }, clean = { 5, "Невиновен, отпустили" } }
+	local ev = Instance.new("RemoteEvent")
+	ev.Name = "PoliceArrest"
+	ev.Parent = Net
+	local last = {}
+	Players.PlayerRemoving:Connect(function(p)
+		last[p] = nil
+		holds[p.UserId] = nil
+		copCache[p.UserId] = nil
+	end)
+	local function tell(id, text) pcall(function() api:Invoke("cafeToast", id, text) end) end
+	ev.OnServerEvent:Connect(function(p, who)
+		local now = os.clock()
+		if typeof(who) ~= "Instance" or not p:GetAttribute("FCCop") or now - (last[p] or 0) < 0.4 then return end
+		last[p] = now
+		if who:IsA("Player") then
+			pcall(function() api:Invoke("copPlayer", p.UserId, who.UserId) end)
+			return
+		end
+		local ch = p.Character
+		local h, r = ch and ch:FindFirstChildOfClass("Humanoid"), ch and ch:FindFirstChild("HumanoidRootPart")
+		local wr, wh = who.Parent == civFolder and rootOf(who), who:FindFirstChildOfClass("Humanoid")
+		if not h or not r or h.Health <= 0 or h.SeatPart or not wr or not wh or wh.Health <= 0 or who:GetAttribute("Cuffed") then return end
+		if (wr.Position - r.Position).Magnitude > 13 then return end
+		local kind = who:GetAttribute("Thief") and "thief" or (who:GetAttribute("FightUntil") or 0) > now and "brawl" or "clean"
+		who:SetAttribute("CuffKind", kind)
+		who:SetAttribute("Cuffed", p.UserId)
+		who:SetAttribute("FightUntil", nil)
+		who:SetAttribute("FearUntil", nil)
+		wh.PlatformStand = false
+		say(who, "cuffed")
+		local tag = who:FindFirstChild("ThiefTag", true)
+		if tag then tag:Destroy() end
+		tell(p.UserId, kind == "clean" and "Задержан. Но, кажется, он ничего не сделал…" or "Задержан! Веди его к своей машине")
+	end)
+
+	-- участок: через дорогу от аэродрома, рядом с трассой
+	while not workspace:GetAttribute("MapDone") do task.wait(1) end
+	local t0 = os.clock()
+	while not workspace:FindFirstChild("DealerGarage") and os.clock() - t0 < 12 do task.wait(0.5) end
+	local over = OverlapParams.new()
+	over.FilterType = Enum.RaycastFilterType.Exclude
+	local skip = { workspace.Terrain, zombiesLive, civFolder }
+	for _, n in ipairs({ "Vegetation", "Traffic", "WorldBounds", "TireTracks", "Flights", "BotPilots" }) do
+		local x = workspace:FindFirstChild(n)
+		if x then table.insert(skip, x) end
+	end
+	over.FilterDescendantsInstances = skip
+	local rp = RaycastParams.new()
+	rp.FilterType = Enum.RaycastFilterType.Include
+	rp.FilterDescendantsInstances = { workspace:FindFirstChild("Roads") or workspace.Terrain }
+	local at
+	for _, z in ipairs({ 560, 740, 800, 1000, 1080, 1160, 1250, 1350, -120, -220, -320, -420, -740, -820, -900 }) do
+		local hit = workspace:Raycast(Vector3.new(-700, 300, z), Vector3.new(0, -400, 0), rp)
+		local y = hit and hit.Position.Y or 1.2
+		if #workspace:GetPartBoundsInBox(CFrame.new(-775, y + 14, z), Vector3.new(96, 24, 60), over) == 0 then
+			at = Vector3.new(-796, y - 0.5, z)
+			break
+		end
+	end
+	if not at then
+		warn("OutbreakServer: полицейскому участку не нашлось места")
+		return
+	end
+	workspace.Terrain:FillBlock(CFrame.new(-771, at.Y - 8, at.Z), Vector3.new(112, 16, 72), Enum.Material.Grass)
+	workspace.Terrain:FillBlock(CFrame.new(-771, at.Y + 22, at.Z), Vector3.new(112, 44, 72), Enum.Material.Air)
+	local veg = workspace:FindFirstChild("Vegetation")
+	for _, q in ipairs(veg and veg:GetChildren() or {}) do
+		if q:IsA("BasePart") and math.abs(q.Position.X + 771) < 64 and math.abs(q.Position.Z - at.Z) < 44 then q:Destroy() end
+	end
+	local house = Instance.new("Model")
+	house.Name = "PoliceStation"
+	local base = CFrame.new(at) * CFrame.Angles(0, math.rad(-90), 0) -- перёд (−Z) к трассе
+	local M = Enum.Material
+	local BLUE, WHITE, GREY, DARK = Color3.fromRGB(30, 80, 180), Color3.fromRGB(232, 236, 242), Color3.fromRGB(130, 134, 140), Color3.fromRGB(50, 54, 60)
+	local function part(name, size, cf, color, mat, ghost)
+		local q = Instance.new("Part")
+		q.Name, q.Size, q.CFrame, q.Color, q.Material = name, size, base * cf, color, mat or M.SmoothPlastic
+		q.Anchored = true
+		if ghost then q.CanCollide, q.CanQuery, q.CanTouch = false, false, false end
+		q.Parent = house
+		return q
+	end
+	part("Floor", Vector3.new(46, 0.6, 34), CFrame.new(0, 0.1, 0), GREY, M.Concrete)
+	part("Back", Vector3.new(46, 16, 1), CFrame.new(0, 8, 16.5), WHITE)
+	for _, s in ipairs({ -22.5, 22.5 }) do part("Side", Vector3.new(1, 16, 34), CFrame.new(s, 8, 0), WHITE) end
+	part("Middle", Vector3.new(1, 16, 34), CFrame.new(0, 8, 0), WHITE)
+	part("Roof", Vector3.new(49, 1, 37), CFrame.new(0, 16.5, 0), DARK)
+	part("Stripe", Vector3.new(47, 2, 0.4), CFrame.new(0, 14.5, -17), BLUE)
+	-- слева (если смотреть с дороги) — дежурная часть, справа — камера с решёткой
+	part("Front", Vector3.new(8, 14, 1), CFrame.new(18.5, 7, -16.5), WHITE)
+	part("Front", Vector3.new(7, 14, 1), CFrame.new(3.5, 7, -16.5), WHITE)
+	part("Desk", Vector3.new(12, 3.6, 2.4), CFrame.new(11, 2.2, 3), Color3.fromRGB(110, 78, 50), M.Wood)
+	part("Lamp", Vector3.new(8, 0.4, 2), CFrame.new(11, 15.7, 0), Color3.fromRGB(240, 246, 255), M.Neon, true)
+	for i = 0, 10 do part("Bars", Vector3.new(0.5, 14, 0.5), CFrame.new(-21.5 + i * 2.1, 7.3, -16.5), DARK, M.Metal) end
+	part("BarTop", Vector3.new(22, 0.6, 0.6), CFrame.new(-11.2, 10, -16.5), DARK, M.Metal)
+	part("BarLow", Vector3.new(22, 0.6, 0.6), CFrame.new(-11.2, 4, -16.5), DARK, M.Metal)
+	part("Bunk", Vector3.new(14, 1.6, 4), CFrame.new(-12, 1.2, 14), Color3.fromRGB(90, 96, 104), M.Metal)
+	local sign = part("Sign", Vector3.new(36, 5, 0.6), CFrame.new(0, 19.5, -17.6), BLUE)
+	local sg = Instance.new("SurfaceGui")
+	sg.Face, sg.SizingMode, sg.PixelsPerStud = Enum.NormalId.Front, Enum.SurfaceGuiSizingMode.PixelsPerStud, 20
+	sg.Parent = sign
+	local l = Instance.new("TextLabel")
+	l.Size, l.BackgroundTransparency, l.TextScaled = UDim2.fromScale(1, 1), 1, true
+	l.Font, l.TextColor3, l.Text = Enum.Font.GothamBlack, Color3.new(1, 1, 1), "ПОЛИЦИЯ · УЧАСТОК"
+	l.Parent = sg
+	part("PadSlab", Vector3.new(30, 0.6, 34), CFrame.new(0, 0.1, -33), DARK, M.Asphalt)
+	part("Drive", Vector3.new(26, 0.6, 36), CFrame.new(0, 0.12, -67), DARK, M.Asphalt)
+	local pad = part("StationPad", Vector3.new(26, 0.12, 30), CFrame.new(0, 0.5, -33), Color3.fromRGB(60, 140, 255), M.Neon, true)
+	pad.Transparency = 0.5
+	pcall(function() house.ModelStreamingMode = Enum.ModelStreamingMode.Persistent end)
+	house.Parent = workspace
+	print(("OutbreakServer: полицейский участок — %.0f, %.0f"):format(at.X, at.Z))
+
+	-- сдать задержанных: остановиться на синей площадке
+	local cell = {}
+	local function lockUp(body)
+		local hum, root = body:FindFirstChildOfClass("Humanoid"), rootOf(body)
+		if not hum or not root then body:Destroy() return end
+		for _, d in ipairs(body:GetDescendants()) do
+			if d:IsA("BillboardGui") then d:Destroy() end
+		end
+		for _, k in ipairs({ "Cuffed", "Thief", "StunUntil" }) do body:SetAttribute(k, nil) end
+		root.Anchored = true
+		local i = #cell + 1
+		for k = 1, 8 do if not cell[k] then i = k break end end
+		cell[i] = body
+		local spot = base * CFrame.new(-19 + ((i - 1) % 4) * 4.8, 0.4 + hum.HipHeight + root.Size.Y / 2, i > 4 and 2 or -8)
+		body:PivotTo(spot) -- лицом к решётке
+		body.Parent = house
+		setupAnimation(body, hum)
+		say(body, "cuffed")
+		task.delay(70, function()
+			if cell[i] == body then cell[i] = nil end
+			body:Destroy()
+		end)
+	end
+	local function deliver()
+		for id, h in pairs(holds) do
+			if #h.list > 0 then
+				local car = copCar(id)
+				if not car or car.token ~= h.token then
+					holds[id] = nil -- машину потеряли: задержанные сбежали
+					tell(id, "Задержанные сбежали!")
+				else
+					local o = pad.CFrame:PointToObjectSpace(car.pos)
+					if math.abs(o.X) < 13 + car.radius and math.abs(o.Z) < 15 + car.radius and math.abs(o.Y) < 14 and car.speed < 4 then
+						holds[id] = nil
+						pcall(function() api:Invoke("copJail", id, 0) end)
+						for _, e in ipairs(h.list) do
+							local pay = PAY[e.kind] or PAY.clean
+							for _, p in ipairs(Players:GetPlayers()) do -- напарнику платят столько же
+								if p:GetAttribute("FCCop") == id then
+									pcall(function() api:Invoke("copEarn", p.UserId, pay[1], pay[2]) end)
+								end
+							end
+							if e.kind == "clean" then e.body:Destroy() else lockUp(e.body) end
+							task.wait(0.6)
+						end
+					end
+				end
+			end
+		end
+	end
+
+	-- воры появляются, только когда есть кому ловить
+	local function tagThief(m)
+		local head = m:FindFirstChild("Head") or rootOf(m)
+		m:SetAttribute("Thief", true)
+		local bb = Instance.new("BillboardGui")
+		bb.Name = "ThiefTag"
+		bb.Size, bb.StudsOffset, bb.MaxDistance, bb.AlwaysOnTop = UDim2.fromOffset(90, 30), Vector3.new(0, 4.6, 0), 420, true
+		bb.Parent = head
+		local tl = Instance.new("TextLabel")
+		tl.Size, tl.BackgroundColor3, tl.BackgroundTransparency = UDim2.fromScale(1, 1), Color3.fromRGB(200, 40, 40), 0.1
+		tl.Font, tl.TextScaled, tl.TextColor3, tl.Text = Enum.Font.GothamBlack, true, Color3.new(1, 1, 1), "ВОР!"
+		tl.Parent = bb
+		Instance.new("UICorner").Parent = tl
+		task.delay(150, function()
+			if m.Parent and not m:GetAttribute("Cuffed") then
+				m:SetAttribute("Thief", nil)
+				bb:Destroy()
+			end
+		end)
+	end
+	local nextThief, told = 0, {}
+	while true do
+		task.wait(0.5)
+		pcall(deliver)
+		local now = os.clock()
+		if now > nextThief then
+			nextThief = now + 12
+			for _, p in ipairs(Players:GetPlayers()) do
+				local r = p:GetAttribute("FCCop") and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+				if r then
+					if not told[p] then
+						told[p] = true
+						tell(p.UserId, "Ты полицейский! Лови воров с красной меткой и вези в участок")
+					end
+					local thieves, pool = 0, {}
+					for _, m in ipairs(civFolder:GetChildren()) do
+						local mr = rootOf(m)
+						if mr and (mr.Position - r.Position).Magnitude < 900 then
+							if m:GetAttribute("Thief") then
+								thieves += 1
+							elseif not m:GetAttribute("Cuffed") and (mr.Position - r.Position).Magnitude > 35 then
+								table.insert(pool, m)
+							end
+						end
+					end
+					if thieves < 2 and #pool > 0 then tagThief(pool[math.random(#pool)]) end
+				else
+					told[p] = nil
+				end
+			end
+		end
+	end
+end)
 
 ---------------------------------------------------------------- КАФЕ: купить еду или встать за кассу
 -- Координаты P(x, y, z) — в исходном размере модели, FlyCrashServer увеличил её и записал MapO и MapS.
