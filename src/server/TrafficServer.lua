@@ -36,7 +36,7 @@ local CFG = {
 	WRECK_LIFE = 25, MAX_WRECKS = 3,
 	MAX_LEN = 42,              -- длиннее — не берём в трафик (автобусы, фуры)
 }
-local ROADS = "420,-1900,420,2600;-700,-1900,-700,1900;-2600,1900,420,1900;-1900,-1200,420,-1200;420,2600,1900,2600;420,1700,1900,1700;1900,1700,1900,2600;420,450,2250,450;420,-1500,2250,-1500;2250,-1500,2250,450;-700,900,-1300,900;-1300,900,-1300,1900;-700,-600,-1900,-600;-1900,-1200,-1900,-600;-450,-1200,-450,-2700"
+local ROADS = "420,-1900,420,2600;-700,-1900,-700,1900;-2600,1900,420,1900;-1900,-1200,420,-1200;420,2600,1900,2600;420,1700,1900,1700;1900,1700,1900,2600;420,450,2250,450;420,-1500,2250,-1500;2250,-1500,2250,450;-700,900,-1300,900;-1300,900,-1300,1900;-700,-600,-1900,-600;-1900,-1200,-1900,-600;-450,-1200,-450,-2700;-700,-1900,420,-1900"
 
 local folder = workspace:FindFirstChild("Traffic") or Instance.new("Folder")
 folder.Name = "Traffic"
@@ -694,7 +694,12 @@ local function arrive(c)
 	local prev = c.path[#c.path - 1]
 	local options = {}
 	for _, l in ipairs(cur.links) do
-		if l ~= prev then table.insert(options, l) end
+		if l ~= prev and #l.links > 1 then table.insert(options, l) end -- в тупик не едем: там разворачивались на месте
+	end
+	if #options == 0 then
+		for _, l in ipairs(cur.links) do
+			if l ~= prev then table.insert(options, l) end
+		end
 	end
 	if #options == 0 then options = cur.links end
 	c.path, c.idx, c.t = { cur, options[math.random(#options)] }, 1, 0
@@ -733,7 +738,7 @@ local function trafficLimit(c, want)
 				local d2 = Vector3.new(nxt.pos.X - b.pos.X, 0, nxt.pos.Z - b.pos.Z)
 				if d2.Magnitude > 1 then
 					local turn = math.acos(math.clamp(dir:Dot(d2.Unit), -1, 1))
-					if turn > 0.45 then want = math.min(want, 28) end
+					if turn > 0.45 then want = math.min(want, 22) end
 				end
 			else
 				if remain < 30 then want = math.min(want, 24) end
@@ -875,7 +880,7 @@ local function place(c, dt)
 	if c.state == "Work" and c.task == "block" then desired += math.pi / 2 end
 	if not c.yaw then c.yaw = desired end
 	local diff = math.atan2(math.sin(desired - c.yaw), math.cos(desired - c.yaw))
-	local rate = 2.4 / (1 + c.speed / 28)
+	local rate = 3.6 / (1 + c.speed / 34)
 	c.yaw += math.clamp(diff, -rate * dt, rate * dt)
 	-- руль: чем больше ещё доворачивать, тем сильнее вывернуты передние колёса
 	local steer = math.clamp(diff / 0.55, -1, 1)

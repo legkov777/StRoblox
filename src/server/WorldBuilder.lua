@@ -63,7 +63,7 @@ Terrain.WaterWaveSpeed = 8
 Terrain.WaterReflectance = 0.6
 
 -- Природный рельеф: холмы, озёра, поля, рваный берег, хребты. Аэропорты остаются ровными.
-require(game:GetService("ServerScriptService"):WaitForChild("NaturalTerrain")).build({ roads = "420,-1900,420,2600;-700,-1900,-700,1900;-2600,1900,420,1900;-1900,-1200,420,-1200;420,2600,1900,2600;420,1700,1900,1700;1900,1700,1900,2600;420,450,2250,450;420,-1500,2250,-1500;2250,-1500,2250,450;-700,900,-1300,900;-1300,900,-1300,1900;-700,-600,-1900,-600;-1900,-1200,-1900,-600;-450,-1200,-450,-2700" })
+require(game:GetService("ServerScriptService"):WaitForChild("NaturalTerrain")).build({ roads = "420,-1900,420,2600;-700,-1900,-700,1900;-2600,1900,420,1900;-1900,-1200,420,-1200;420,2600,1900,2600;420,1700,1900,1700;1900,1700,1900,2600;420,450,2250,450;420,-1500,2250,-1500;2250,-1500,2250,450;-700,900,-1300,900;-1300,900,-1300,1900;-700,-600,-1900,-600;-1900,-1200,-1900,-600;-450,-1200,-450,-2700;-700,-1900,420,-1900" })
 workspace:SetAttribute("WorldReady", true)
 print("FlyCrash: WorldReady рано — ангар открыт, карта достраивается")
 
@@ -123,7 +123,11 @@ local function buildMilitaryBase()
 	local YELLOW = Color3.fromRGB(214, 176, 42)
 	local RY = 3.2
 	-- только Terrain-газон: Part Ground давал z-fighting с асфальтом/травой
-	Terrain:FillBlock(CFrame.new(BX, RY - 3.2, BZ - 40), Vector3.new(1040, 5.5, 1760), Enum.Material.Grass)
+	-- газон раньше был уже выемки, и вокруг базы оставался сухой ров. Теперь плита шире, края сходят ступенями
+	for _, s in ipairs({ { 64, 1.2 }, { 32, 2.5 }, { 4, 3.9 } }) do
+		local low = -12
+		Terrain:FillBlock(CFrame.new(BX, (s[2] + low) / 2, BZ - 40), Vector3.new(1100 + s[1] * 2, s[2] - low, 1860 + s[1] * 2), Enum.Material.Grass)
+	end
 	local function box(name, size, cf, color, mat, query)
 		return part(base, name, size, cf, color, {
 			Material = mat or Enum.Material.Concrete,
@@ -169,26 +173,22 @@ local function buildMilitaryBase()
 		deco("ThreshS", Vector3.new(8, 0.08, 3), CFrame.new(BX + RW_X - 25 + i * 10, RY + 1.78, BZ + RW_Z + RW_L / 2 - 18), WHITE)
 	end
 	-- рулёжка к перрону/ангарам справа от полосы
-	road(48, 420, 20, -120)
-	road(220, 90, 80, -220)
+	road(60, 420, -40, -120) -- вплотную к полосе, под стоянкой самолётов (раньше шла сквозь казармы)
 	-- перрон самолётов у ангаров
-	road(280, 100, 100, -185)
+	road(380, 120, 130, -185)
 	-- главная дорога от ворот и кольцо
 	road(24, 520, 160, 40)
-	line(0.4, 460, 156, 50)
-	line(0.4, 460, 164, 50)
-	road(320, 20, 160, 95)
-	line(280, 0.4, 160, 95)
+	line(0.4, 420, 156, 85)
+	line(0.4, 420, 164, 85)
+	road(330, 20, 155, 95)
 	part(base, "Round", Vector3.new(0.45, 48, 48), CFrame.new(BX + 160, RY + 1.15, BZ + 95) * CFrame.Angles(0, 0, math.rad(90)),
 		ASPH, { Shape = Enum.PartType.Cylinder, Material = Enum.Material.Asphalt, CanCollide = true })
-	part(base, "Island", Vector3.new(3, 16, 16), CFrame.new(BX + 160, RY + 2.4, BZ + 95) * CFrame.Angles(0, 0, math.rad(90)),
-		GRASS, { Shape = Enum.PartType.Cylinder, Material = Enum.Material.Grass })
 	-- стоянка у ворот и танковый двор справа
 	road(110, 78, 40, 220)
-	for i = -2, 2 do
-		line(0.35, 30, 10 + i * 18, 220)
-	end
-	road(24, 110, 160, 300)
+	road(24, 502, 160, 549) -- до самых ворот: раньше асфальт обрывался посреди газона
+	line(0.4, 490, 156, 540)
+	line(0.4, 490, 164, 540)
+	road(56, 20, 121, 220)
 	road(200, 120, 250, 200)
 	-- КПП у южных ворот
 	local gz = BZ + fenceS
@@ -204,12 +204,22 @@ local function buildMilitaryBase()
 	local function block(name, sx, sy, sz, x, z, color)
 		local b = box(name, Vector3.new(sx, sy, sz), CFrame.new(BX + x, RY + sy * 0.5 + 1, BZ + z), color, Enum.Material.Concrete)
 		box(name .. "Roof", Vector3.new(sx + 4, 1.3, sz + 4), CFrame.new(BX + x, RY + sy + 1.6, BZ + z), Color3.fromRGB(168, 170, 164), Enum.Material.Slate)
+		if name ~= "Hangar" then -- окна и дверь, чтобы это были дома, а не серые коробки
+			for _, s in ipairs({ -1, 1 }) do
+				for wx = -sx / 2 + 8, sx / 2 - 8, 10 do
+					if s < 0 or math.abs(wx) > 5 then
+						deco("BaseWindow", Vector3.new(5, 3.4, 0.3), CFrame.new(BX + x + wx, RY + 1 + sy * 0.62, BZ + z + s * (sz / 2 + 0.1)), Color3.fromRGB(96, 140, 168))
+					end
+				end
+			end
+			deco("BaseDoor", Vector3.new(6, 8, 0.3), CFrame.new(BX + x, RY + 5, BZ + z + sz / 2 + 0.1), Color3.fromRGB(70, 78, 58))
+		end
 		return b
 	end
 	block("Barracks", 78, 12, 32, 40, -20, Color3.fromRGB(186, 188, 180))
 	block("Barracks", 88, 14, 36, 45, 55, Color3.fromRGB(176, 178, 170))
 	block("Barracks", 46, 11, 26, 20, 130, Color3.fromRGB(168, 170, 162))
-	block("HQ", 64, 16, 36, 90, 20, CONC)
+	block("HQ", 64, 16, 36, 115, 14, CONC) -- стоял углом внутри казармы
 	box("Tower", Vector3.new(12, 42, 12), CFrame.new(BX + 200, RY + 22, BZ - 40), OLIVE, Enum.Material.Concrete)
 	box("TowerCab", Vector3.new(18, 8, 18), CFrame.new(BX + 200, RY + 46, BZ - 40), Color3.fromRGB(170, 206, 214), Enum.Material.Glass)
 	box("RadarMast", Vector3.new(6, 28, 6), CFrame.new(BX + 250, RY + 15, BZ - 55), Color3.fromRGB(150, 46, 40), Enum.Material.Metal)
@@ -224,22 +234,15 @@ local function buildMilitaryBase()
 		Color3.fromRGB(54, 56, 52), { Shape = Enum.PartType.Cylinder, Material = Enum.Material.Asphalt, CanCollide = false, CanQuery = false })
 	deco("HeliH", Vector3.new(2.2, 0.1, 14), CFrame.new(BX + 340, RY + 2.05, BZ - 200), WHITE)
 	for _, fx in ipairs({ -22, 0, 22 }) do
-		part(base, "Fuel", Vector3.new(22, 14, 14), CFrame.new(BX + 300 + fx, RY + 13, BZ + 10) * CFrame.Angles(0, 0, math.rad(90)),
+		part(base, "Fuel", Vector3.new(22, 14, 14), CFrame.new(BX + 300 + fx, RY + 12, BZ + 10) * CFrame.Angles(0, 0, math.rad(90)),
 			WHITE, { Shape = Enum.PartType.Cylinder, Material = Enum.Material.Metal })
 	end
 	box("FuelCanopy", Vector3.new(70, 1, 28), CFrame.new(BX + 300, RY + 10, BZ + 70), Color3.fromRGB(70, 74, 68), Enum.Material.Metal)
 	box("Pump", Vector3.new(18, 6, 10), CFrame.new(BX + 300, RY + 4, BZ + 70), CONC, Enum.Material.Concrete)
-	box("Bunker", Vector3.new(26, 9, 18), CFrame.new(BX + 360, RY + 5.5, BZ + 170), Color3.fromRGB(92, 112, 72), Enum.Material.Grass)
-	box("Bunker", Vector3.new(26, 9, 18), CFrame.new(BX + 360, RY + 5.5, BZ + 220), Color3.fromRGB(92, 112, 72), Enum.Material.Grass)
-	for _, px in ipairs({ 200, 250, 300 }) do
-		for _, pz in ipairs({ 170, 230 }) do
-			deco("Park", Vector3.new(36, 0.06, 18), CFrame.new(BX + px, RY + 1.50, BZ + pz), Color3.fromRGB(62, 66, 58))
-			line(34, 0.35, px, pz + 9)
+	for _, x in ipairs({ -32, 32 }) do -- навес заправки висел в воздухе: ставим на столбы
+		for _, z in ipairs({ -11, 11 }) do
+			box("CanopyPost", Vector3.new(1.2, 6, 1.2), CFrame.new(BX + 300 + x, RY + 6.8, BZ + 70 + z), Color3.fromRGB(150, 152, 148), Enum.Material.Metal)
 		end
-	end
-	-- стоянки самолётов у полосы (рулёжка)
-	for i = 0, 3 do
-		deco("JetPad", Vector3.new(42, 0.08, 28), CFrame.new(BX + RW_X + 70, RY + 1.76, BZ + RW_Z - 180 + i * 70), Color3.fromRGB(58, 60, 56))
 	end
 	local function wall(sx, sz, x, z)
 		-- стена из секций по ~20: каждую можно проломить отдельно (FlyCrashServer, CAR.knock)
@@ -280,7 +283,7 @@ local function buildMilitaryBase()
 				if p:IsA("BasePart") then
 					local dx = math.abs(p.Position.X - BX)
 					local dz = math.abs(p.Position.Z - BZ)
-					if dx < 460 and dz < 900 then table.insert(drop, p) end
+					if dx < 620 and dz < 1010 then table.insert(drop, p) end
 				end
 			end
 			for _, p in ipairs(drop) do p:Destroy() end
@@ -870,7 +873,7 @@ end)
 
 ---------------------------------------------------------------- РЕЛЬЕФ: холмы между трассами, коридор дороги остаётся ровным
 if false then
-	local ROADS = "420,-1900,420,2600;-700,-1900,-700,1900;-2600,1900,420,1900;-1900,-1200,420,-1200;420,2600,1900,2600;420,1700,1900,1700;1900,1700,1900,2600;420,450,2250,450;420,-1500,2250,-1500;2250,-1500,2250,450;-700,900,-1300,900;-1300,900,-1300,1900;-700,-600,-1900,-600;-1900,-1200,-1900,-600;-450,-1200,-450,-2700"
+	local ROADS = "420,-1900,420,2600;-700,-1900,-700,1900;-2600,1900,420,1900;-1900,-1200,420,-1200;420,2600,1900,2600;420,1700,1900,1700;1900,1700,1900,2600;420,450,2250,450;420,-1500,2250,-1500;2250,-1500,2250,450;-700,900,-1300,900;-1300,900,-1300,1900;-700,-600,-1900,-600;-1900,-1200,-1900,-600;-450,-1200,-450,-2700;-700,-1900,420,-1900"
 	local function nearRoad(x, z, pad)
 		local pad2 = pad * pad
 		for entry in string.gmatch(ROADS, "[^;]+") do
@@ -988,7 +991,7 @@ end
 
 ---------------------------------------------------------------- ДОРОГИ: только под прямым углом, асфальт выше травы
 do
-	local ROADS = "420,-1900,420,2600;-700,-1900,-700,1900;-2600,1900,420,1900;-1900,-1200,420,-1200;420,2600,1900,2600;420,1700,1900,1700;1900,1700,1900,2600;420,450,2250,450;420,-1500,2250,-1500;2250,-1500,2250,450;-700,900,-1300,900;-1300,900,-1300,1900;-700,-600,-1900,-600;-1900,-1200,-1900,-600;-450,-1200,-450,-2700"
+	local ROADS = "420,-1900,420,2600;-700,-1900,-700,1900;-2600,1900,420,1900;-1900,-1200,420,-1200;420,2600,1900,2600;420,1700,1900,1700;1900,1700,1900,2600;420,450,2250,450;420,-1500,2250,-1500;2250,-1500,2250,450;-700,900,-1300,900;-1300,900,-1300,1900;-700,-600,-1900,-600;-1900,-1200,-1900,-600;-450,-1200,-450,-2700;-700,-1900,420,-1900"
 	local ROAD_W, TOP = 24, 1.2
 	local WHITE = Color3.fromRGB(235, 235, 235)
 	local old = workspace:FindFirstChild("Roads")
@@ -1341,7 +1344,7 @@ end
 pcall(function()
 	local SSS = game:GetService("ServerScriptService")
 	local NT = require(SSS:WaitForChild("NaturalTerrain"))
-	require(SSS:WaitForChild("MapFeatures")).build(NT, "420,-1900,420,2600;-700,-1900,-700,1900;-2600,1900,420,1900;-1900,-1200,420,-1200;420,2600,1900,2600;420,1700,1900,1700;1900,1700,1900,2600;420,450,2250,450;420,-1500,2250,-1500;2250,-1500,2250,450;-700,900,-1300,900;-1300,900,-1300,1900;-700,-600,-1900,-600;-1900,-1200,-1900,-600;-450,-1200,-450,-2700")
+	require(SSS:WaitForChild("MapFeatures")).build(NT, "420,-1900,420,2600;-700,-1900,-700,1900;-2600,1900,420,1900;-1900,-1200,420,-1200;420,2600,1900,2600;420,1700,1900,1700;1900,1700,1900,2600;420,450,2250,450;420,-1500,2250,-1500;2250,-1500,2250,450;-700,900,-1300,900;-1300,900,-1300,1900;-700,-600,-1900,-600;-1900,-1200,-1900,-600;-450,-1200,-450,-2700;-700,-1900,420,-1900")
 end)
 
 ---------------------------------------------------------------- ВЪЕЗД В АЭРОПОРТ: обрыв, река, серпантин, город за мостом
@@ -2130,7 +2133,7 @@ end)
 ---------------------------------------------------------------- ТОННЕЛЬ: холм над дорогой, проезд вырезан в ландшафте
 local function buildTunnel(name, cx, cz, alongZ, length)
 	clearNamed(name)
-	local ROAD_W = 24
+	local ROAD_W = 44 -- по две машины в каждую сторону: встречные свободно расходятся
 	local roads = workspace:FindFirstChild("Roads")
 	local ray = RaycastParams.new()
 	ray.FilterType = Enum.RaycastFilterType.Include
@@ -2181,6 +2184,39 @@ local function buildTunnel(name, cx, cz, alongZ, length)
 	local cutH = y0 + boreH - bottom
 	local bore = alongZ and Vector3.new(boreW, cutH, length + 24) or Vector3.new(length + 24, cutH, boreW)
 	Terrain:FillBlock(CFrame.new(cx, bottom + cutH / 2, cz), bore, Enum.Material.Air)
+
+	-- подходы: рельеф у въездов срезаем на ту же ширину
+	for _, s in ipairs({ -1, 1 }) do
+		local c = offset(0, s * (half + 22))
+		Terrain:FillBlock(CFrame.new(c.X, bottom + 19, c.Z), alongZ and Vector3.new(ROAD_W + 14, 38, 60) or Vector3.new(60, 38, ROAD_W + 14), Enum.Material.Air)
+	end
+	-- широкое полотно поверх старой дороги, по её же уклону
+	if roads then
+		local STEP, reach = 20, half + 50
+		local pts = {}
+		for a = -reach, reach, STEP do
+			local q = offset(0, a)
+			table.insert(pts, Vector3.new(q.X, surfaceAt(q.X, q.Z) + 0.12, q.Z))
+		end
+		local ASPH, WHITE = Color3.fromRGB(62, 64, 68), Color3.fromRGB(235, 235, 235)
+		local GHOST = { CanCollide = false, CanQuery = false }
+		for i = 1, #pts - 1 do
+			local A, B = pts[i], pts[i + 1]
+			local cf, len = CFrame.lookAt((A + B) / 2, B), (B - A).Magnitude
+			part(roads, "Road", Vector3.new(ROAD_W, 1.6, len + 0.3), cf * CFrame.new(0, -0.8, 0), ASPH, { Material = Enum.Material.Asphalt })
+			part(roads, "RoadDash", Vector3.new(0.5, 0.06, 12), cf * CFrame.new(0, 0.04, 0), WHITE, GHOST)
+			for _, s in ipairs({ -1, 1 }) do
+				part(roads, "RoadEdge", Vector3.new(0.5, 0.06, len), cf * CFrame.new(s * (ROAD_W / 2 - 1.5), 0.04, 0), WHITE, GHOST)
+				-- пологая обочина: у края дороги нет ступеньки
+				local wedge = Instance.new("WedgePart")
+				wedge.Name, wedge.Anchored = "Shoulder", true
+				wedge.Size = Vector3.new(len + 0.3, 1.6, 8)
+				wedge.CFrame = cf * CFrame.new(s * (ROAD_W / 2 + 4), -0.8, 0) * CFrame.Angles(0, s > 0 and -math.pi / 2 or math.pi / 2, 0)
+				wedge.Color, wedge.Material = ASPH, Enum.Material.Asphalt
+				wedge.Parent = roads
+			end
+		end
+	end
 
 	local model = Instance.new("Model")
 	model.Name = name

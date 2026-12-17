@@ -1236,8 +1236,30 @@ do
 			end
 			if namedTurret then
 				-- башня-конструктор (CustomTurret: TraverseAssets + ElevationAssets, у БТР-70):
-				-- в модели она уже стоит на своём месте — ничего не двигаем, только размечаем
+				-- в модели она уже стоит на своём месте — ничего не двигаем, только размечаем.
+				-- Скрипт башни на старте успевает переименовать все её детали в CustomObject и вынуть их
+				-- из TraverseAssets/ElevationAssets: папки пустые, и поворачивать было нечего.
 				do
+					local kitPiv, kitEl = m:FindFirstChild("TraversePivot", true), m:FindFirstChild("ElevationPivot", true)
+					local kitBul = m:FindFirstChild("BulletCF", true)
+					if kitPiv and kitEl and kitBul and kitPiv:IsA("BasePart") and kitEl:IsA("BasePart") and kitBul:IsA("BasePart") then
+						local o = kitPiv.Position
+						local ahead = Vector3.new(kitBul.Position.X - o.X, 0, kitBul.Position.Z - o.Z)
+						ahead = ahead.Magnitude > 0.2 and ahead.Unit or Vector3.new(-1, 0, 0)
+						local found = 0
+						for _, d in ipairs(m:GetDescendants()) do
+							if d:IsA("BasePart") and d.Name == "CustomObject" then
+								local p = d.Position - o
+								if p:Dot(ahead) > 0.9 and math.abs(d.Position.Y - kitEl.Position.Y) < 0.45 then
+									d:SetAttribute("FCGun", true)
+								else
+									d:SetAttribute("FCTurret", true)
+								end
+								found += 1
+							end
+						end
+						print("FlyCrash: башня «" .. m.Name .. "»: деталей после скрипта " .. found)
+					end
 					local trav = m:FindFirstChild("TraverseAssets", true)
 					local elev = m:FindFirstChild("ElevationAssets", true)
 					local tPiv = m:FindFirstChild("TraversePivot", true)
@@ -4270,7 +4292,7 @@ local function takeVehicle(p, planeName, cf, livery)
 		f.stolen = true
 		f.stolenId = os.clock()
 		f.plane:SetAttribute("Stolen", true)
-		msg(f, "Угнал! Вези к барыге в гараж у въезда на аэродром — или просто катайся.")
+		msg(f, "Угнал! Вези к барыге в гараж через дорогу от аэродрома — или просто катайся.")
 	end
 	return f ~= nil
 end
@@ -5517,8 +5539,8 @@ local function stepCar(f, dt, now)
 			end
 			-- терминал, вышка, Макдоналдс: танк проламывает, машина мнётся и рушит с нескольких ударов
 			local site = hit and CAR.siteOf and CAR.siteOf[hit.Instance]
-			if site and math.abs(fwd) > 8 then
-				local tank = f.plane:GetAttribute("FCTank") == true
+			if site and math.abs(fwd) > 6 then
+				local tank = f.plane:GetAttribute("FCTank") == true or site.light
 				if (tank or math.abs(fwd) > 22) and CAR.hitSite(site, tank and 100 or 40, hit.Position, dirW) then
 					if not tank then carDent(f, hit.Position, math.abs(fwd)) end
 					fwd *= tank and 0.8 or 0.5
@@ -6520,7 +6542,7 @@ do
 	local function addSite(name, parts, hp, opt)
 		if #parts == 0 then return nil end
 		local lo, hi = Vector3.new(math.huge, math.huge, math.huge), Vector3.new(-math.huge, -math.huge, -math.huge)
-		local s = { name = name, parts = {}, hp = hp, full = hp, fall = opt and opt.fall, model = opt and opt.model, tints = {} }
+		local s = { name = name, parts = {}, hp = hp, full = hp, fall = opt and opt.fall, model = opt and opt.model, light = opt and opt.light, tints = {} }
 		for _, q in ipairs(parts) do
 			local cf, z = q.CFrame, q.Size / 2
 			local r, u, l = cf.RightVector, cf.UpVector, cf.LookVector
@@ -6659,15 +6681,18 @@ do
 		s.down = true
 		local size = s.hi - s.lo
 		local ground = s.lo.Y
-		playSoundAt("Explosion", at)
-		boom(at, 26)
+		playSoundAt(s.light and "Crash" or "Explosion", at)
+		if not s.light then boom(at, 26) end
 		if s.fall then topple(s, dir) end
 		if s.model then
 			s.model[1].Parent = nil -- весь дом одной операцией
 		else
 			for _, e in ipairs(s.parts) do e[1].Parent = nil end
 		end
-		if not s.fall then
+		if s.light then
+			chunks(s, s.mid, 9, 0.5, size * 0.7)
+			cloud(Vector3.new(s.mid.X, ground + 1, s.mid.Z), 10, 3, false)
+		elseif not s.fall then
 			chunks(s, s.mid, 16, 1.2, size * 0.8)
 			for k = 0, 2 do
 				cloud(Vector3.new(s.lo.X + size.X * (0.2 + 0.3 * k), ground + 2, s.lo.Z + size.Z * (0.8 - 0.3 * k)), 40, 7, k ~= 1)
@@ -6675,7 +6700,7 @@ do
 		end
 		-- груда обломков остаётся до восстановления; сквозь неё можно проехать
 		s.rubble = {}
-		for _ = 1, s.fall and 5 or 14 do
+		for _ = 1, s.light and 0 or s.fall and 5 or 14 do
 			local tint = s.tints[math.random(#s.tints)]
 			local q = Instance.new("Part")
 			q.Name = "Rubble"
@@ -6693,15 +6718,15 @@ do
 			for _, z in ipairs(box and box:GetChildren() or {}) do
 				local h = z:FindFirstChildWhichIsA("Humanoid", true)
 				local r = z:FindFirstChild("HumanoidRootPart", true)
-				if h and r and gap(s, r.Position) < 3 then h:TakeDamage(500) end
+				if h and r and not s.light and gap(s, r.Position) < 3 then h:TakeDamage(500) end
 			end
 		end
 		for _, p in ipairs(Players:GetPlayers()) do
 			local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
 			local h = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
-			if r and h and not h.SeatPart and gap(s, r.Position) < 3 then h:TakeDamage(60) end
+			if r and h and not s.light and not h.SeatPart and gap(s, r.Position) < 3 then h:TakeDamage(60) end
 		end
-		gameEvents:Fire("FuelFire", Vector3.new(s.mid.X, ground, s.mid.Z)) -- пожарные и полиция
+		if not s.light then gameEvents:Fire("FuelFire", Vector3.new(s.mid.X, ground, s.mid.Z)) end -- пожарные и полиция
 	end
 
 	-- удар по зданию; true — оно рухнуло
@@ -6740,10 +6765,105 @@ do
 			if s ~= skip and not s.down and gap(s, pos) < reach then CAR.hitSite(s, damage, pos, dir) end
 		end
 	end
+	-- остановки стоят на тонких столбах: луч из середины машины между ними пролетает, поэтому ищем касание кузова
+	CAR.smashLight = function()
+		for _, f in pairs(flights) do
+			local st = f.state
+			if f.isCar and not st.crashed and math.abs(st.fwd or st.speed or 0) > 6 and f.plane.Parent then
+				local cf = f.plane:GetPivot()
+				for _, s in ipairs(sites) do
+					if s.light and not s.down and gap(s, cf.Position) < (f.length or 14) then
+						for _, e in ipairs(s.parts) do
+							local q = e[1]
+							if q.Name ~= "ShelterRoof" and q.Name ~= "GateSign" then
+								local o = cf:PointToObjectSpace(Vector3.new(q.Position.X, cf.Position.Y, q.Position.Z))
+								local half = q.Name == "Bench" and 4 or 1
+								if math.abs(o.X) < (f.span or 6) / 2 + half and math.abs(o.Z) < (f.length or 14) / 2 + half + 1 then
+									CAR.hitSite(s, 100, q.Position, cf.LookVector * ((st.fwd or 1) < 0 and -1 or 1))
+									break
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
 	CAR.blastSites = function(pos, reach, damage, dir) hitAround(pos, reach, damage, dir, nil) end
+
+	-- Макдоналдс в 1,7 раза больше: двери и потолок под рост игрока. Ставим у перрона, лицом к самолётам
+	local MC_SCALE = 1.7
+	local function growShop(m)
+		for _, q in ipairs(m:GetDescendants()) do
+			if q:IsA("LuaSourceContainer") then q:Destroy() end
+		end
+		m:ScaleTo(m:GetScale() * MC_SCALE)
+		for _, q in ipairs(m:GetDescendants()) do
+			if q:IsA("BasePart") then
+				q.Anchored = true
+				-- дверные рамы и створки не держат: вход свободный
+				local a = q.Parent
+				while a and a ~= m do
+					local ln = string.lower(a.Name)
+					if ln == "door" or ln == "restroomdoor" then
+						if q.Size.Y > 2 then q.CanCollide = false end
+						break
+					end
+					a = a.Parent
+				end
+			end
+		end
+		local lo, hi = Vector3.new(math.huge, math.huge, math.huge), Vector3.new(-math.huge, -math.huge, -math.huge)
+		for _, q in ipairs(m:GetDescendants()) do
+			if q:IsA("BasePart") then
+				lo = Vector3.new(math.min(lo.X, q.Position.X), math.min(lo.Y, q.Position.Y - q.Size.Y / 2), math.min(lo.Z, q.Position.Z))
+				hi = Vector3.new(math.max(hi.X, q.Position.X), math.max(hi.Y, q.Position.Y), math.max(hi.Z, q.Position.Z))
+			end
+		end
+		-- край у x = −256 (перрон начинается с −252), между двумя остановками; пол вровень с землёй
+		m:PivotTo(m:GetPivot() + Vector3.new(-256 - hi.X, 0.3 - lo.Y, 40 - (lo.Z + hi.Z) / 2))
+		print(("FlyCrash: Макдоналдс увеличен: %.0f × %.0f, высота %.0f"):format(hi.X - lo.X, hi.Z - lo.Z, hi.Y - lo.Y))
+	end
+	-- остановки у ангара: навес выше, чтобы под ним ходили и проезжали
+	local function raiseShelters(gate)
+		for _, q in ipairs(gate:GetChildren()) do
+			local p = q:IsA("BasePart") and q.Position
+			if q.Name == "ShelterRoof" then
+				q.Position = Vector3.new(p.X, 17, p.Z)
+			elseif q.Name == "ShelterPost" then
+				q.Size = Vector3.new(1, 16.4, 1)
+				q.Position = Vector3.new(p.X, 8.3, p.Z)
+			elseif q.Name == "GateSign" then
+				q.Position = Vector3.new(p.X, 12, p.Z)
+				for _, s in ipairs({ -4, 4 }) do
+					local leg = Instance.new("Part")
+					leg.Name, leg.Size, leg.Position = "GateLeg", Vector3.new(0.6, 9.2, 0.6), Vector3.new(p.X, 4.6, p.Z + s)
+					leg.Anchored, leg.Color, leg.Material = true, Color3.fromRGB(120, 124, 130), Enum.Material.Metal
+					leg.Parent = gate
+				end
+			end
+		end
+	end
 
 	task.spawn(function()
 		while not workspace:GetAttribute("MapDone") do task.wait(1) end
+		local gate = workspace:FindFirstChild("PassengerGate")
+		if gate then
+			raiseShelters(gate)
+			local groups = {}
+			for _, r in ipairs(gate:GetChildren()) do
+				if r.Name == "ShelterRoof" then table.insert(groups, { r }) end
+			end
+			for _, q in ipairs(gate:GetChildren()) do
+				if q.Name == "ShelterPost" or q.Name == "Bench" or q.Name == "GateSign" or q.Name == "GateLeg" then
+					for _, grp in ipairs(groups) do
+						local d = q.Position - grp[1].Position
+						if math.abs(d.X) < 30 and math.abs(d.Z) < 32 then table.insert(grp, q) break end
+					end
+				end
+			end
+			for _, grp in ipairs(groups) do addSite("Остановка", grp, 20, { light = true }) end
+		end
 		local ap = workspace:FindFirstChild("Airport")
 		if ap then
 			-- терминал длиной 300 режем на шесть секций: рушится та, в которую попали
@@ -6792,6 +6912,8 @@ do
 		for _, m in ipairs(shops and shops:GetChildren() or {}) do
 			local ln = string.lower(m.Name)
 			if m:IsA("Model") and (string.find(ln, "mcdonald", 1, true) or string.find(ln, "макдон", 1, true)) then
+				local okG, errG = pcall(growShop, m)
+				if not okG then warn("FlyCrash: Макдоналдс не увеличился: " .. tostring(errG)) end
 				local parts = {}
 				for _, q in ipairs(m:GetDescendants()) do
 					if q:IsA("BasePart") then table.insert(parts, q) end
@@ -6823,27 +6945,49 @@ do
 	local pad -- площадка перед воротами
 	local function offer(f)
 		local full = priceOf(f.name)
+		if full == math.huge then full = 400 end
 		local state = math.clamp((f.hull or 100) / 100 - 0.07 * (f.bumps or 0), 0.3, 1)
 		local sell = math.floor(math.clamp(full * 0.25, 60, 800) * state / 5 + 0.5) * 5
 		local keep = math.max(100, math.floor(full * 0.4 / 10 + 0.5) * 10)
 		local d = pdata[f.owner]
 		if d and d.owned[f.name] then keep = 0 end -- такая уже есть
+		if not f.stolen then -- своя: половина цены, за бесплатную — мелочь
+			keep = 0
+			sell = full > 0 and math.max(60, math.floor(full * 0.5 * state / 10 + 0.5) * 10) or 60
+		end
 		return sell, keep
 	end
 	local function atDealer(f)
 		if not pad or not f.isCar or f.state.crashed or math.abs(f.state.fwd or 0) > 3 then return false end
 		local o = pad.CFrame:PointToObjectSpace(f.plane:GetPivot().Position)
-		return math.abs(o.X) < pad.Size.X / 2 + 3 and math.abs(o.Z) < pad.Size.Z / 2 + 3 and math.abs(o.Y) < 14
+		local half = math.min(f.length or 14, 34) / 2 -- хватит и того, что носом заехал; внутри гаража тоже считается
+		return math.abs(o.X) < pad.Size.X / 2 + half and o.Z > -pad.Size.Z / 2 - half and o.Z < 52 and math.abs(o.Y) < 14
+	end
+	-- полиция рядом: при ней барыга не торгует
+	local function copsNear(f)
+		if not f.wanted then return false end
+		local at = f.plane:GetPivot().Position
+		for _, q in ipairs(workspace:FindFirstChild("Traffic") and workspace.Traffic:GetChildren() or {}) do
+			if q:IsA("BasePart") and q:GetAttribute("Type") == "Police" and q:GetAttribute("Siren") == true
+				and (q.Position - at).Magnitude < 130 then return true end
+		end
+		return false
 	end
 
 	CAR.deal = function(p, what)
 		local f = flights[p]
-		if not f or not f.stolen or f.dealt or f.wanted or getPilot(f) ~= p or not atDealer(f) then return end
+		if not f or f.dealt or getPilot(f) ~= p or not atDealer(f) or copsNear(f) then return end
+		if what == "keep" and not f.stolen then return end
 		local sell, keep = offer(f)
 		if what == "sell" then
 			f.dealt = true
 			p:SetAttribute("FCDeal", nil)
 			addMoney(p, sell, "Сдал барыге: " .. f.name)
+			local own = pdata[p]
+			if not f.stolen and own and own.owned[f.name] and priceOf(f.name) > 0 then -- свою продал: в ангаре её больше нет
+				own.owned[f.name] = nil
+				publishOwned(p)
+			end
 			for _, s in ipairs(f.seats) do
 				if s.Occupant then s.Occupant.Sit = false end
 			end
@@ -6872,19 +7016,24 @@ do
 	local function build()
 		local old = workspace:FindFirstChild("DealerGarage")
 		if old then old:Destroy() end
-		-- место: ровная земля у въезда на аэродром, где ничего не стоит
+		-- место: через дорогу от аэродрома, на западной обочине трассы x = −700
 		local over = OverlapParams.new()
 		over.FilterType = Enum.RaycastFilterType.Exclude
-		over.FilterDescendantsInstances = { workspace.Terrain, flightsFolder }
-		local ground = RaycastParams.new()
-		ground.FilterType = Enum.RaycastFilterType.Include
-		ground.FilterDescendantsInstances = { workspace.Terrain }
+		local skip = { workspace.Terrain, flightsFolder }
+		for _, nm in ipairs({ "Vegetation", "Traffic", "WorldBounds", "TireTracks" }) do
+			local o = workspace:FindFirstChild(nm)
+			if o then table.insert(skip, o) end
+		end
+		over.FilterDescendantsInstances = skip
+		local onRoad = RaycastParams.new()
+		onRoad.FilterType = Enum.RaycastFilterType.Include
+		onRoad.FilterDescendantsInstances = { workspace:FindFirstChild("Roads") or workspace.Terrain }
 		local at
-		for _, z in ipairs({ 490, 560, 640, 720, 800, 180, 100, 20, -60, -140, -560, -640 }) do
-			local hit = workspace:Raycast(Vector3.new(-575, 200, z), Vector3.new(0, -300, 0), ground)
-			local y = hit and hit.Position.Y or 1
-			if #workspace:GetPartBoundsInBox(CFrame.new(-580, y + 12, z), Vector3.new(96, 18, 56), over) == 0 then
-				at = Vector3.new(-560, y, z)
+		for _, z in ipairs({ 640, 720, 800, 560, 1000, 1080, 1160, 1250, 1350, -120, -220, -320, -420 }) do
+			local hit = workspace:Raycast(Vector3.new(-700, 300, z), Vector3.new(0, -400, 0), onRoad)
+			local y = hit and hit.Position.Y or 1.2
+			if #workspace:GetPartBoundsInBox(CFrame.new(-775, y + 14, z), Vector3.new(96, 24, 60), over) == 0 then
+				at = Vector3.new(-796, y - 0.5, z)
 				break
 			end
 		end
@@ -6892,10 +7041,17 @@ do
 			warn("FlyCrash: гаражу барыги не нашлось места")
 			return
 		end
+		-- площадка вровень с дорогой: срезаем бугры, подсыпаем ямы, деревья убираем
+		workspace.Terrain:FillBlock(CFrame.new(-771, at.Y - 8, at.Z), Vector3.new(112, 16, 72), Enum.Material.Grass)
+		workspace.Terrain:FillBlock(CFrame.new(-771, at.Y + 22, at.Z), Vector3.new(112, 44, 72), Enum.Material.Air)
+		local veg = workspace:FindFirstChild("Vegetation")
+		for _, q in ipairs(veg and veg:GetChildren() or {}) do
+			if q:IsA("BasePart") and math.abs(q.Position.X + 771) < 64 and math.abs(q.Position.Z - at.Z) < 44 then q:Destroy() end
+		end
 		local box = Instance.new("Model")
 		box.Name = "DealerGarage"
 		local CONC, RUST = Color3.fromRGB(120, 118, 112), Color3.fromRGB(128, 78, 52)
-		local base = CFrame.new(at) * CFrame.Angles(0, math.rad(90), 0) -- перёд (−Z) смотрит на трассу, на запад
+		local base = CFrame.new(at) * CFrame.Angles(0, math.rad(-90), 0) -- перёд (−Z) смотрит на трассу, на восток
 		local function part(name, size, cf, color, mat, ghost)
 			local q = Instance.new("Part")
 			q.Name, q.Size, q.CFrame, q.Color = name, size, base * cf, color
@@ -6939,6 +7095,8 @@ do
 		pad = part("DealerPad", Vector3.new(26, 0.12, 30), CFrame.new(0, 0.5, -33), Color3.fromRGB(255, 200, 40), Enum.Material.Neon, true)
 		pad.Transparency = 0.55
 		part("PadSlab", Vector3.new(30, 0.6, 34), CFrame.new(0, 0.1, -33), Color3.fromRGB(60, 62, 66), Enum.Material.Asphalt)
+		-- заезд с дороги
+		part("Drive", Vector3.new(26, 0.6, 36), CFrame.new(0, 0.12, -67), Color3.fromRGB(60, 62, 66), Enum.Material.Asphalt)
 		-- сам барыга: кепка, тёмные очки, жилетка
 		local skin, vest = Color3.fromRGB(234, 190, 150), Color3.fromRGB(60, 70, 50)
 		local who = CFrame.new(16.5, 0.4, -19) * CFrame.Angles(0, math.rad(25), 0)
@@ -6976,17 +7134,14 @@ do
 				local f = flights[p]
 				local text = nil
 				if f and atDealer(f) and getPilot(f) == p and not f.dealt then
-					if f.stolen and f.wanted then
-						if os.clock() - (f.dealerSaid or -100) > 8 then
+					if copsNear(f) then
+						if os.clock() - (f.dealerSaid or -100) > 4 then
 							f.dealerSaid = os.clock()
-							HangarEvent:FireClient(p, "toast", "Барыга: сначала оторвись от полиции!")
+							HangarEvent:FireClient(p, "toast", "Барыга: полиция рядом! Оторвись и приезжай снова")
 						end
-					elseif f.stolen then
+					else
 						local sell, keep = offer(f)
-						text = f.name .. "|" .. sell .. "|" .. keep
-					elseif os.clock() - (f.dealerSaid or -100) > 20 then
-						f.dealerSaid = os.clock()
-						HangarEvent:FireClient(p, "toast", "Барыга: твою не возьму. Угони — тогда поговорим")
+						text = f.name .. "|" .. sell .. "|" .. keep .. "|" .. (f.stolen and "" or "own")
 					end
 				end
 				if p:GetAttribute("FCDeal") ~= text then p:SetAttribute("FCDeal", text) end
@@ -7347,6 +7502,7 @@ RunService.Heartbeat:Connect(function(dt)
 		treeT = 0
 		local okT, errT = pcall(smashTrees)
 		if not okT then warn("FlyCrash: деревья: " .. tostring(errT)) end
+		pcall(CAR.smashLight)
 		local okP, errP = pcall(CAR.smashProps)
 		if not okP then warn("FlyCrash: фонари и забор: " .. tostring(errP)) end
 		local okH, errH = pcall(smashBuildings)

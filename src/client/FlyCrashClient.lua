@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v165"
+	vl.Text = "v166"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -2405,7 +2405,8 @@ do
 			local pad = string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad"
 			local touch = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 			local k1, k2 = pad and "X  ·  " or (touch and "" or "1  ·  "), pad and "B  ·  " or (touch and "" or "2  ·  ")
-			title.Text = "Барыга: «" .. f[1] .. "»? Беру. Или перебью номера — будет твоя."
+			title.Text = f[4] == "own" and ("Барыга: «" .. f[1] .. "» — твоя? Возьму. Купленную потом придётся покупать заново.")
+				or ("Барыга: «" .. f[1] .. "»? Беру." .. (f[3] ~= "0" and " Или перебью номера — будет твоя." or ""))
 			sellB.Text = k1 .. "ПРОДАТЬ\n+$" .. f[2]
 			keepB.Visible = f[3] ~= "0"
 			keepB.Text = k2 .. "ОСТАВИТЬ\n−$" .. f[3]
