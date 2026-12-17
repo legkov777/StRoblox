@@ -1686,3 +1686,42 @@ task.spawn(function()
 		end
 	end
 end)
+
+---------------------------------------------------------------- ЧАСЫ: день или ночь и сколько осталось
+task.spawn(function()
+	local clock = box("Frame", UDim2.fromOffset(230, 44), UDim2.new(1, -22, 1, -222)) -- над мини-картой
+	clock.AnchorPoint, clock.BackgroundTransparency, clock.Visible = Vector2.new(1, 1), 0.1, false
+	if touch then clock.AnchorPoint, clock.Position, clock.Size = Vector2.zero, UDim2.fromOffset(466, 58), UDim2.fromOffset(200, 42) end
+	local function label(y, h, size)
+		local l = Instance.new("TextLabel")
+		l.Size, l.Position, l.BackgroundTransparency = UDim2.new(1, -12, 0, h), UDim2.fromOffset(6, y), 1
+		l.Font, l.TextSize, l.TextColor3 = Enum.Font.GothamBlack, size, TEXT
+		l.Parent = clock
+		return l
+	end
+	local top, sub = label(2, 20, 17), label(20, 16, 13)
+	local line = Instance.new("Frame") -- полоска: сколько прошло дня или ночи
+	line.Position, line.BorderSizePixel = UDim2.new(0, 6, 1, -6), 0
+	line.Parent = clock
+	local SUN, MOON, WARN = Color3.fromRGB(255, 214, 90), Color3.fromRGB(150, 185, 255), Color3.fromRGB(255, 150, 60)
+	while true do
+		task.wait(0.25)
+		local t, left = workspace:GetAttribute("FCTime"), workspace:GetAttribute("FCTimeLeft")
+		local c = player.Character
+		local h = c and c:FindFirstChildOfClass("Humanoid")
+		local veh = h and h.SeatPart
+		local fl = workspace:FindFirstChild("Flights")
+		while veh and veh.Parent ~= fl do veh = veh.Parent end -- скамейка или стул — не транспорт
+		clock.Visible = t ~= nil and left ~= nil and h ~= nil and player:GetAttribute("FCInLobby") ~= true and player:GetAttribute("FCHangarOpen") ~= true
+			and (not veh or not touch and veh:GetAttribute("FCCar") == true)
+		if clock.Visible then
+			local day = t >= 6 and t < 18
+			local color = day and (left <= 60 and WARN or SUN) or MOON
+			top.Text = ("%s  %02d:%02d"):format(day and "☀ ДЕНЬ" or "🌙 НОЧЬ", math.floor(t), math.floor(t % 1 * 6) * 10)
+			top.TextColor3 = color
+			sub.Text = ("%s через %d:%02d"):format(day and "ночь" or "утро", left // 60, left % 60)
+			line.Size = UDim2.new(math.clamp(day and (t - 6) / 12 or (t - 18) % 24 / 12, 0, 1), -12, 0, 3)
+			line.BackgroundColor3 = color
+		end
+	end
+end)

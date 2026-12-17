@@ -3082,7 +3082,7 @@ task.spawn(function()
 	end
 	local dayColor, dayDecay = savedAtmo and savedAtmo.Color, atmo and atmo.Decay
 	local dayFog, dayBright, dayOut = savedLighting.FogColor, savedLighting.Brightness, Lighting.OutdoorAmbient
-	local last = os.clock()
+	local last, shown, warned = os.clock(), nil, false
 	while true do
 		task.wait(0.25)
 		local now = os.clock()
@@ -3103,6 +3103,19 @@ task.spawn(function()
 		end
 		local night = k >= 0.5
 		if night ~= (workspace:GetAttribute("FCNight") == true) then workspace:SetAttribute("FCNight", night) end
+		-- для часов на экране: время суток и сколько секунд до заката или рассвета
+		local left = light and (18 - t) * DAY / 12 or (6 - t) % 24 * NIGHT / 12
+		if math.ceil(left) ~= shown then
+			shown = math.ceil(left)
+			workspace:SetAttribute("FCTime", t)
+			workspace:SetAttribute("FCTimeLeft", shown)
+		end
+		if light and left <= 60 and not warned then
+			warned = true
+			workspace:SetAttribute("FCDusk", (workspace:GetAttribute("FCDusk") or 0) + 1)
+		elseif not light then
+			warned = false
+		end
 	end
 end)
 
@@ -7999,6 +8012,9 @@ CAR.bankStart = function(bank, atms)
 	workspace:GetAttributeChangedSignal("FCNight"):Connect(function()
 		local night = workspace:GetAttribute("FCNight") == true
 		for _, p in ipairs(Players:GetPlayers()) do say(p, night and "Наступила ночь. Охрана банка ушла домой до утра" or "Утро! Охрана вернулась в банк") end
+	end)
+	workspace:GetAttributeChangedSignal("FCDusk"):Connect(function()
+		for _, p in ipairs(Players:GetPlayers()) do say(p, "Темнеет: через минуту ночь") end
 	end)
 	bank.teller.Triggered:Connect(function(p)
 		if CAR.heist[p] then say(p, "Кассир прячется под столом!") return end
