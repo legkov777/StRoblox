@@ -609,13 +609,28 @@ end
 -- Этажи достраиваются по одному. Координаты: a — вдоль фасада, b — вглубь от фасада, h — вверх от пола первого этажа.
 MF.HOUSE_MAX = 10
 local HF = 15 -- высота этажа
-local LOTS = { 2502.5, 2643.5, 2930, 3066.5 } -- z середины фасада; бар стоит между вторым и третьим
-local LOT_X, LOT_TOP = -2181, 1.5
-local ACCENT = { rgb(176, 62, 48), rgb(38, 92, 150), rgb(60, 130, 78), rgb(206, 140, 30) }
+-- участки: { столбец, строка } квартала города, фасад на восток. Первый столбец — улица с баром (бар в 5-м ряду), второй — улица от трассы
+local LOTS = {
+	{ 8, 4 }, { 8, 6 }, { 8, 3 }, { 8, 7 }, { 8, 2 }, { 8, 8 }, { 8, 1 }, { 8, 9 }, { 8, 10 },
+	{ 7, 5 }, { 7, 4 }, { 7, 6 }, { 7, 3 }, { 7, 7 },
+}
+local LOT_TOP = 1.5
+local function lotAt(i, j) -- x фасада и z середины участка
+	local z = 2150 + 141 * (j - 0.5)
+	if j == 5 then z = z - 4.5 elseif j == 6 then z = z + 4.5 end -- бульвар шире обычной улицы
+	return -3350 + 150 * i - 31, z
+end
+local function isLot(i, j)
+	for _, l in ipairs(LOTS) do
+		if l[1] == i and l[2] == j then return true end
+	end
+	return false
+end
+local ACCENT = { rgb(176, 62, 48), rgb(38, 92, 150), rgb(60, 130, 78), rgb(206, 140, 30), rgb(120, 70, 150), rgb(30, 130, 135), rgb(190, 84, 120) }
 
 local function cottage(index, root)
-	local ZC = LOTS[index]
-	local accent = ACCENT[index]
+	local LOT_X, ZC = lotAt(LOTS[index][1], LOTS[index][2])
+	local accent = ACCENT[(index - 1) % #ACCENT + 1]
 	local model = folder("Cottage" .. index, root)
 	local C = { index = index, model = model, level = 0, floors = {} }
 	local DARK, WOOD, PLASTER, TILE = rgb(44, 46, 54), rgb(150, 104, 66), rgb(236, 230, 218), rgb(205, 222, 228)
@@ -865,6 +880,11 @@ local function cottage(index, root)
 		for _, r in ipairs({ { -36, -2, C_ASPH }, { 12, 20, rgb(200, 190, 170) } }) do
 			P(into, "Drive", Vector3.new(16, 1, r[2] - r[1]), CFrame.new(at((r[1] + r[2]) / 2, -0.72, -7.9)) * CFrame.Angles(0, 0, -math.rad(1.6)), r[3], Mat.Asphalt)
 		end
+		-- ворота и дверь: закрыты, пока к ним не подойдёт тот, кому можно (замком управляет FlyCrashServer)
+		C.gate = { B("GarageGate", -36, -2, 0, 11, 0.2, 0.6, rgb(206, 210, 216), Mat.CorrodedMetal) }
+		C.gate[1].Material = Mat.Metal
+		for i = 1, 4 do table.insert(C.gate, B("GateLine", -36, -2, i * 2.2 - 0.1, i * 2.2 + 0.1, 0.1, 0.2, DARK, Mat.Metal, true)) end
+		C.door = { B("HouseDoor", 12, 20, 0, 11, 0.2, 0.6, WOOD, Mat.Wood), B("DoorKnob", 13, 13.5, 4, 4.5, -0.1, 0.2, C_YEL, Mat.Metal, true) }
 		-- гараж на три машины
 		B("GarageFloor", -37.2, -0.6, 0, 0.06, 0.8, 40, rgb(112, 114, 120), Mat.Concrete, true)
 		B("Wall", -37.2, -0.6, 0, 14, 40, 40.6, PLASTER, Mat.Concrete)
@@ -1100,6 +1120,27 @@ local function cottage(index, root)
 		for i = 1, n do C.floors[i].up.Enabled = i < n end
 		roof(n)
 	end
+	-- открыть или закрыть: спрятанная створка никого не держит
+	function C.setOpen(door, gate)
+		for list, open in pairs({ [C.door] = door, [C.gate] = gate }) do
+			for k, q in ipairs(list) do
+				q.Transparency = open and 1 or 0
+				if k == 1 then
+					q.CanCollide = not open
+					q.CanQuery = not open
+				end
+			end
+		end
+	end
+	function C.spot(pos) -- место в осях дома: вдоль фасада, вглубь, высота
+		return pos.Z - ZC, LOT_X - pos.X, pos.Y - LOT_TOP
+	end
+	function C.inside(pos)
+		local a, b, h = C.spot(pos)
+		return abs(a) < 37.6 and b > 0.9 and b < 63.6 and h > -2 and h < C.level * HF - 1
+	end
+	C.outside = CFrame.lookAt(at(16, 3.4, -13), at(16, 3.4, 0)) -- куда выставляем незваных
+	C.street = at(-19, 0.1, -30)
 	function C.inGarage(pos)
 		local a, b = pos.Z - ZC, LOT_X - pos.X
 		return a > -37 and a < -1 and b > 3 and b < 40 and abs(pos.Y - LOT_TOP) < 8
@@ -1116,12 +1157,29 @@ local function cottage(index, root)
 	text.Font, text.TextColor3 = Enum.Font.GothamBlack, C_WHITE
 	text.Parent = gui
 	C.prompt = prompt(desk, "Коттедж", "Купить", 11)
+	-- звонок у двери. Чью кнопку показать, решает BotRace по атрибуту Owner
+	local bell = B("DoorBell", 10.6, 11.4, 4, 5, -0.3, 0, C_YEL, Mat.Neon)
+	C.bell = prompt(bell, "Звонок", "Попроситься в гости", 9)
+	C.bell:SetAttribute("For", "guest")
+	C.bell.Enabled = false
+	C.keys = prompt(bell, "Замок", "Забрать ключи у гостей", 6)
+	C.keys:SetAttribute("For", "owner")
+	C.keys.Enabled = false
+	-- двор: фонарь, номер дома, живая изгородь и деревья за домом
+	local num = B("HouseNumber", 21.5, 24.5, 8.2, 10.6, -0.3, 0, accent)
+	sign(num, Enum.NormalId.Right, "№ " .. index, C_WHITE, accent)
+	lamp(model, at(7, -0.6, -12), Vector3.new(1, 0, 0), 14)
+	for _, r in ipairs({ { -38, 38, 82, 84 }, { -38, -36, 65, 82 }, { 36, 38, 65, 82 } }) do
+		B("Hedge", r[1], r[2], -0.8, 3, r[3], r[4], rgb(58, 112, 52), Mat.Grass)
+	end
+	for _, a in ipairs({ -24, 0, 24 }) do tree(model, at(a, -0.6, 74), 0.9) end
 	local far = tag(desk, "", C_YEL, 7)
 	far.Parent.MaxDistance, far.Parent.Size = 500, UDim2.fromOffset(200, 34)
 	function C.label(big, above, act)
 		text.Text, far.Text, C.prompt.ActionText = big, above, act
 	end
 	C.setLevel(2)
+	C.setOpen(true, true)
 	return C
 end
 
@@ -1542,7 +1600,7 @@ local function buildCity(root)
 					end
 				end
 			end
-			if i == #xs - 1 and (j == 3 or j == 4 or j == 6 or j == 7) then -- участки под коттеджи игроков (MF.cottages)
+			if isLot(i, j) then -- участки под коттеджи игроков (MF.cottages)
 				blk:ClearAllChildren()
 				P(blk, "Sidewalk", Vector3.new(bw, 0.9, bd), CFrame.new(bx, 0.45, bz), rgb(96, 150, 70), Mat.Grass)
 			end

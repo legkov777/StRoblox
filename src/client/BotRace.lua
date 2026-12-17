@@ -954,3 +954,85 @@ task.spawn(function()
 		end
 	end
 end)
+
+---------------------------------------------------------------- ДОМ: «пустить в гости?» и кнопки звонка
+task.spawn(function()
+	local ev = Net:WaitForChild("HouseAsk", 300)
+	if not ev then return end
+	local CAS = game:GetService("ContextActionService")
+	local panel2 = box("Frame", UDim2.fromOffset(440, 104), UDim2.new(0.5, 0, 0, 150))
+	panel2.AnchorPoint, panel2.BackgroundTransparency, panel2.Visible = Vector2.new(0.5, 0), 0.05, false
+	panel2.ZIndex = 5
+	local ask = Instance.new("TextLabel")
+	ask.Size, ask.Position, ask.BackgroundTransparency = UDim2.new(1, -20, 0, 44), UDim2.fromOffset(10, 4), 1
+	ask.Font, ask.TextSize, ask.TextColor3, ask.TextWrapped = Enum.Font.GothamBlack, 19, YELLOW, true
+	ask.ZIndex = 6
+	ask.Parent = panel2
+	local function button(x, color)
+		local q = box("TextButton", UDim2.fromOffset(204, 42), UDim2.fromOffset(x, 52))
+		q.Font, q.TextSize, q.TextColor3 = Enum.Font.GothamBlack, 17, Color3.new(1, 1, 1)
+		q.BackgroundColor3, q.BackgroundTransparency, q.ZIndex = color, 0.05, 6
+		q.Parent = panel2
+		return q
+	end
+	local yes, no = button(10, Color3.fromRGB(30, 140, 80)), button(226, Color3.fromRGB(170, 60, 50))
+	local queue, cur = {}, nil
+	local function close()
+		cur = nil
+		panel2.Visible = false
+		CAS:UnbindAction("HouseYes")
+		CAS:UnbindAction("HouseNo")
+	end
+	local function answer(ok)
+		if cur then
+			ev:FireServer(cur.id, ok)
+			close()
+		end
+	end
+	yes.Activated:Connect(function() answer(true) end)
+	no.Activated:Connect(function() answer(false) end)
+	ev.OnClientEvent:Connect(function(id, name)
+		table.insert(queue, { id = id, name = tostring(name), t = os.clock() })
+	end)
+	local function act(name, ok, ...)
+		CAS:BindActionAtPriority(name, function(_, state)
+			if state == Enum.UserInputState.Begin then answer(ok) end
+			return Enum.ContextActionResult.Sink
+		end, false, 9000, ...)
+	end
+	local prompts, scanAt = {}, 0
+	while true do
+		task.wait(0.2)
+		if cur and os.clock() - cur.t > 20 then close() end
+		if not cur then
+			local q = table.remove(queue, 1)
+			if q and os.clock() - q.t < 20 then
+				cur = q
+				ask.Text = q.name .. " просится к тебе в дом"
+				local pad = string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad"
+				yes.Text = (pad and "▲ · " or (touch and "" or "Y · ")) .. "ПУСТИТЬ"
+				no.Text = (pad and "▼ · " or (touch and "" or "N · ")) .. "НЕТ"
+				panel2.Visible = true
+				act("HouseYes", true, Enum.KeyCode.DPadUp, Enum.KeyCode.Y)
+				act("HouseNo", false, Enum.KeyCode.DPadDown, Enum.KeyCode.N)
+			end
+		end
+		if os.clock() > scanAt then
+			scanAt = os.clock() + 2
+			prompts = {}
+			local root = workspace:FindFirstChild("Cottages")
+			for _, house in ipairs(root and root:GetChildren() or {}) do
+				local bell = house:FindFirstChild("DoorBell")
+				for _, q in ipairs(bell and bell:GetChildren() or {}) do
+					if q:IsA("ProximityPrompt") then table.insert(prompts, { q, house }) end
+				end
+			end
+		end
+		for _, it in ipairs(prompts) do
+			local owner = it[2]:GetAttribute("Owner")
+			local on
+			if it[1]:GetAttribute("For") == "owner" then on = owner == player.UserId else on = owner ~= nil and owner ~= player.UserId end
+			if it[1].Enabled ~= on then it[1].Enabled = on end
+		end
+	end
+end)

@@ -2792,7 +2792,7 @@ local function loadPlayer(p)
 	for _, c in ipairs(saved and saved.cars or {}) do
 		if type(c) == "table" and type(c.n) == "string" and #cars < 3 then table.insert(cars, c) end
 	end
-	pdata[p] = { owned = owned, used = used, house = saved and tonumber(saved.house) or nil, cars = cars }
+	pdata[p] = { owned = owned, used = used, house = saved and tonumber(saved.house) or nil, lot = saved and tonumber(saved.lot) or nil, cars = cars }
 	publishOwned(p)
 end
 
@@ -2808,7 +2808,7 @@ local function savePlayer(p)
 		local codes = {}
 		for c in pairs(d.used or {}) do table.insert(codes, c) end
 		store:SetAsync("p_" .. p.UserId, { money = m.Value, owned = list, rescued = r and r.Value or 0,
-			zombies = zk and zk.Value or 0, codes = codes, house = d.house, cars = d.cars })
+			zombies = zk and zk.Value or 0, codes = codes, house = d.house, lot = d.lot, cars = d.cars })
 	end)
 	local r = p:FindFirstChild("leaderstats") and p.leaderstats:FindFirstChild("Спасено")
 	if topStore and r and r.Value > 0 then
@@ -7211,20 +7211,129 @@ task.spawn(function()
 		end
 	end
 
+	---------------- замок: войти можно с ключом от хозяина или пока он сам дома
+	local ask = Instance.new("RemoteEvent") -- сервер → хозяину: (userId, имя); хозяин → серверу: (userId, пустить?)
+	ask.Name = "HouseAsk"
+	ask.Parent = Net
+	local function rootOf(p)
+		local ch = p.Character
+		local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+		local r = ch and ch:FindFirstChild("HumanoidRootPart")
+		if not hum or not r or hum.Health <= 0 then return nil end
+		return r, hum, ch
+	end
+	local function ownerHome(c)
+		local r = rootOf(c.owner)
+		return r ~= nil and c.inside(r.Position)
+	end
+	local function lockReset(c)
+		c.guests, c.asked, c.late = {}, {}, {}
+		c.model:SetAttribute("Owner", c.owner and c.owner.UserId or nil)
+	end
+	local function ring(c, p)
+		if not c.owner then return end
+		if c.owner == p then return end
+		if c.guests[p] then say(p, "У тебя уже есть ключ, заходи") return end
+		if ownerHome(c) then say(p, "Хозяин дома, дверь открыта") return end
+		local now = os.clock()
+		if c.asked[p] and now - c.asked[p] < 20 then say(p, "Ждём ответа хозяина") return end
+		c.asked[p] = now
+		ask:FireClient(c.owner, p.UserId, p.DisplayName)
+		say(p, "Позвонили хозяину: " .. c.owner.DisplayName)
+	end
+	ask.OnServerEvent:Connect(function(owner, id, yes)
+		local c = homeOf(owner)
+		local p = type(id) == "number" and Players:GetPlayerByUserId(id) or nil
+		if not c or not p or not c.asked[p] or os.clock() - c.asked[p] > 30 then return end
+		if yes == true then
+			c.asked[p] = nil
+			c.guests[p] = true
+			say(p, owner.DisplayName .. " дал тебе ключ, заходи!")
+			say(owner, "Ключ у " .. p.DisplayName)
+		else
+			say(p, owner.DisplayName .. " сейчас не пускает")
+		end
+	end)
+	local function putOut(c, p, hum, ch)
+		local f = flights[p]
+		if hum.SeatPart and f and hum.SeatPart:IsDescendantOf(f.plane) then
+			f.state.pos, f.state.fwd, f.state.yaw = c.street, 0, -math.pi / 2
+			return
+		end
+		if hum.SeatPart then
+			hum.Sit = false
+			task.wait(0.15)
+		end
+		if ch.Parent then ch:PivotTo(c.outside) end
+	end
+	task.spawn(function()
+		while true do
+			task.wait(0.2)
+			for _, c in ipairs(houses) do
+				if c.owner and c.owner.Parent then
+					local home = ownerHome(c)
+					local door, gate = false, false
+					for _, p in ipairs(Players:GetPlayers()) do
+						local r, hum, ch = rootOf(p)
+						if r then
+							local a, b, h = c.spot(r.Position)
+							local may = p == c.owner or home or c.guests[p] == true
+							local near = math.abs(h) < 14
+							if may and near then
+								if math.abs(a - 16) < 12 and math.abs(b) < 14 then door = true end
+								if a > -50 and a < 12 and b > -60 and b < 44 and (hum.SeatPart or (math.abs(a + 19) < 22 and math.abs(b) < 14)) then gate = true end
+							end
+							if not may and c.inside(r.Position) then
+								-- хозяин ушёл: даём время выйти самому
+								if not c.late[p] then
+									c.late[p] = os.clock()
+									say(p, "Хозяина нет дома. Выходи или попроси ключ")
+								elseif os.clock() - c.late[p] > 8 then
+									c.late[p] = nil
+									task.spawn(putOut, c, p, hum, ch)
+								end
+							else
+								c.late[p] = nil
+							end
+							-- уйти из закрытого дома можно всегда
+							if c.late[p] and near and math.abs(a - 16) < 8 and b < 10 then door = true end
+						end
+					end
+					if door ~= c.doorOpen or gate ~= c.gateOpen then
+						c.doorOpen, c.gateOpen = door, gate
+						c.setOpen(door, gate)
+					end
+				end
+			end
+		end
+	end)
+
 	local function settle(c, p, level)
 		c.owner = p
+		lockReset(c)
+		if pdata[p] then pdata[p].lot = c.index end
 		c.setLevel(math.clamp(level, 2, MF.HOUSE_MAX))
 		paint(c)
 		showCars(c)
 	end
 	local function vacate(c)
 		c.owner = nil
+		lockReset(c)
+		c.doorOpen, c.gateOpen = true, true -- непроданный дом можно посмотреть
+		c.setOpen(true, true)
 		c.setLevel(2)
 		showCars(c)
 		paint(c)
 	end
 	for _, c in ipairs(houses) do
+		lockReset(c)
 		paint(c)
+		c.bell.Triggered:Connect(function(p) ring(c, p) end)
+		c.keys.Triggered:Connect(function(p)
+			if c.owner ~= p then return end
+			c.guests, c.asked = {}, {}
+			say(p, "Ключи забраны. Без тебя в дом никто не войдёт")
+		end)
 		c.prompt.Triggered:Connect(function(p)
 			local d, m = pdata[p], moneyValue(p)
 			if not d or not m then return end
@@ -7258,8 +7367,13 @@ task.spawn(function()
 		for _, p in ipairs(Players:GetPlayers()) do
 			local d = pdata[p]
 			if d and d.house and not homeOf(p) then -- зашёл в игру: ставим его дом на свободный участок
-				for _, c in ipairs(houses) do
-					if not c.owner then settle(c, p, d.house) break end
+				local mine = houses[d.lot or 0] -- прежний участок, если его не заняли
+				if mine and not mine.owner then
+					settle(mine, p, d.house)
+				else
+					for _, c in ipairs(houses) do
+						if not c.owner then settle(c, p, d.house) break end
+					end
 				end
 			end
 			local f, c = flights[p], homeOf(p)
