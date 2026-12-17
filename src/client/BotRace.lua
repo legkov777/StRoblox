@@ -1264,6 +1264,7 @@ task.spawn(function()
 		end
 		add("bar", "Бруно Бар", "B", rgb(206, 150, 0), -2219, 2780)
 		add("hall", "Мэрия", "🏛", rgb(38, 84, 150), -2515, 2780)
+		add("bank", "Банк", "🏦", rgb(24, 110, 76), -2515, 2930)
 		add("mc", "Макдоналдс", "🍔", rgb(200, 50, 40), -289, 41)
 		add("air", "Аэродром", "✈", rgb(70, 80, 95), -420, 300)
 		add("city", "Городской аэропорт", "✈", rgb(70, 80, 95), -1800, 2800)
@@ -1492,6 +1493,9 @@ task.spawn(function()
 					if d.id == (goal and goal.id) then goal.x, goal.z = d.x, d.z end
 					table.insert(mMarks, { marker(mini, d.icon, d.color, (goal and goal.id == d.id) and 28 or 20), d, keep })
 				end
+				for x, z in string.gmatch(Net:GetAttribute("PtAtm") or "", "(-?[%d%.]+),(-?[%d%.]+)") do -- банкоматы: только на мини-карте
+					table.insert(mMarks, { marker(mini, "$", rgb(24, 110, 76), 15), { id = "atm", x = tonumber(x), z = tonumber(z) }, false })
+				end
 				hintL.Text = goal and (goal.name .. "  " .. far(goal.x, goal.z, at)) or (pad and "▲ большая карта" or "Tab — большая карта")
 				if open then
 					local id = list[pick] and list[pick].id
@@ -1533,6 +1537,96 @@ task.spawn(function()
 			end
 		elseif post.Parent then
 			post.Parent = nil
+		end
+	end
+end)
+
+---------------------------------------------------------------- БАНК: окно кассы и банкомата, таймер погони
+task.spawn(function()
+	local ev = Net:WaitForChild("Bank", 300)
+	if not ev then return end
+	local CAS = game:GetService("ContextActionService")
+	local over = Instance.new("ScreenGui")
+	over.Name, over.ResetOnSpawn, over.IgnoreGuiInset, over.DisplayOrder = "BankUI", false, true, 195
+	over.Parent = player:WaitForChild("PlayerGui")
+	local win = box("Frame", UDim2.fromOffset(440, 392), UDim2.fromScale(0.5, 0.5))
+	win.AnchorPoint, win.BackgroundTransparency, win.Visible = Vector2.new(0.5, 0.5), 0, false
+	win.Parent = over
+	local function text(y, h, size, color)
+		local l = Instance.new("TextLabel")
+		l.Size, l.Position, l.BackgroundTransparency = UDim2.new(1, -20, 0, h), UDim2.fromOffset(10, y), 1
+		l.Font, l.TextSize, l.TextColor3 = Enum.Font.GothamBlack, size, color
+		l.Parent = win
+		return l
+	end
+	text(8, 30, 20, YELLOW).Text = "БАНК «ЗОЛОТОЙ РЕЙС»"
+	local cashL, bankL = text(42, 26, 18, TEXT), text(68, 28, 20, GREEN)
+	local help = text(360, 24, 13, TEXT)
+	local ITEMS = { { "Положить $100", 100 }, { "Положить $1000", 1000 }, { "Положить всё", 1e9 }, { "Снять $100", -100 }, { "Снять $1000", -1000 }, { "Снять всё", -1e9 } }
+	local rows4, pick, open, from = {}, 1, false, nil
+	local function paint()
+		local pad = string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad"
+		for i, r in ipairs(rows4) do
+			r.BackgroundColor3 = i == pick and YELLOW or (ITEMS[i][2] > 0 and Color3.fromRGB(26, 70, 48) or Color3.fromRGB(30, 50, 84))
+			r.TextColor3 = i == pick and Color3.fromRGB(20, 20, 20) or TEXT
+		end
+		help.Text = pad and "▲▼ выбрать · A готово · B закрыть" or (touch and "Нажми кнопку. Отойди, чтобы закрыть" or "↑↓ выбрать · Enter готово · Q закрыть")
+	end
+	local function close()
+		if not open then return end
+		open = false
+		win.Visible = false
+		for _, n in ipairs({ "BankUp", "BankDown", "BankOk", "BankNo" }) do CAS:UnbindAction(n) end
+	end
+	local function go(i)
+		pick = i or pick
+		paint()
+		ev:FireServer(ITEMS[pick][2])
+	end
+	for i, d in ipairs(ITEMS) do
+		local r = Instance.new("TextButton")
+		r.Size, r.Position = UDim2.new(1, -24, 0, 38), UDim2.fromOffset(12, 102 + (i - 1) * 42)
+		r.Font, r.TextSize, r.Text, r.Selectable, r.BorderSizePixel = Enum.Font.GothamBold, 18, d[1], false, 0
+		Instance.new("UICorner").Parent = r
+		r.Parent = win
+		r.Activated:Connect(function() go(i) end)
+		rows4[i] = r
+	end
+	local function act(name, fn, ...)
+		CAS:BindActionAtPriority(name, function(_, state)
+			if state == Enum.UserInputState.Begin then fn() end
+			return Enum.ContextActionResult.Sink
+		end, false, 9450, ...)
+	end
+	ev.OnClientEvent:Connect(function(cash, bank)
+		cashL.Text = "С собой: $" .. tostring(cash)
+		bankL.Text = "На счёте: $" .. tostring(bank)
+		if open then return end
+		local c = player.Character
+		from = c and c:GetPivot().Position
+		open, pick = true, 1
+		win.Visible = true
+		paint()
+		act("BankUp", function() pick = (pick - 2) % #ITEMS + 1 paint() end, Enum.KeyCode.DPadUp, Enum.KeyCode.Up)
+		act("BankDown", function() pick = pick % #ITEMS + 1 paint() end, Enum.KeyCode.DPadDown, Enum.KeyCode.Down)
+		act("BankOk", function() go() end, Enum.KeyCode.ButtonA, Enum.KeyCode.Return)
+		act("BankNo", close, Enum.KeyCode.ButtonB, Enum.KeyCode.Q)
+	end)
+
+	local heist = box("TextLabel", UDim2.fromOffset(470, 50), UDim2.new(0.5, 0, 0, 108))
+	heist.AnchorPoint, heist.BackgroundColor3, heist.BackgroundTransparency = Vector2.new(0.5, 0), Color3.fromRGB(150, 30, 30), 0.05
+	heist.Font, heist.TextSize, heist.TextColor3, heist.Visible = Enum.Font.GothamBlack, 18, Color3.new(1, 1, 1), false
+	while true do
+		task.wait(0.2)
+		local c = player.Character
+		if open and (not c or not from or (c:GetPivot().Position - from).Magnitude > 12) then close() end
+		local v = player:GetAttribute("FCHeist")
+		heist.Visible = v ~= nil
+		if v == "crack" then
+			heist.Text = "ВСКРЫВАЕШЬ СЕЙФ — НЕ ОТХОДИ!"
+		elseif v then
+			local f = string.split(v, "|")
+			heist.Text = "УХОДИ ОТ ПОЛИЦИИ: " .. f[1] .. " с" .. (f[2] ~= "0" and ("  ·  в мешке $" .. f[2]) or "")
 		end
 	end
 end)

@@ -2135,9 +2135,9 @@ local function runCafe(bar)
 	end
 end
 task.spawn(runCafe, false)
-task.spawn(function() -- чиновник за стойкой мэрии
+local function clerkAt(building, title) -- чиновник в мэрии, кассир в банке
 	local root = workspace:WaitForChild("Cottages", 300)
-	local hall = root and root:WaitForChild("CityHall", 120)
+	local hall = root and root:WaitForChild(building, 120)
 	local spot = hall and hall:WaitForChild("ClerkSpot", 30)
 	if not spot then return end
 	while #civTemplates == 0 or not richLooks and os.clock() < 60 do task.wait(0.5) end
@@ -2145,13 +2145,105 @@ task.spawn(function() -- чиновник за стойкой мэрии
 	local h = who:FindFirstChildOfClass("Humanoid")
 	local r = who:FindFirstChild("HumanoidRootPart") or who.PrimaryPart
 	if not h or not r then return end
-	who.Name, h.DisplayName = "Чиновник", "Чиновник"
+	who.Name, h.DisplayName = title, title
 	r.Anchored = true
 	local at = spot.Position + Vector3.new(0, h.HipHeight + r.Size.Y / 2, 0)
 	who:PivotTo(CFrame.lookAt(at, at + Vector3.new(1, 0, 0)))
 	who.Parent = hall
 	setupAnimation(who, h)
+end
+task.spawn(clerkAt, "CityHall", "Чиновник")
+task.spawn(clerkAt, "Bank", "Кассир банка")
+---------------------------------------------------------------- ОХРАНА БАНКА: солдаты, как на базе. Стоят спокойно, пока никто не грабит
+task.spawn(function()
+	local root = workspace:WaitForChild("Cottages", 300)
+	local bank = root and root:WaitForChild("Bank", 120)
+	if not bank then return end
+	local posts = {}
+	for i = 1, 5 do
+		local q = bank:WaitForChild("GuardSpot" .. i, 20)
+		if q then table.insert(posts, { at = q.Position, back = 0 }) end
+	end
+	local door = bank:WaitForChild("VaultDoor", 20)
+	if #posts == 0 or not door then return end
+	local ray = RaycastParams.new()
+	ray.FilterType = Enum.RaycastFilterType.Exclude
+	ray.RespectCanCollide = true
+	local function spawnGuard(post)
+		local pool = guardStore:GetChildren()
+		if #pool == 0 then return end
+		local m = pool[math.random(#pool)]:Clone()
+		local hum, r = m:FindFirstChildOfClass("Humanoid"), rootOf(m)
+		if not hum or not r then m:Destroy() return end
+		m.Name, hum.DisplayName = "Охрана банка", "Охрана банка"
+		hum.MaxHealth, hum.Health, hum.WalkSpeed = 150, 150, 15
+		post.home = CFrame.lookAt(post.at + Vector3.new(0, hum.HipHeight + r.Size.Y / 2, 0), post.at + Vector3.new(1, hum.HipHeight + r.Size.Y / 2, 0))
+		m:PivotTo(post.home)
+		r.Anchored = true
+		m.Parent = bank -- в здании, а не среди зомби: их не бьют и не считают
+		pcall(setupAnimation, m, hum)
+		post.m, post.hum, post.r, post.fire = m, hum, r, 0
+	end
+	local function shoot(from, to)
+		local d = to - from
+		local q = Instance.new("Part")
+		q.Name, q.Size, q.Color, q.Material = "GuardShot", Vector3.new(0.12, 0.12, d.Magnitude), Color3.fromRGB(255, 230, 120), Enum.Material.Neon
+		q.Anchored, q.CanCollide, q.CanQuery, q.CanTouch = true, false, false, false
+		q.CFrame = CFrame.lookAt(from + d / 2, to)
+		q.Parent = workspace
+		game:GetService("Debris"):AddItem(q, 0.08)
+	end
+	while true do
+		task.wait(0.3)
+		local now = os.clock()
+		local target, best
+		for _, p in ipairs(Players:GetPlayers()) do
+			local ch = p.Character
+			local h, r = ch and ch:FindFirstChildOfClass("Humanoid"), ch and ch:FindFirstChild("HumanoidRootPart")
+			if p:GetAttribute("FCHeist") and h and r and h.Health > 0 then
+				local d = (r.Position - door.Position).Magnitude
+				if d < 120 and (not best or d < best) then target, best = { h = h, r = r, ch = ch }, d end
+			end
+		end
+		local skip = { zombiesLive, civFolder, target and target.ch }
+		for _, post in ipairs(posts) do if post.m then table.insert(skip, post.m) end end
+		for _, post in ipairs(posts) do
+			if not post.m or not post.m.Parent or post.hum.Health <= 0 then
+				if post.m and post.back == 0 then post.back = now + 45 end -- смена придёт через 45 секунд
+				if not post.m or now > post.back then
+					if post.m and post.m.Parent then post.m:Destroy() end
+					post.back = 0
+					spawnGuard(post)
+				end
+			elseif target then
+				post.r.Anchored = false
+				local d = (target.r.Position - post.r.Position).Magnitude
+				ray.FilterDescendantsInstances = skip
+				local eye = post.r.Position + Vector3.new(0, 1.4, 0)
+				local clear = d < 75 and workspace:Raycast(eye, target.r.Position - eye, ray) == nil
+				if clear and d < 34 then post.hum:MoveTo(post.r.Position) else post.hum:MoveTo(target.r.Position) end
+				if clear and now > post.fire then
+					post.fire = now + 0.9 + math.random() * 0.5
+					post.r.CFrame = CFrame.lookAt(post.r.Position, Vector3.new(target.r.Position.X, post.r.Position.Y, target.r.Position.Z))
+					local hit = math.random() < 0.55
+					shoot(eye, target.r.Position + (hit and Vector3.zero or Vector3.new(math.random(-3, 3), math.random(1, 3), math.random(-3, 3))))
+					if hit then target.h:TakeDamage(3) end
+				end
+			elseif not post.r.Anchored then
+				local d = (post.home.Position - post.r.Position).Magnitude
+				post.walk = (post.walk or 0) + 0.3
+				if d < 4 or post.walk > 14 then
+					post.m:PivotTo(post.home)
+					post.r.Anchored = true
+					post.walk = 0
+				else
+					post.hum:MoveTo(post.home.Position)
+				end
+			end
+		end
+	end
 end)
+
 task.spawn(runCafe, true)
 
 ---------------------------------------------------------------- ВЫСАДКА В УБЕЖИЩЕ

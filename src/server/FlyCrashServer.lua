@@ -2811,7 +2811,7 @@ local function loadPlayer(p)
 			table.insert(homes, { l = tonumber(h.l) or 2, lot = tonumber(h.lot), shut = h.shut == true or nil, cars = cars })
 		end
 	end
-	pdata[p] = { owned = owned, used = used, homes = homes, permits = math.clamp(saved and tonumber(saved.permits) or 0, 0, 2), noSave = noSave }
+	pdata[p] = { owned = owned, used = used, homes = homes, permits = math.clamp(saved and tonumber(saved.permits) or 0, 0, 2), bank = math.max(0, math.floor(saved and tonumber(saved.bank) or 0)), noSave = noSave }
 	publishOwned(p)
 end
 
@@ -2828,7 +2828,7 @@ local function savePlayer(p)
 		for c in pairs(d.used or {}) do table.insert(codes, c) end
 		local h1 = d.homes[1] or {} -- первый дом пишем и по-старому: его поймут ещё не обновлённые серверы
 		store:SetAsync("p_" .. p.UserId, { money = m.Value, owned = list, rescued = r and r.Value or 0,
-			zombies = zk and zk.Value or 0, codes = codes, homes = d.homes, permits = d.permits,
+			zombies = zk and zk.Value or 0, codes = codes, homes = d.homes, permits = d.permits, bank = d.bank,
 			house = h1.l, lot = h1.lot, cars = h1.cars })
 	end)
 	local r = p:FindFirstChild("leaderstats") and p.leaderstats:FindFirstChild("Спасено")
@@ -5999,6 +5999,38 @@ end)
 -- арест другого игрока. Нарушителя (угнал машину, дрался) — в камеру участка на 20 секунд,
 -- обычного игрока можно только остановить на проверку документов: 5 секунд, не чаще раза в полторы минуты
 CAR.checked = setmetatable({}, { __mode = "k" })
+CAR.heist = {} -- [игрок] = ограбление банка: { id, t0, loot }
+CAR.jail = function(who, text) -- в камеру участка на 20 секунд
+	local function tell(p, t) if p.Parent then HangarEvent:FireClient(p, "toast", t) end end
+	who:SetAttribute("FCCrime", nil)
+	who:SetAttribute("FCJailed", true)
+	local station = workspace:FindFirstChild("PoliceStation")
+	local pad = station and station:FindFirstChild("StationPad")
+	tell(who, text)
+	local cell = pad and pad.CFrame * CFrame.new(-11, 3.6, 34) -- за решёткой, лицом к дороге
+	local r = who.Character and who.Character:FindFirstChild("HumanoidRootPart")
+	if not cell and r then r.Anchored = true end
+	task.spawn(function()
+		local t0 = os.clock()
+		while who.Parent and os.clock() - t0 < 20 do
+			local body = who.Character
+			local hum, root = body and body:FindFirstChildOfClass("Humanoid"), body and body:FindFirstChild("HumanoidRootPart")
+			if cell and hum and root and hum.Health > 0 and ((root.Position - cell.Position) * Vector3.new(1, 0, 1)).Magnitude > 21 then
+				hum.Sit = false
+				task.wait(0.1)
+				if body.Parent then body:PivotTo(cell) end
+			end
+			task.wait(0.4)
+		end
+		if r and r.Parent then r.Anchored = false end
+		if not who.Parent then return end
+		who:SetAttribute("FCJailed", nil)
+		local body = who.Character
+		local root = body and body:FindFirstChild("HumanoidRootPart")
+		if cell and root and (root.Position - cell.Position).Magnitude < 40 then body:PivotTo(pad.CFrame * CFrame.new(0, 3.6, 0)) end
+		tell(who, "Свободен. Больше не нарушай!")
+	end)
+end
 local function arrestPlayer(cop, who)
 	local now = workspace:GetServerTimeNow()
 	if not copFlight(cop) or not who or who == cop or who:GetAttribute("FCCop") or who:GetAttribute("FCInLobby") == true or who:GetAttribute("FCJailed") then return false end
@@ -6034,36 +6066,10 @@ local function arrestPlayer(cop, who)
 		h.Sit = false
 		task.wait(0.5)
 	end
-	who:SetAttribute("FCCrime", nil)
-	who:SetAttribute("FCJailed", true)
 	if tf and tf.isCar and flights[who] == tf then destroyFlight(who) end -- угнанное возвращают хозяину
-	local station = workspace:FindFirstChild("PoliceStation")
-	local pad = station and station:FindFirstChild("StationPad")
 	addMoney(cop, 60, "Арест")
 	tell(cop, "Арестован: " .. who.DisplayName .. ". Он в камере")
-	tell(who, "Ты арестован! Полицейский: " .. cop.DisplayName .. ". Отпустят через 20 секунд")
-	local cell = pad and pad.CFrame * CFrame.new(-11, 3.6, 34) -- за решёткой, лицом к дороге
-	if not cell and r.Parent then r.Anchored = true end
-	task.spawn(function()
-		local t0 = os.clock()
-		while who.Parent and os.clock() - t0 < 20 do
-			local body = who.Character
-			local hum, root = body and body:FindFirstChildOfClass("Humanoid"), body and body:FindFirstChild("HumanoidRootPart")
-			if cell and hum and root and hum.Health > 0 and ((root.Position - cell.Position) * Vector3.new(1, 0, 1)).Magnitude > 21 then
-				hum.Sit = false
-				task.wait(0.1)
-				if body.Parent then body:PivotTo(cell) end
-			end
-			task.wait(0.4)
-		end
-		if r.Parent then r.Anchored = false end
-		if not who.Parent then return end
-		who:SetAttribute("FCJailed", nil)
-		local body = who.Character
-		local root = body and body:FindFirstChild("HumanoidRootPart")
-		if cell and root and (root.Position - cell.Position).Magnitude < 40 then body:PivotTo(pad.CFrame * CFrame.new(0, 3.6, 0)) end
-		tell(who, "Свободен. Больше не нарушай!")
-	end)
+	CAR.jail(who, "Ты арестован! Полицейский: " .. cop.DisplayName .. ". Отпустят через 20 секунд")
 	return true
 end
 api.OnInvoke = function(action, id, a, b)
@@ -6159,11 +6165,19 @@ api.OnInvoke = function(action, id, a, b)
 		return true
 	elseif action == "escaped" then
 		local p = Players:GetPlayerByUserId(id)
+		if p and CAR.heist[p] then
+			CAR.heistEnd(p, "won")
+			return true
+		end
 		if p then addMoney(p, 50, "Ушёл от полиции") end
 		return true
 	elseif action == "busted" then -- a: за рулём был водитель
 		local p = Players:GetPlayerByUserId(id)
 		local f = p and flights[p]
+		if p and CAR.heist[p] then
+			if f and f.isCar and not f.noSit then destroyFlight(p) end
+			return CAR.heistBusted(p)
+		end
 		if not f or not f.stolen then return false end
 		f.dealt = true
 		if a then
@@ -6206,9 +6220,20 @@ api.OnInvoke = function(action, id, a, b)
 					car = f.isCar == true, uid = owner.UserId, span = f.span or 6, height = f.plane:GetAttribute("FCHeight") or 12, len = f.length or 10, width = f.span or 6,
 					kind = f.plane:GetAttribute("FCTaxi"), cap = f.capacity,
 					-- за угнанной машиной гонится полиция; с танком не связывается
-					stolen = f.stolen and not f.dealt and f.plane:GetAttribute("FCTank") ~= true and f.stolenId or nil,
+					stolen = CAR.heist[owner] and getPilot(f) == owner and CAR.heist[owner].id
+						or not CAR.heist[owner] and f.stolen and not f.dealt and f.plane:GetAttribute("FCTank") ~= true and f.stolenId or nil,
+					heist = CAR.heist[owner] ~= nil or nil,
 					driver = getPilot(f) ~= nil, taxi = f.taxi ~= nil or nil,
 				})
+			end
+		end
+		for p, h in pairs(CAR.heist) do -- грабитель банка пешком: погоня едет и за ним
+			local ch = p.Character
+			local hum, r = ch and ch:FindFirstChildOfClass("Humanoid"), ch and ch:FindFirstChild("HumanoidRootPart")
+			local f = flights[p]
+			if hum and r and hum.Health > 0 and not (f and getPilot(f) == p) then
+				table.insert(list, { pos = r.Position - Vector3.new(0, 3, 0), vel = r.AssemblyLinearVelocity, speed = 0, look = r.CFrame.LookVector, radius = 2, car = true,
+					walker = true, heist = true, uid = p.UserId, span = 3, width = 3, height = 5, len = 3, stolen = h.id, driver = true })
 			end
 		end
 		return list
@@ -7627,6 +7652,7 @@ do
 		end
 		add("mc", "Макдоналдс", mc)
 		add("bar", "Бруно Бар", Vector3.new(-2150, 2.3, 2768))
+		add("bank", "Банк", Vector3.new(-2450, 2.3, 2930))
 		add("hall", "Мэрия", Vector3.new(-2450, 2.3, 2780))
 		add("deal", "Барыга", CAR.dealerAt)
 		local ps = workspace:FindFirstChild("PoliceStation")
@@ -7877,6 +7903,182 @@ do
 	end)
 end
 
+---------------------------------------------------------------- БАНК: счёт, банкоматы, проценты и ограбление
+CAR.bankStart = function(bank, atms)
+	local ev = Instance.new("RemoteEvent") -- сервер → клиент: (наличные, счёт); клиент → сервер: сколько положить (+) или снять (−)
+	ev.Name = "Bank"
+	ev.Parent = Net
+	local function say(p, text) if p.Parent then HangarEvent:FireClient(p, "toast", text) end end
+	local at, saving = setmetatable({}, { __mode = "k" }), {} -- at: у какой кассы или банкомата стоит игрок
+	local function open(p, part)
+		local d, m = pdata[p], moneyValue(p)
+		if not d or not m then return end
+		at[p] = part
+		ev:FireClient(p, m.Value, d.bank or 0)
+	end
+	local spots = {}
+	for _, pr in ipairs(atms) do
+		local pos = pr.Parent.Position
+		table.insert(spots, ("%.0f,%.0f"):format(pos.X, pos.Z))
+		pr.Triggered:Connect(function(p) open(p, pr.Parent) end)
+	end
+	Net:SetAttribute("PtAtm", table.concat(spots, ";"))
+	ev.OnServerEvent:Connect(function(p, sum)
+		local d, m, part = pdata[p], moneyValue(p), at[p]
+		if type(sum) ~= "number" or sum ~= sum or not d or not m or not part then return end
+		local ch = p.Character
+		if not ch or (ch:GetPivot().Position - part.Position).Magnitude > 26 then return end
+		sum = math.clamp(math.floor(sum), -1e9, 1e9)
+		d.bank = d.bank or 0
+		sum = sum > 0 and math.min(sum, math.max(m.Value, 0)) or -math.min(-sum, d.bank)
+		if sum == 0 then return end
+		m.Value -= sum
+		d.bank += sum
+		ev:FireClient(p, m.Value, d.bank)
+		if not saving[p] then -- хранилище не любит частых записей: копим 7 секунд
+			saving[p] = true
+			task.delay(7, function()
+				saving[p] = nil
+				if p.Parent then savePlayer(p) end
+			end)
+		end
+	end)
+	task.spawn(function() -- проценты: 1 % каждые пять минут игры, не больше $100 за раз
+		while true do
+			task.wait(300)
+			for _, p in ipairs(Players:GetPlayers()) do
+				local d = pdata[p]
+				local add = d and math.min(math.floor((d.bank or 0) * 0.01), 100) or 0
+				if add > 0 then
+					d.bank += add
+					say(p, "Банк начислил проценты: +$" .. add)
+				end
+			end
+		end
+	end)
+	if not bank then return end
+	bank.teller.Triggered:Connect(function(p)
+		if CAR.heist[p] then say(p, "Кассир прячется под столом!") return end
+		open(p, bank.teller.Parent)
+	end)
+
+	---------------- ограбление
+	local LOOT, CRACK, WAIT, RUN = 1500, 8, 300, 80 -- добыча; секунд на сейф; перерыв между ограблениями; сколько ловят
+	local fullAt, alarmTill = 0, 0
+	local busy -- кто сейчас вскрывает
+	local function text(s) bank.vaultText.Text = s end
+	local function finish(p, how)
+		local h = CAR.heist[p]
+		if not h then return end
+		CAR.heist[p] = nil
+		if h.bag then h.bag:Destroy() end
+		if not p.Parent then return end
+		p:SetAttribute("FCHeist", nil)
+		if how == "won" and h.loot then
+			p:SetAttribute("FCCrime", nil)
+			addMoney(p, h.loot, "Ушёл с добычей")
+		elseif how == "won" then
+			say(p, "Полиция уехала")
+		elseif how == "dead" then
+			say(p, "Ограбление провалилось, добыча потеряна")
+		end
+	end
+	CAR.heistEnd = finish
+	CAR.heistBusted = function(p) -- поймала полиция
+		local h = CAR.heist[p]
+		if not h then return false end
+		local loot = h.loot
+		finish(p, "busted")
+		CAR.jail(p, loot and "Полиция поймала тебя! Деньги вернули в банк. 20 секунд в камере" or "Полиция поймала тебя! 20 секунд в камере")
+		return true
+	end
+	bank.vault.Triggered:Connect(function(p)
+		local ch = p.Character
+		local hum, root = ch and ch:FindFirstChildOfClass("Humanoid"), ch and ch:FindFirstChild("HumanoidRootPart")
+		if not hum or not root or hum.Health <= 0 or busy or not pdata[p] then return end
+		if p:GetAttribute("FCCop") then say(p, "Ты полицейский! Банк нужно охранять") return end
+		if CAR.heist[p] then say(p, "Хватит, уходи от полиции!") return end
+		if os.clock() < fullAt then say(p, "Сейф пуст. Деньги привезут через " .. math.ceil((fullAt - os.clock()) / 60) .. " мин") return end
+		busy = p
+		local h = { id = os.clock(), t0 = os.clock() }
+		CAR.heist[p] = h
+		alarmTill = os.clock() + RUN
+		p:SetAttribute("FCCrime", workspace:GetServerTimeNow() + 240)
+		p:SetAttribute("FCHeist", "crack")
+		say(p, "ТРЕВОГА! Охрана стреляет, полиция едет. Стой у сейфа, пока он не откроется!")
+		for _, o in ipairs(Players:GetPlayers()) do
+			if o ~= p then say(o, o:GetAttribute("FCCop") and ("Ограбление банка! Задержи: " .. p.DisplayName) or "В городе грабят банк!") end
+		end
+		pcall(playSound, "Alarm", bank.model:FindFirstChild("VaultDoor"))
+		local done = 0
+		while CAR.heist[p] == h and done < CRACK do
+			task.wait(0.2)
+			if root.Parent and hum.Health > 0 and (root.Position - bank.vaultAt).Magnitude < 15 then
+				done += 0.2
+				text(("ВСКРЫВАЕМ  %d%%"):format(math.floor(done / CRACK * 100)))
+			else
+				break
+			end
+		end
+		busy = nil
+		if CAR.heist[p] ~= h or done < CRACK then
+			text("СЕЙФ")
+			if CAR.heist[p] == h then say(p, "Сейф не вскрыт. Беги, полиция уже едет!") end
+			return
+		end
+		h.loot = LOOT
+		h.t0 = os.clock()
+		fullAt = os.clock() + WAIT
+		alarmTill = os.clock() + RUN
+		bank.setVault(true, false)
+		text("ПУСТО")
+		say(p, "В мешке $" .. LOOT .. "! Беги к машине и оторвись от полиции")
+		pcall(function()
+			local bag = Instance.new("Part")
+			bag.Name, bag.Shape, bag.Size = "LootBag", Enum.PartType.Ball, Vector3.new(2, 2, 2)
+			bag.Color, bag.Material = Color3.fromRGB(150, 112, 62), Enum.Material.Fabric
+			bag.CanCollide, bag.CanQuery, bag.CanTouch, bag.Massless = false, false, false, true
+			bag.CFrame = root.CFrame * CFrame.new(0, 0.3, 1.4)
+			local w = Instance.new("WeldConstraint")
+			w.Part0, w.Part1 = root, bag
+			w.Parent = bag
+			bag.Parent = ch
+			h.bag = bag
+		end)
+	end)
+	task.spawn(function()
+		local on = false
+		while true do
+			task.wait(0.25)
+			local now = os.clock()
+			for p, h in pairs(CAR.heist) do
+				local ch = p.Character
+				local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+				if not p.Parent then
+					CAR.heist[p] = nil
+				elseif not hum or hum.Health <= 0 then
+					finish(p, "dead")
+				elseif p:GetAttribute("FCJailed") then
+					finish(p, "busted")
+				elseif now - h.t0 > RUN then
+					finish(p, "won")
+				else
+					p:SetAttribute("FCHeist", busy == p and "crack" or ("%d|%d"):format(math.ceil(RUN - (now - h.t0)), h.loot or 0))
+				end
+			end
+			on = now < alarmTill and not on
+			for _, q in ipairs(bank.alarm) do q.Color = on and Color3.fromRGB(255, 40, 40) or Color3.fromRGB(90, 20, 20) end
+			if now > fullAt and fullAt > 0 then
+				fullAt = 0
+				bank.setVault(false, true)
+				text("СЕЙФ")
+			elseif fullAt > 0 and now < fullAt then
+				text(("ПУСТО · %d:%02d"):format((fullAt - now) // 60, math.floor((fullAt - now) % 60)))
+			end
+		end
+	end)
+end
+
 ---------------------------------------------------------------- КОТТЕДЖИ ИГРОКОВ: купить, достроить, загнать машину в гараж
 task.spawn(function()
 	while not workspace:GetAttribute("MapDone") do task.wait(1) end
@@ -7884,11 +8086,13 @@ task.spawn(function()
 	food.Name = "HomeFood"
 	food.Parent = ServerStorage
 	local MF = require(game:GetService("ServerScriptService"):WaitForChild("MapFeatures"))
-	local ok, houses, hall = pcall(MF.cottages)
+	local ok, houses, hall, bank, atms = pcall(MF.cottages)
 	if not ok then
 		warn("FlyCrash: коттеджи не построились: " .. tostring(houses))
 		return
 	end
+	local okBank, errBank = pcall(CAR.bankStart, bank, atms or {})
+	if not okBank then warn("FlyCrash: банк: " .. tostring(errBank)) end
 	local PRICE = { 0, 1000, 1500, 2500, 4000, 6000, 8000, 10000, 13000, 16000 } -- [2] — сам дом, дальше каждый этаж
 	local SLOTS = 3
 	local function say(p, text) HangarEvent:FireClient(p, "toast", text) end

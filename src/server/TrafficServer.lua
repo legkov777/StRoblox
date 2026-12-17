@@ -1244,7 +1244,7 @@ end
 
 -- машина игрока въехала в NPC: обе мнутся, NPC встаёт; после трёх ударов — сломана и дымит
 local function carHit(c, v)
-	if v.taxi then return false end -- такси само держит дистанцию
+	if v.taxi or v.walker then return false end -- такси само держит дистанцию, а грабителя пешком не давим
 	local hunting = c.state == "Hunt"
 	if c.state == "Wrecked" or os.clock() - (c.hitT or 0) < (hunting and 1.8 or 0.6) then return false end
 	local g = c.ghost
@@ -1673,7 +1673,7 @@ huntTick = function(list, dt)
 		if v.car and v.stolen then
 			here[v.uid] = true
 			local h = hunts[v.uid]
-			if (not h or h.id ~= v.stolen) and netFolder:GetAttribute("EnemyMode") ~= "off" then
+			if (not h or h.id ~= v.stolen) and (v.heist or netFolder:GetAttribute("EnemyMode") ~= "off") then
 				if h then endHunt(v.uid) end
 				h = { id = v.stolen, start = now, cops = {}, sent = 0, lost = 0, catch = 0 }
 				hunts[v.uid] = h
@@ -1698,7 +1698,7 @@ huntTick = function(list, dt)
 				end
 				if h.sent > 0 then
 					h.lost = (near > HUNT.LOSE_DIST and age > HUNT.MIN_TIME) and h.lost + dt or 0
-					if near < h.len / 2 + 10 and h.vel.Magnitude < 5 then h.catch += dt else h.catch = math.max(0, h.catch - dt * 1.5) end
+					if near < h.len / 2 + (v.walker and 14 or 10) and h.vel.Magnitude < (v.walker and 24 or 5) then h.catch += dt else h.catch = math.max(0, h.catch - dt * 1.5) end
 					if h.catch >= HUNT.CATCH_TIME then
 						endHunt(v.uid, "busted")
 					elseif age > HUNT.TIME or h.lost > HUNT.LOSE_TIME or (alive == 0 and h.sent >= 2) then

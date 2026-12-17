@@ -1343,6 +1343,165 @@ local function cityHall(root)
 	return pr
 end
 
+-- банк «Золотой рейс»: касса, сейф, места охраны. Деньги и ограбление ведёт FlyCrashServer, охрану — OutbreakServer
+local BANK = { 6, 6 }
+local function bankHouse(root)
+	local X0, ZC = lotAt(BANK[1], BANK[2])
+	X0 = X0 - 10
+	local model = folder("Bank", root)
+	local STONE, GREEN, GOLD, DARK, STEEL, WOOD = rgb(222, 214, 196), rgb(24, 74, 56), rgb(222, 178, 70), rgb(40, 42, 48), rgb(128, 134, 142), rgb(96, 60, 36)
+	local function at(a, h, b) return Vector3.new(X0 - b, LOT_TOP + h, ZC + a) end
+	local function B(name, a0, a1, h0, h1, b0, b1, col, mat, soft)
+		return (soft and deco or P)(model, name, Vector3.new(b1 - b0, h1 - h0, a1 - a0),
+			CFrame.new(at((a0 + a1) / 2, (h0 + h1) / 2, (b0 + b1) / 2)), col, mat)
+	end
+	local C = { model = model }
+	B("Floor", -35, 35, -3, 0, -9, 48, rgb(196, 190, 178), Mat.Marble)
+	local function wall(a0, a1, b0, b1)
+		B("Wall", a0, a1, 0, 5, b0, b1, STONE, Mat.Limestone)
+		local g = B("Window", a0, a1, 5, 12, b0, b1, rgb(150, 200, 222), Mat.Glass)
+		g.Transparency = 0.5
+		B("Wall", a0, a1, 12, 18, b0, b1, STONE, Mat.Limestone)
+	end
+	wall(-35, -6, 0, 1)
+	wall(6, 35, 0, 1)
+	B("Wall", -6, 6, 12, 18, 0, 1, STONE, Mat.Limestone)
+	wall(-35, -34, 1, 47)
+	wall(34, 35, 1, 25)
+	B("Wall", 34, 35, 0, 18, 25, 47, STONE, Mat.Limestone)
+	B("Wall", -35, 35, 0, 18, 47, 48, STONE, Mat.Limestone)
+	B("Roof", -36, 36, 18, 19.6, -9.5, 49, GREEN, Mat.Metal)
+	for _, a in ipairs({ -32, -20, -9, 9, 20, 32 }) do
+		B("Column", a - 1.5, a + 1.5, 0, 18, -8, -5, STONE, Mat.Marble)
+		B("ColumnRing", a - 1.8, a + 1.8, 16.6, 17.4, -8.3, -4.7, GOLD, Mat.Metal)
+	end
+	local board = B("BankSign", -22, 22, 19.6, 26, -9, -8.4, GREEN)
+	sign(board, Enum.NormalId.Right, "БАНК «ЗОЛОТОЙ РЕЙС»", rgb(255, 214, 110), GREEN)
+	light(board, 40, 0.9)
+	B("SignEdge", -22.6, 22.6, 26, 26.6, -9.2, -8.2, GOLD, Mat.Metal, true)
+
+	-- касса
+	B("Carpet", -4, 4, 0, 0.08, 1, 25, GREEN, Mat.Fabric, true)
+	local desk = B("BankDesk", -24, 8, 0, 3.6, 26, 28.6, WOOD, Mat.Wood)
+	B("BankDeskTop", -24.4, 8.4, 3.6, 4, 25.6, 29, DARK, Mat.Marble)
+	local g = B("DeskGlass", -24, 8, 4, 9, 27.2, 27.5, rgb(170, 215, 225), Mat.Glass)
+	g.Transparency = 0.6
+	for _, a in ipairs({ -24, -13.4, -2.8, 8 }) do B("DeskPost", a - 0.3, a + 0.3, 4, 9.4, 27, 27.7, GOLD, Mat.Metal) end
+	for i, a in ipairs({ -18.6, -8, 2.6 }) do
+		local t = B("DeskNumber", a - 2, a + 2, 9.4, 11.4, 27, 27.5, GREEN)
+		sign(t, Enum.NormalId.Right, "КАССА " .. i, C_WHITE, GREEN)
+	end
+	local call = B("BankBell", -8.5, -7.5, 4, 4.6, 25.9, 26.7, GOLD, Mat.Metal, true)
+	local function prompt(part, obj, act, dist)
+		local pr = Instance.new("ProximityPrompt")
+		pr.ObjectText, pr.ActionText = obj, act
+		pr.MaxActivationDistance, pr.RequiresLineOfSight = dist, false
+		pr.Parent = part
+		return pr
+	end
+	C.teller = prompt(call, "Касса банка", "Положить или снять деньги", 11)
+	local spot = B("ClerkSpot", -8.5, -7.5, 0, 0.1, 31, 32, STONE, nil, true) -- кассира ставит OutbreakServer
+	spot.Transparency = 1
+	for _, a in ipairs({ -28, -22 }) do B("Bench", a - 2.4, a + 2.4, 1.4, 2, 6, 9, WOOD, Mat.Wood) end
+
+	-- сейф: стальная комната с круглой дверью
+	B("VaultWall", 11, 12, 0, 18, 25, 47, STEEL, Mat.DiamondPlate)
+	B("VaultWall", 12, 18, 0, 18, 25, 26.2, STEEL, Mat.DiamondPlate)
+	B("VaultWall", 28, 34, 0, 18, 25, 26.2, STEEL, Mat.DiamondPlate)
+	B("VaultWall", 18, 28, 10.4, 18, 25, 26.2, STEEL, Mat.DiamondPlate)
+	local plug = B("VaultPlug", 18, 28, 0, 10.4, 25.4, 26, DARK, Mat.Metal) -- держит проём, пока дверь закрыта
+	local door = P(model, "VaultDoor", Vector3.new(1.6, 10, 10), CFrame.new(at(23, 5.2, 24.8)), rgb(168, 174, 182), Mat.Metal)
+	door.Shape = Enum.PartType.Cylinder
+	local wheel = P(model, "VaultWheel", Vector3.new(0.6, 4, 4), CFrame.new(at(23, 5.2, 23.8)), GOLD, Mat.Metal)
+	wheel.Shape = Enum.PartType.Cylinder
+	C.vault = prompt(wheel, "Сейф", "Вскрыть сейф", 11)
+	C.vaultAt = door.Position
+	local tl = Instance.new("BillboardGui")
+	tl.Size, tl.StudsOffset, tl.MaxDistance, tl.AlwaysOnTop = UDim2.fromOffset(220, 34), Vector3.new(0, 4, 0), 60, true
+	tl.Parent = wheel
+	local text = Instance.new("TextLabel")
+	text.Size, text.BackgroundTransparency, text.TextScaled = UDim2.fromScale(1, 1), 1, true
+	text.Font, text.TextColor3, text.TextStrokeTransparency, text.Text = Enum.Font.GothamBlack, rgb(255, 214, 110), 0.1, "СЕЙФ"
+	text.Parent = tl
+	C.vaultText = text
+	local loot = {}
+	for i = 0, 5 do
+		for k = 0, 2 do
+			table.insert(loot, B("GoldBar", 14 + i * 3, 16.4 + i * 3, k * 0.9, 0.85 + k * 0.9, 40 + k * 0.4, 45 - k * 0.4, GOLD, Mat.Metal, true))
+		end
+	end
+	for _, a in ipairs({ 14.5, 31.5 }) do table.insert(loot, B("CashPile", a - 1.6, a + 1.6, 0, 2.4, 32, 35, rgb(90, 160, 90), Mat.Fabric, true)) end
+	function C.setVault(open, full)
+		local list = { plug, door, wheel }
+		for _, q in ipairs(list) do
+			q.Transparency = open and 1 or 0
+			q.CanCollide, q.CanQuery = not open, not open
+		end
+		for _, q in ipairs(loot) do q.Transparency = full and 0 or 1 end
+	end
+	-- лампы тревоги и свет
+	C.alarm = {}
+	for _, a in ipairs({ -20, 20 }) do
+		table.insert(C.alarm, B("AlarmLamp", a - 1, a + 1, 16.6, 17.8, 1.2, 2.6, rgb(90, 20, 20), Mat.Neon, true))
+		light(B("Lamp", a - 2, a + 2, 17.4, 18, 14, 18, rgb(255, 238, 206), Mat.Neon, true), 44, 0.9)
+	end
+	light(B("Lamp", 21, 25, 17.4, 18, 36, 40, rgb(255, 238, 206), Mat.Neon, true), 30, 0.8)
+	light(B("Lamp", -10, -6, 17.4, 18, 36, 40, rgb(255, 238, 206), Mat.Neon, true), 34, 0.8)
+	for i, p in ipairs({ { -13, -3.4 }, { 13, -3.4 }, { -29, 15 }, { 29, 15 }, { 11, 21 } }) do
+		local q = B("GuardSpot" .. i, p[1] - 0.5, p[1] + 0.5, 0, 0.1, p[2] - 0.5, p[2] + 0.5, STONE, nil, true)
+		q.Transparency = 1
+	end
+	local bb = Instance.new("BillboardGui")
+	bb.Size, bb.StudsOffsetWorldSpace, bb.MaxDistance = UDim2.fromOffset(150, 34), Vector3.new(0, 12, 0), 700
+	bb.Parent = board
+	local l = Instance.new("TextLabel")
+	l.Size, l.BackgroundTransparency = UDim2.fromScale(1, 1), 1
+	l.Font, l.TextScaled, l.TextColor3, l.TextStrokeTransparency, l.Text = Enum.Font.GothamBlack, true, rgb(255, 214, 110), 0.2, "БАНК"
+	l.Parent = bb
+	C.center = at(0, 3, 22)
+	function C.inside(pos)
+		local a, b = pos.Z - ZC, X0 - pos.X
+		return abs(a) < 35 and b > -9 and b < 48 and abs(pos.Y - LOT_TOP - 6) < 14
+	end
+	C.setVault(false, true)
+	return C
+end
+
+-- банкоматы: { x, z, куда лицом (угол) }
+local ATMS = {
+	{ -2179, 2803, -90 },   -- у входа в Бруно Бар
+	{ -2488.6, 2755.5, -90 }, -- у мэрии
+	{ -252.6, 64, -90 },    -- у Макдоналдса
+	{ -266, 438, -90 },     -- у ангара
+	{ -1733.5, 2740, 90 },  -- городской аэропорт
+	{ -2179, 2322, -90 },   -- улица с домами
+}
+local function atms(root)
+	local list = {}
+	for i, d in ipairs(ATMS) do
+		local ray = RaycastParams.new()
+		ray.FilterType = Enum.RaycastFilterType.Exclude
+		ray.FilterDescendantsInstances = { workspace:FindFirstChild("Vegetation"), workspace:FindFirstChild("Flights") }
+		local hit = workspace:Raycast(Vector3.new(d[1], 12, d[2]), Vector3.new(0, -40, 0), ray)
+		local base = CFrame.new(d[1], hit and hit.Position.Y or 1.5, d[2]) * CFrame.Angles(0, math.rad(d[3]), 0) -- лицо — −Z
+		local m = folder("Atm" .. i, root)
+		local GREEN = rgb(24, 74, 56)
+		P(m, "AtmBody", Vector3.new(3.4, 7, 2.2), base * CFrame.new(0, 3.5, 0), GREEN, Mat.Metal)
+		local s = deco(m, "AtmScreen", Vector3.new(2.4, 1.6, 0.2), base * CFrame.new(0, 4.7, -1.1), rgb(90, 200, 255), Mat.Neon)
+		deco(m, "AtmKeys", Vector3.new(1.8, 0.3, 0.9), base * CFrame.new(0, 3.3, -1.3), rgb(60, 64, 70), Mat.Metal)
+		deco(m, "AtmSlot", Vector3.new(1.6, 0.2, 0.2), base * CFrame.new(0, 2.5, -1.12), rgb(20, 20, 22), Mat.Metal)
+		local top = P(m, "AtmTop", Vector3.new(3.8, 1.3, 2.6), base * CFrame.new(0, 7.6, 0), rgb(222, 178, 70), Mat.SmoothPlastic)
+		sign(top, Enum.NormalId.Front, "БАНКОМАТ", rgb(20, 40, 30), rgb(222, 178, 70))
+		light(s, 14, 0.8, rgb(150, 220, 255))
+		local pr = Instance.new("ProximityPrompt")
+		pr.ObjectText, pr.ActionText = "Банкомат", "Деньги"
+		pr.MaxActivationDistance, pr.RequiresLineOfSight = 9, false
+		pr.Parent = s
+		table.insert(list, pr)
+	end
+	return list
+end
+
 function MF.cottages()
 	local root = workspace:FindFirstChild("Cottages")
 	if root then root:Destroy() end
@@ -1355,7 +1514,11 @@ function MF.cottages()
 	print("MapFeatures: коттеджей " .. #list)
 	local okH, hall = pcall(cityHall, root)
 	if not okH then warn("MapFeatures: мэрия не построилась: " .. tostring(hall)) end
-	return list, okH and hall or nil
+	local okB, bank = pcall(bankHouse, root)
+	if not okB then warn("MapFeatures: банк не построился: " .. tostring(bank)) end
+	local okA, machines = pcall(atms, root)
+	if not okA then warn("MapFeatures: банкоматы: " .. tostring(machines)) end
+	return list, okH and hall or nil, okB and bank or nil, okA and machines or {}
 end
 
 ---------------------------------------------------------------- БРУНО БАР: два этажа, внизу стойка, наверху зал с длинным столом
@@ -1789,7 +1952,7 @@ local function buildCity(root)
 					end
 				end
 			end
-			if i == 6 and j == 5 then -- площадь перед мэрией (MF.cottages → cityHall)
+			if i == 6 and (j == 5 or j == 6) then -- площадь перед мэрией и банком (MF.cottages → cityHall)
 				blk:ClearAllChildren()
 				P(blk, "Sidewalk", Vector3.new(bw, 0.9, bd), CFrame.new(bx, 0.45, bz), C_CONC, Mat.Pavement)
 			end
