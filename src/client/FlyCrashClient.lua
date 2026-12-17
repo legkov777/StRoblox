@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v172"
+	vl.Text = "v173"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -2754,14 +2754,33 @@ local function updatePlaneCam(pl, dt)
 	local pos = (boom * CFrame.new(0, 0, dist)).Position
 	-- не уходим под землю и сквозь здания
 	local vis = planeSmooth[pl] and planeSmooth[pl].visual
-	camRay.FilterDescendantsInstances = { pl, vis, visualsFolder, player.Character }
+	-- люди, зомби и техника — не стены: из-за сидящего рядом пассажира камеру втягивало в салон,
+	-- а на скорости, где его персонаж чуть отстаёт, она дёргалась взад-вперёд
+	if os.clock() > (Wg.camSkipAt or 0) then
+		Wg.camSkipAt = os.clock() + 0.5
+		local skip = { flightsFolder }
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p.Character then table.insert(skip, p.Character) end
+		end
+		for _, n in ipairs({ "FlyCrashVisuals", "NPCVisuals", "Traffic", "TrafficWrecks", "Civilians", "ZombiesLive", "Guests", "Rescued",
+			"BotPilots", "FelledTrees", "FelledHouses", "FlyCrashDebris", "Vegetation", "TireTracks", "WorldBounds" }) do
+			local o = workspace:FindFirstChild(n)
+			if o then table.insert(skip, o) end
+		end
+		camRay.FilterDescendantsInstances = skip
+		camRay.RespectCanCollide = true
+	end
 	local hit = workspace:Raycast(center, pos - center, camRay)
-	if hit then pos = hit.Position + (center - hit.Position).Unit * 2 end
+	if hit then -- ближе середины кузова не подъезжаем: внутрь машины камере нельзя
+		pos = center + (pos - center).Unit * math.max((hit.Position - center).Magnitude - 2, len * 0.5 + 3)
+	end
 	local aim = center + flat * len * 0.35
 	local desired = CFrame.lookAt(pos, aim)
-	-- камера плотно за гладкой копией — без «мыла» от рывков
-	camCF = camCF and camCF:Lerp(desired, math.min(1, dt * 16)) or desired
-	camera.CFrame = camCF
+	-- сглаживаем положение относительно машины, а не мира: раньше отставание росло со скоростью
+	-- и менялось с каждым кадром, на 400 км/ч это были рывки в несколько метров
+	local rel = desired - center
+	camCF = camCF and camCF:Lerp(rel, math.min(1, dt * 16)) or rel
+	camera.CFrame = camCF + center
 	local nitroKick = (pl:GetAttribute("Nitro") == "on") and 10 or 0
 	camera.FieldOfView = 70 + math.clamp(speed / 60, 0, 14) + nitroKick
 end
