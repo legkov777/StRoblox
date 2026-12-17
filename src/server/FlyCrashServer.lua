@@ -1715,6 +1715,67 @@ do
 					end
 				end
 			end
+			-- БТР-70: его колёса — сетки, вложенные в невидимые детали, и на экран они не приходили.
+			-- Ставим колёса из обычных деталей прямо в модель, сетки (если загрузятся) лягут поверх
+			if string.find(string.lower(m.Name), "btr-70", 1, true) then
+				local hull, big = nil, 0
+				for _, d in ipairs(m:GetDescendants()) do
+					if d:IsA("BasePart") and d.Transparency < 0.5 and not d:GetAttribute("FCWheel") and d.Size.Magnitude > big then
+						hull, big = d, d.Size.Magnitude
+					end
+				end
+				for _, d in ipairs(m:GetDescendants()) do
+					if d:IsA("MeshPart") and d:GetAttribute("FCWheel") then d.Parent = m end -- из невидимых деталей наружу
+				end
+				if hull and big > 25 then
+					local mid = rootCf:PointToObjectSpace(hull.Position)
+					for _, z in ipairs({ -9.61, -3.61, 4.17, 10.17 }) do
+						for _, side in ipairs({ -1, 1 }) do
+							local hub = Vector3.new(mid.X + side * 4.92, mid.Y - 2.88, mid.Z + z)
+							local id
+							for _, d in ipairs(m:GetDescendants()) do
+								local h = d:GetAttribute("FCWheelHub")
+								if typeof(h) == "Vector3" and (h - hub).Magnitude < 1.6 then
+									id, hub = d:GetAttribute("FCWheel"), h -- та же ось, что у родного колеса
+									break
+								end
+							end
+							if not id then
+								count += 1
+								id = count
+							end
+							local function disc(name, wide, dia, color, mat)
+								local p = Instance.new("Part")
+								p.Name, p.Shape = name, Enum.PartType.Cylinder -- ось цилиндра — X, поперёк машины
+								p.Size, p.Color, p.Material = Vector3.new(wide, dia, dia), color, mat
+								p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch = true, false, false, false
+								p.CFrame = rootCf * CFrame.new(hub)
+								p.Parent = m
+								return p
+							end
+							local set = {
+								disc("BtrTyre", 1.64, 4.62, Color3.fromRGB(26, 26, 28), Enum.Material.SmoothPlastic),
+								disc("BtrRim", 1.74, 2.7, Color3.fromRGB(74, 84, 52), Enum.Material.Metal),
+								disc("BtrHub", 1.95, 1.1, Color3.fromRGB(50, 56, 38), Enum.Material.Metal),
+							}
+							for k = 1, 6 do -- болты по кругу: видно, что колесо крутится
+								local bolt = disc("BtrBolt", 1.86, 0.34, Color3.fromRGB(34, 38, 28), Enum.Material.Metal)
+								local a = k / 6 * math.pi * 2
+								bolt.CFrame = rootCf * CFrame.new(hub) * CFrame.new(0, math.cos(a) * 0.92, math.sin(a) * 0.92)
+								table.insert(set, bolt)
+							end
+							for _, p in ipairs(set) do
+								p:SetAttribute("FCWheel", id)
+								p:SetAttribute("FCWheelHub", hub)
+								p:SetAttribute("FCWheelR", 2.35)
+							end
+						end
+					end
+					print("FlyCrash: БТР-70 — колёса из деталей поставлены")
+				else
+					warn("FlyCrash: БТР-70 — не нашёл корпус, колёса не поставлены")
+				end
+			end
 			m:SetAttribute("FCWheelCount", count)
 			-- чёрные катки-заглушки только если своих колёс/траков нет (не Tank 6 / Bradley)
 			local needTrack = false
