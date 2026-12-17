@@ -1392,6 +1392,13 @@ task.spawn(function()
 			{ CYL, Vector3.new(0.9, 0.14, 0.14), WHITE, 1.95, 0.15 },
 		},
 	}
+	SHAPES.patty = {
+		{ CYL, Vector3.new(0.22, 1.6, 1.6), Color3.fromRGB(95, 55, 35), 0.12 }, { CYL, Vector3.new(0.22, 1.6, 1.6), Color3.fromRGB(105, 62, 40), 0.38 },
+	}
+	SHAPES.hotfries = {
+		{ nil, Vector3.new(1.5, 0.5, 1.1), Color3.fromRGB(150, 155, 160), 0.3 }, { nil, Vector3.new(1.2, 0.3, 0.2), Color3.fromRGB(255, 215, 80), 0.65 },
+		{ nil, Vector3.new(0.2, 0.3, 0.9), Color3.fromRGB(255, 205, 70), 0.75, 0.3 }, { nil, Vector3.new(1, 0.3, 0.2), Color3.fromRGB(255, 220, 95), 0.8, -0.1 },
+	}
 	local function food(kind, cf, hand)
 		local m = Instance.new("Model")
 		m.Name = "CafeFood"
@@ -1449,9 +1456,38 @@ task.spawn(function()
 	block("StaffStep", Vector3.new(3 * S, STAFF, 17 * S), CFrame.new(P(-241.1, FLOOR, 84.5) + Vector3.new(0, STAFF / 2, 0)), Color3.fromRGB(120, 90, 60))
 	block("GuestStep", Vector3.new(3.4 * S, GUEST, 17 * S), CFrame.new(P(-234.2, FLOOR, 84.5) + Vector3.new(0, GUEST / 2, 0)), Color3.fromRGB(96, 98, 104))
 
+	---------------- что в руках у повара и что стоит на выдаче
+	local eating, hold = {}, {} -- hold[игрок] = { kind, ch, model }
+	local lastCook = {} -- когда игрок последний раз что-то делал на кухне
+	local function setHold(p, kind)
+		local h = hold[p]
+		if h and h.model then h.model:Destroy() end
+		hold[p] = nil
+		local ch = p.Character
+		if kind and ch then hold[p] = { kind = kind, ch = ch, model = give(ch, kind) } end
+		if p.Parent then p:SetAttribute("FCHold", hold[p] and kind or nil) end
+	end
+	Players.PlayerRemoving:Connect(function(p)
+		setHold(p, nil)
+		eating[p], lastCook[p] = nil, nil
+	end)
+	local function cooking() -- на кухне кто-то работает: гости готовы подождать горячее
+		for p, t in pairs(lastCook) do
+			if p.Parent and os.clock() - t < 45 then return true end
+		end
+		return false
+	end
+	local stock = { burger = {}, fries = {} }
+	local STOCK_Z = { burger = 85.5, fries = 87.1 }
+	local function takeStock(kind)
+		local list = stock[kind]
+		if not list or #list == 0 then return false end
+		table.remove(list):Destroy()
+		return true
+	end
+	local function mark(pr, need) pr:SetAttribute("Hold", need) end -- кнопку видит только тот, у кого в руках нужное (BotRace)
+
 	---------------- купить
-	local eating = {}
-	Players.PlayerRemoving:Connect(function(p) eating[p] = nil end)
 	local function eat(p, kind)
 		local ch = p.Character
 		local h = ch and ch:FindFirstChildOfClass("Humanoid")
@@ -1488,9 +1524,10 @@ task.spawn(function()
 		local pr = Instance.new("ProximityPrompt")
 		pr.ObjectText, pr.ActionText = it.name .. " · +" .. it.heal .. " здоровья", "Купить за $" .. it.price
 		pr.MaxActivationDistance, pr.RequiresLineOfSight = 8, false
+		mark(pr, "none")
 		pr.Parent = f.PrimaryPart
 		pr.Triggered:Connect(function(p)
-			if eating[p] or (shift and shift.player == p) then return end
+			if eating[p] or hold[p] or (shift and shift.player == p) then return end
 			eating[p] = true
 			local ok, paid = pcall(function() return api:Invoke("cafePay", p.UserId, it.price) end)
 			if ok and paid then eat(p, kind) end
@@ -1550,9 +1587,16 @@ task.spawn(function()
 			ok = ok and open() and m.Parent ~= nil
 			if ok and reg == auto and gst.ready then -- обслуживает сотрудник
 				local kind = KINDS[math.random(3)]
+				if kind == "cola" and cooking() then kind = KINDS[math.random(2)] end
+				gst.want = kind
+				local t0 = os.clock()
 				local l = board(m:FindFirstChild("Head") or root, FOOD[kind].icon, Color3.new(1, 1, 1), UDim2.fromOffset(60, 60), 60)
 				task.wait(math.random(25, 45) / 10)
-				l.Parent:Destroy()
+				-- работает повар — гость ждёт его еду, но не вечно
+				while stock[kind] and #stock[kind] == 0 and cooking() and os.clock() - t0 < 50 and m.Parent and open() do task.wait(0.3) end
+				takeStock(kind)
+				gst.want = nil
+				if l.Parent then l.Parent:Destroy() end
 				gst.take = { kind }
 				gst.result = "thanks"
 			end
@@ -1628,6 +1672,16 @@ task.spawn(function()
 		end
 	end
 	event.OnServerEvent:Connect(function(p, what)
+		if what == "eat" then -- съесть то, что приготовил
+			local h = hold[p]
+			if h and FOOD[h.kind] and not eating[p] then
+				eating[p] = true
+				setHold(p, nil)
+				pcall(eat, p, h.kind)
+				eating[p] = nil
+			end
+			return
+		end
 		local s = shift
 		if not s or s.player ~= p or type(what) ~= "string" then return end
 		if what == "quit" then endShift() return end
@@ -1643,12 +1697,15 @@ task.spawn(function()
 		end
 		table.remove(s.order, i)
 		table.insert(s.given, what)
+		if takeStock(what) then s.hot = (s.hot or 0) + 4 end -- отдал горячее с кухни: чаевые больше
 		local f = food(what, CFrame.new(P(-236.6, 3.35, 82.9 + #s.given * 0.75)) * CFrame.Angles(0, math.rad(90), 0))
 		f.Parent = folderG
 		table.insert(s.tray, f)
 		if #s.order == 0 then
 			local sum = 0
 			for _, k in ipairs(s.given) do sum += FOOD[k].pay end
+			sum += s.hot or 0
+			s.hot = 0
 			s.streak += 1
 			local fast = math.clamp((s.till - os.clock()) / s.time, 0, 1)
 			sum += math.floor(sum * fast * 0.6 + math.min(s.streak, 10) * 0.5 + 0.5) -- чаевые за скорость и серию
@@ -1671,11 +1728,12 @@ task.spawn(function()
 	local pr = Instance.new("ProximityPrompt")
 	pr.ObjectText, pr.ActionText = "Касса", "Встать на смену"
 	pr.MaxActivationDistance, pr.RequiresLineOfSight = 9, false
+	mark(pr, "none")
 	pr.Parent = job
 	pr.Triggered:Connect(function(p)
 		local ch = p.Character
 		local h, r = ch and ch:FindFirstChildOfClass("Humanoid"), ch and ch:FindFirstChild("HumanoidRootPart")
-		if not h or not r or h.Health <= 0 or h.SeatPart or eating[p] then return end
+		if not h or not r or h.Health <= 0 or h.SeatPart or eating[p] or hold[p] then return end
 		if shift then
 			pcall(function() api:Invoke("cafeToast", p.UserId, "Касса занята: " .. shift.player.DisplayName) end)
 			return
@@ -1683,6 +1741,7 @@ task.spawn(function()
 		local s = { player = p, root = r, hum = h, earned = 0, served = 0, streak = 0, tray = {}, given = {}, last = 0, nextGuest = 0 }
 		shift = s
 		pr.Enabled = false
+		pr:SetAttribute("Off", true)
 		r.Anchored = true
 		local spot = P(-240.9, FLOOR, 83.9) + Vector3.new(0, STAFF + h.HipHeight + r.Size.Y / 2 + (h.RigType == Enum.HumanoidRigType.R6 and 2 or 0), 0)
 		ch:PivotTo(CFrame.lookAt(spot, spot + Vector3.new(1, 0, 0)))
@@ -1715,6 +1774,302 @@ task.spawn(function()
 			task.wait(0.15)
 		end
 		pr.Enabled = true
+		pr:SetAttribute("Off", nil)
+	end)
+
+	---------------- кухня: котлеты на плите, бургер по слоям, картошка во фритюре
+	local COOK, KEEP = 6, 16 -- жарится; сколько готовое ждёт, пока не подгорит
+	local RAW = { grill = Color3.fromRGB(225, 120, 120), fryer = Color3.fromRGB(250, 240, 195) }
+	local DONE = { grill = Color3.fromRGB(95, 55, 35), fryer = Color3.fromRGB(255, 200, 60) }
+	local COAL = Color3.fromRGB(28, 24, 22)
+	local COOK_PAY = { burger = 14, fries = 10 }
+	local function toast(p, text) pcall(function() api:Invoke("cafeToast", p.UserId, text) end) end
+	local function cookReady(p) -- живой, стоит на ногах, не за кассой
+		local ch = p.Character
+		local h = ch and ch:FindFirstChildOfClass("Humanoid")
+		return h ~= nil and h.Health > 0 and not h.SeatPart and not eating[p] and not (shift and shift.player == p) and open()
+	end
+	local function station(name, at, text, need, dist)
+		local q = Instance.new("Part")
+		q.Name, q.Size, q.Transparency = name, Vector3.new(1, 1, 1), 1
+		q.Anchored, q.CanCollide, q.CanQuery = true, false, false
+		q.CFrame = CFrame.new(at)
+		q.Parent = shop
+		local l = board(q, text, Color3.fromRGB(255, 220, 90), UDim2.fromOffset(190, 32), 60)
+		local pr2 = Instance.new("ProximityPrompt")
+		pr2.ObjectText, pr2.ActionText = "Кухня", text
+		pr2.MaxActivationDistance, pr2.RequiresLineOfSight = dist or 8, false
+		mark(pr2, need)
+		pr2.Parent = q
+		return q, pr2, l
+	end
+	local function ping(part)
+		local snd = Instance.new("Sound")
+		snd.SoundId, snd.Volume, snd.RollOffMaxDistance = "rbxasset://sounds/electronicpingshort.wav", 0.7, 70
+		snd.Parent = part
+		snd:Play()
+		game:GetService("Debris"):AddItem(snd, 3)
+	end
+
+	local zones = {}
+	local function zone(kind, n, x, z, title, start)
+		local grill = kind == "grill"
+		local q, zp, l = station(grill and "CookGrill" or "CookFryer", P(x, grill and 3.9 or 4.2, z), title, "none")
+		local zn = { kind = kind, part = q, prompt = zp, label = l, title = title, start = start, state = "empty", t = 0, parts = {}, basket = {} }
+		if not grill then -- корзина из модели: опускается в масло
+			for _, b in ipairs(shop:GetDescendants()) do
+				if b:IsA("BasePart") and b.Parent.Name == "Basket" and math.abs(b.Position.Z - q.Position.Z) < 0.6 * S and math.abs(b.Position.X - q.Position.X) < 2 * S then
+					table.insert(zn.basket, { b, b.CFrame })
+				end
+			end
+		end
+		local function paint(color)
+			for _, b in ipairs(zn.parts) do b.Color = color end
+		end
+		local function dip(down)
+			for _, b in ipairs(zn.basket) do b[1].CFrame = b[2] + Vector3.new(0, down and -1 * S or 0, 0) end
+			for _, b in ipairs(zn.parts) do b.Position += Vector3.new(0, down and -1 * S or 1 * S, 0) end
+		end
+		function zn.set(state)
+			zn.state, zn.t = state, os.clock()
+			if state == "empty" then
+				for _, b in ipairs(zn.parts) do b:Destroy() end
+				zn.parts, zn.owner = {}, nil
+				if not grill then dip(false) end
+				zp.ActionText, l.Text, l.TextColor3 = start, title, Color3.fromRGB(255, 220, 90)
+			elseif state == "cook" then
+				for i = 1, grill and 2 or 8 do
+					local b = Instance.new("Part")
+					b.Name, b.Material, b.Color = "Cooking", Enum.Material.SmoothPlastic, RAW[kind]
+					b.Anchored, b.CanCollide, b.CanQuery, b.CanTouch = true, false, false, false
+					if grill then
+						b.Shape, b.Size = CYL, Vector3.new(0.25, 1.7, 1.7)
+						b.CFrame = CFrame.new(P(x + (i == 1 and -0.6 or 0.6), 3.25, z)) * CFrame.Angles(0, 0, math.rad(90))
+					else
+						b.Size = Vector3.new(1.5, 0.2, 0.2)
+						b.CFrame = CFrame.new(P(x - 0.35 + (i % 4) * 0.2, 3.65 + math.floor(i / 4) * 0.12, z - 0.25 + (i % 3) * 0.22)) * CFrame.Angles(0, i * 0.9, 0)
+					end
+					b.Parent = folderG
+					zn.parts[i] = b
+				end
+				local smoke = Instance.new("Smoke")
+				smoke.Size, smoke.Opacity, smoke.RiseVelocity, smoke.Color = 0.4, 0.12, 2.5, Color3.new(1, 1, 1)
+				smoke.Parent = zn.parts[1]
+				zn.smoke = smoke
+				if not grill then dip(true) end
+			elseif state == "ready" then
+				paint(DONE[kind])
+				if not grill then dip(false) end
+				zp.ActionText = grill and "Снять котлеты" or "Забрать картошку"
+				l.Text, l.TextColor3 = "ГОТОВО!", Color3.fromRGB(120, 255, 150)
+				ping(q)
+			elseif state == "burnt" then
+				paint(COAL)
+				zn.smoke.Opacity, zn.smoke.Color = 0.5, Color3.fromRGB(40, 40, 40)
+				zp.ActionText = "Выбросить"
+				l.Text, l.TextColor3 = "ПОДГОРЕЛО!", Color3.fromRGB(255, 110, 90)
+			end
+			zp:SetAttribute("Off", state == "cook" or nil)
+		end
+		function zn.step()
+			local dt = os.clock() - zn.t
+			if zn.state == "cook" then
+				local k = math.clamp(dt / COOK, 0, 1)
+				paint(RAW[kind]:Lerp(DONE[kind], k))
+				l.Text, l.TextColor3 = "Жарится… " .. math.max(1, math.ceil(COOK - dt)), Color3.new(1, 1, 1)
+				if k >= 1 then zn.set("ready") end
+			elseif zn.state == "ready" and dt > KEEP then
+				zn.set("burnt")
+			elseif zn.state == "burnt" and dt > 25 then
+				zn.set("empty")
+			end
+		end
+		zp.Triggered:Connect(function(p)
+			if not cookReady(p) or hold[p] then return end
+			lastCook[p] = os.clock()
+			if zn.state == "empty" then
+				zn.set("cook")
+				zn.owner = p
+			elseif zn.state == "ready" then
+				zn.set("empty")
+				setHold(p, grill and "patty" or "hotfries")
+			elseif zn.state == "burnt" then
+				zn.set("empty")
+			end
+		end)
+		zn.prompt.ActionText = start
+		table.insert(zones, zn)
+	end
+	zone("grill", 1, -258.7, 101.3, "ПЛИТА: БУРГЕР", "Пожарить котлеты")
+	zone("grill", 2, -255.7, 101.3, "ПЛИТА: БУРГЕР", "Пожарить котлеты")
+	zone("fryer", 1, -258.3, 82.2, "ФРИТЮР: КАРТОШКА", "Пожарить картошку")
+	zone("fryer", 2, -258.3, 85, "ФРИТЮР: КАРТОШКА", "Пожарить картошку")
+	for _, d in ipairs(shop:GetDescendants()) do -- нарисованные котлеты с плиты убираем: теперь там настоящие
+		if d:IsA("BasePart") and d.Name == "Meat" then d.Transparency = 1 end
+	end
+
+	-- стол: образец бургера из модели разбираем на слои и собираем заново по одному
+	local STEPS = {
+		{ "Положить булочку", { "Heel" } }, { "Положить котлету и сыр", { "Beef", "Cheese" } }, { "Добавить салат", { "Lettuce", "Middle" } },
+		{ "Вторая котлета", { "Beef", "Lettuce" } }, { "Накрыть булочкой", { "Crown" } },
+	}
+	local layers = {}
+	do
+		local big = shop:FindFirstChild("BigMac", true)
+		local pool = {}
+		for _, q in ipairs(big and big:GetDescendants() or {}) do
+			if q:IsA("BasePart") then table.insert(pool, q) end
+		end
+		table.sort(pool, function(a, b) return a.Position.Y < b.Position.Y end)
+		for i, st in ipairs(STEPS) do
+			layers[i] = {}
+			for _, name in ipairs(st[2]) do
+				for k, q in ipairs(pool) do
+					if q.Name == name then
+						table.insert(layers[i], table.remove(pool, k))
+						break
+					end
+				end
+			end
+		end
+	end
+	local build = nil -- { player, step, t }
+	local tableAt, tablePr, tableL = station("CookTable", P(-252.9, 4.1, 92.9), "СТОЛ: СОБРАТЬ БУРГЕР", "patty", 9)
+	local function showBuild()
+		local n = build and build.step or 0
+		for i, list in ipairs(layers) do
+			for _, q in ipairs(list) do q.Transparency = i <= n and 0 or 1 end
+		end
+		tablePr.ActionText = STEPS[math.min(n + 1, #STEPS)][1]
+		tableL.Text = n == 0 and "СТОЛ: СОБРАТЬ БУРГЕР" or (n .. " из " .. #STEPS)
+	end
+	showBuild()
+	tablePr.Triggered:Connect(function(p)
+		local h = hold[p]
+		if not h or h.kind ~= "patty" or not cookReady(p) then return end
+		lastCook[p] = os.clock()
+		if build and build.player ~= p then
+			toast(p, "Стол занят: " .. build.player.DisplayName .. " собирает бургер")
+			return
+		end
+		build = build or { player = p, step = 0 }
+		build.step += 1
+		build.t = os.clock()
+		if build.step == 4 and h.model then -- котлеты ушли в бургер
+			h.model:Destroy()
+			h.model = nil
+		end
+		if build.step < #STEPS then
+			showBuild()
+			return
+		end
+		showBuild()
+		task.wait(0.5) -- полюбоваться
+		build = nil
+		showBuild()
+		if hold[p] == h then setHold(p, "burger") end
+	end)
+
+	local trayAt, trayPr = station("CookTray", P(-258.6, 4.3, 88), "СОЛЬ И ПАКЕТ", "hotfries", 9)
+	trayPr.ActionText = "Посолить и насыпать"
+	trayPr.Triggered:Connect(function(p)
+		local h = hold[p]
+		if not h or h.kind ~= "hotfries" or not cookReady(p) then return end
+		lastCook[p] = os.clock()
+		setHold(p, "fries")
+	end)
+
+	local passAt, passPr = station("CookPass", P(-239, 4.3, 86.3), "ВЫДАЧА", "food", 10)
+	passPr.ActionText = "Отдать гостям"
+	local function wanted(kind)
+		for _, gst in ipairs(auto.line) do
+			if gst.want == kind then return true end
+		end
+		return shift ~= nil and shift.order ~= nil and table.find(shift.order, kind) ~= nil
+	end
+	passPr.Triggered:Connect(function(p)
+		local h = hold[p]
+		local kind = h and h.kind
+		if not stock[kind or ""] or not cookReady(p) then return end
+		lastCook[p] = os.clock()
+		local list = stock[kind]
+		if #list >= 3 then
+			toast(p, "На выдаче уже полно! Съешь сам или подожди гостя")
+			return
+		end
+		local hot = wanted(kind) and #list == 0
+		setHold(p, nil)
+		local f = food(kind, CFrame.new(P(-238.7, 3.35, STOCK_Z[kind]) + Vector3.new(0, #list * 1.4, 0)) * CFrame.Angles(0, math.rad(90), 0))
+		f.Parent = folderG
+		table.insert(list, f)
+		ping(passAt)
+		pcall(function() api:Invoke("cafeEarn", p.UserId, COOK_PAY[kind] + (hot and 4 or 0), "Повар") end)
+	end)
+
+	-- подсказка повару: что делать и куда идти (панель и стрелку рисует BotRace)
+	local kitchen = P(-251, FLOOR, 89)
+	local function hint(p)
+		local h = hold[p]
+		if h and h.kind == "patty" then return STEPS[math.min((build and build.player == p and build.step or 0) + 1, #STEPS)][1], tableAt end
+		if h and h.kind == "hotfries" then return "Посоли картошку и насыпь в пакет", trayAt end
+		if h then return "Отнеси гостям на выдачу — или съешь сам", passAt end
+		local busy
+		for _, zn in ipairs(zones) do
+			if zn.owner == p then
+				if zn.state == "ready" then return "Готово! Снимай, пока не подгорело", zn.part end
+				if zn.state == "burnt" then return "Подгорело! Выброси и пожарь ещё", zn.part end
+				if zn.state == "cook" then busy = zn end
+			end
+		end
+		if busy then return "Жарится… подожди", busy.part end
+		local want = wanted("fries") and not wanted("burger") and "fryer" or "grill"
+		for _, zn in ipairs(zones) do
+			if zn.kind == want and zn.state == "empty" then return zn.start, zn.part end
+		end
+		return "Подожди, всё занято", nil
+	end
+	task.spawn(function()
+		local was = true
+		while true do
+			task.wait(0.2)
+			local now = open()
+			if now then
+				for _, zn in ipairs(zones) do zn.step() end
+				if build and (os.clock() - build.t > 20 or not hold[build.player]) and build.step < #STEPS then
+					build = nil
+					showBuild()
+				end
+			elseif was then -- кафе рухнуло: еда пропала вместе с ним
+				for _, zn in ipairs(zones) do zn.set("empty") end
+				for _, kind in ipairs({ "burger", "fries" }) do
+					while takeStock(kind) do end
+				end
+				build = nil
+				showBuild()
+			end
+			was = now
+			for _, p in ipairs(Players:GetPlayers()) do
+				local ch = p.Character
+				local hum, r = ch and ch:FindFirstChildOfClass("Humanoid"), ch and ch:FindFirstChild("HumanoidRootPart")
+				local far = not r and 1e6 or (r.Position - kitchen).Magnitude
+				local h = hold[p]
+				if h and (h.ch ~= ch or not hum or hum.Health <= 0 or (hum.SeatPart and not hum.SeatPart:IsDescendantOf(shop))
+					or (not FOOD[h.kind] and (far > 60 or not now))) then
+					setHold(p, nil)
+				end
+				local str
+				if now and far < 45 and not eating[p] and not (shift and shift.player == p) and (hold[p] or os.clock() - (lastCook[p] or -99) < 40) then
+					local text, at = hint(p)
+					local orders = {}
+					for _, gst in ipairs(auto.line) do
+						if gst.want and FOOD[gst.want] then table.insert(orders, FOOD[gst.want].icon) end
+					end
+					local v = at and at.Position
+					str = table.concat({ text, v and math.floor(v.X * 10) / 10 or "", v and math.floor(v.Y * 10) / 10 or "", v and math.floor(v.Z * 10) / 10 or "", table.concat(orders, " ") }, "|")
+				end
+				if p:GetAttribute("FCCook") ~= str then p:SetAttribute("FCCook", str) end
+			end
+		end
 	end)
 
 	---------------- обычная жизнь: сотрудник за второй кассой и гости, пока рядом есть игроки
@@ -1726,6 +2081,14 @@ task.spawn(function()
 	local ss = P(-240.9, FLOOR, 89.9) + Vector3.new(0, STAFF + sh.HipHeight + sr.Size.Y / 2, 0)
 	staff:PivotTo(CFrame.lookAt(ss, ss + Vector3.new(1, 0, 0)))
 	staff.Parent = shop
+	pcall(function() -- мимо кассира проходят на кухню, он не загораживает дорогу
+		local PS = game:GetService("PhysicsService")
+		PS:RegisterCollisionGroup("CafeStaff")
+		PS:CollisionGroupSetCollidable("CafeStaff", "Default", false)
+		for _, q in ipairs(staff:GetDescendants()) do
+			if q:IsA("BasePart") then q.CollisionGroup = "CafeStaff" end
+		end
+	end)
 	setupAnimation(staff, sh)
 	local middle = P(-248, FLOOR, 85)
 	while true do

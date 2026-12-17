@@ -6043,7 +6043,7 @@ api.OnInvoke = function(action, id, a, b)
 	elseif action == "cafeEarn" then -- смена кассира
 		local p = Players:GetPlayerByUserId(id)
 		local sum = math.clamp(math.floor(tonumber(a) or 0), 0, 100)
-		if p and sum > 0 then addMoney(p, sum, "Смена на кассе") end
+		if p and sum > 0 then addMoney(p, sum, b == "Повар" and "Повар" or "Смена на кассе") end
 		return true
 	elseif action == "cafeToast" then
 		local p = Players:GetPlayerByUserId(id)

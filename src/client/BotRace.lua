@@ -781,6 +781,98 @@ task.spawn(function()
 	player:GetAttributeChangedSignal("FCShift"):Connect(paint)
 end)
 
+---------------------------------------------------------------- КУХНЯ: подсказка повару, стрелка к нужному месту, «съесть»
+-- Атрибуты от OutbreakServer: FCHold — что в руках, FCCook — подсказка|x|y|z|заказы.
+task.spawn(function()
+	local ev = Net:WaitForChild("CafeShift", 300)
+	local shops = workspace:WaitForChild("Buildings", 120)
+	if not ev or not shops then return end
+	local CAS = game:GetService("ContextActionService")
+	local FOOD = { burger = true, fries = true }
+	local hintBox = box("TextLabel", UDim2.fromOffset(520, 46), UDim2.new(0.5, 0, 0, 150))
+	hintBox.AnchorPoint = Vector2.new(0.5, 0)
+	hintBox.Font, hintBox.TextSize, hintBox.TextColor3 = Enum.Font.GothamBlack, 20, YELLOW
+	hintBox.Visible = false
+	local orders = box("TextLabel", UDim2.fromOffset(230, 34), UDim2.new(0.5, 0, 0, 202))
+	orders.AnchorPoint = Vector2.new(0.5, 0)
+	orders.Font, orders.TextSize, orders.TextColor3 = Enum.Font.GothamBold, 18, TEXT
+	orders.Visible = false
+	local eat = box("TextButton", UDim2.fromOffset(210, 50), UDim2.new(0.5, 0, 1, -110))
+	eat.AnchorPoint = Vector2.new(0.5, 1)
+	eat.BackgroundColor3, eat.BackgroundTransparency = Color3.fromRGB(215, 120, 30), 0.05
+	eat.Font, eat.TextSize, eat.TextColor3 = Enum.Font.GothamBlack, 20, Color3.new(1, 1, 1)
+	eat.Visible = false
+	local function bite() ev:FireServer("eat") end
+	eat.Activated:Connect(bite)
+
+	local spot = Instance.new("Part")
+	spot.Name, spot.Size, spot.Transparency = "CookArrow", Vector3.new(1, 1, 1), 1
+	spot.Anchored, spot.CanCollide, spot.CanQuery, spot.CanTouch = true, false, false, false
+	local bb = Instance.new("BillboardGui")
+	bb.Size, bb.AlwaysOnTop = UDim2.fromOffset(64, 64), true
+	bb.Parent = spot
+	local arrow = Instance.new("TextLabel")
+	arrow.Size, arrow.BackgroundTransparency = UDim2.fromScale(1, 1), 1
+	arrow.Font, arrow.TextScaled, arrow.TextColor3, arrow.TextStrokeTransparency = Enum.Font.GothamBlack, true, GREEN, 0
+	arrow.Text = "▼"
+	arrow.Parent = bb
+
+	local prompts, scanAt = {}, 0
+	local bound = false
+	while true do
+		task.wait(0.1)
+		local held = player:GetAttribute("FCHold")
+		local onShift = player:GetAttribute("FCShift") ~= nil
+		if os.clock() > scanAt then
+			scanAt = os.clock() + 3
+			prompts = {}
+			for _, shop in ipairs(shops:GetChildren()) do
+				if shop:GetAttribute("MapS") then
+					for _, q in ipairs(shop:GetDescendants()) do
+						if q:IsA("ProximityPrompt") and q:GetAttribute("Hold") then table.insert(prompts, q) end
+					end
+				end
+			end
+		end
+		for _, q in ipairs(prompts) do -- видна только та кнопка, которая сейчас нужна
+			local need = q:GetAttribute("Hold")
+			local fits = need == (held or "none") or (need == "food" and FOOD[held or ""] == true)
+			local on = fits and not onShift and q:GetAttribute("Off") ~= true
+			if q.Enabled ~= on then q.Enabled = on end
+		end
+
+		local pad = string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad"
+		local can = FOOD[held or ""] == true and not onShift
+		eat.Visible = can
+		eat.Text = (pad and "Y · " or (touch and "" or "F · ")) .. "СЪЕСТЬ"
+		if can ~= bound then
+			bound = can
+			if can then
+				CAS:BindActionAtPriority("CookEat", function(_, state)
+					if state == Enum.UserInputState.Begin then bite() end
+					return Enum.ContextActionResult.Sink
+				end, false, 7000, Enum.KeyCode.ButtonY, Enum.KeyCode.F)
+			else
+				CAS:UnbindAction("CookEat")
+			end
+		end
+
+		local raw = player:GetAttribute("FCCook")
+		hintBox.Visible = raw ~= nil
+		local f = raw and string.split(raw, "|") or {}
+		hintBox.Text = f[1] or ""
+		orders.Visible = raw ~= nil and (f[5] or "") ~= ""
+		orders.Text = "Гости ждут:  " .. (f[5] or "")
+		local x, y, z = tonumber(f[2] or ""), tonumber(f[3] or ""), tonumber(f[4] or "")
+		if x and y and z then
+			spot.CFrame = CFrame.new(x, y + 4.6 + math.sin(os.clock() * 5) * 0.4, z)
+			if not spot.Parent then spot.Parent = workspace end
+		elseif spot.Parent then
+			spot.Parent = nil
+		end
+	end
+end)
+
 ---------------------------------------------------------------- АРЕСТ: кнопка рядом с нарушителем, если ты полицейский
 task.spawn(function()
 	local ev = Net:WaitForChild("PoliceArrest", 300)
