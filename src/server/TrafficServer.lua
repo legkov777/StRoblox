@@ -1336,7 +1336,10 @@ local function takeGhost(g, plr)
 	table.remove(cars, table.find(cars, c))
 	g.Parent = nil
 	local ok, done = pcall(function() return api:Invoke("take", plr.UserId, srcName, cf) end)
-	if ok and done and c.kind == "Civilian" then ejectDriver(cf) end
+	if ok and done and c.kind == "Civilian" then
+		local out = ServerStorage:FindFirstChild("FlyCrashDriverOut")
+		if out then out:Fire(cf, plr) else ejectDriver(cf) end
+	end
 	task.defer(function() g:Destroy() end)
 end
 

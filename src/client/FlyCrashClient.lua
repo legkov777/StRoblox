@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v168"
+	vl.Text = "v169"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -4844,7 +4844,7 @@ do
 			-- низ колёс — ровно на асфальт, даже если опорная деталь модели не внизу
 			local lift = CFrame.new(0, (minY < math.huge) and math.clamp(-minY, -4, 8) or 0, 0)
 			return { m = m, parts = parts, offs = offs, beacons = beacons, siren = m:FindFirstChild("NPCSiren", true),
-				cf = g.CFrame * lift, lift = lift, dist = 0, sirenOn = false, dentN = 0, broken = false }
+				model = g:GetAttribute("Model"), cf = g.CFrame * lift, lift = lift, dist = 0, sirenOn = false, dentN = 0, broken = false }
 		end
 
 		local function dentNPC(v, g)
@@ -4869,6 +4869,13 @@ do
 				if g.Name == "NPCCar" and g:IsA("BasePart") then
 					local near = (g.Position - cam).Magnitude < VIEW
 					local v = vis[g]
+					-- призрак вернулся из запаса уже другой машиной: старую картинку убираем.
+					-- Раньше она оставалась, и при угоне вместо видимой машины доставалась другая
+					if v and v.model ~= g:GetAttribute("Model") then
+						v.m:Destroy()
+						vis[g] = nil
+						v = nil
+					end
 					if near and not v then
 						v = build(g)
 						vis[g] = v

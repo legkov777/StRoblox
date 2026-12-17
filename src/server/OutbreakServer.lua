@@ -137,6 +137,9 @@ local function rig(skin, torso, legs, name)
 		return Players:CreateHumanoidModelFromDescription(desc, Enum.HumanoidRigType.R15)
 	end)
 	if ok and m then
+		for _, d in ipairs(m:GetDescendants()) do
+			if d:IsA("LuaSourceContainer") then d:Destroy() end -- LocalScript Animate на сервере не работает, из-за него люди скользили без шагов
+		end
 		m.Name = name
 		return m
 	end
@@ -168,6 +171,37 @@ for i = 1, 6 do
 		table.insert(civTemplates, c)
 	end
 end
+
+-- как в лобби: причёски, рубашки, штаны, разный рост. Список вещей готовит BotPilots
+local richLooks = false
+local function loadCivLooks()
+	local box = ServerStorage:WaitForChild("CivLooks", 40)
+	if not box then return end
+	local fresh, left = {}, 0
+	for _, d in ipairs(box:GetChildren()) do
+		left += 1
+		task.spawn(function()
+			local ok, m = pcall(function() return Players:CreateHumanoidModelFromDescription(d, Enum.HumanoidRigType.R15) end)
+			if ok and m then
+				for _, s in ipairs(m:GetDescendants()) do
+					if s:IsA("LuaSourceContainer") then s:Destroy() end
+				end
+				m.Name = "Пассажир"
+				table.insert(fresh, m)
+			end
+			left -= 1
+		end)
+		task.wait(0.05)
+	end
+	local t0 = os.clock()
+	while left > 0 and os.clock() - t0 < 20 do task.wait(0.1) end
+	if #fresh >= 4 then
+		civTemplates = fresh
+		richLooks = true
+	end
+	print(("OutbreakServer: разных прохожих — %d"):format(#civTemplates))
+end
+task.spawn(loadCivLooks)
 
 ---------------------------------------------------------------- АНИМАЦИЯ
 local function setupAnimation(m, hum)
@@ -510,8 +544,91 @@ local function dropCoins(pos, count)
 	end)
 end
 
--- прохожий не погибает: падает, роняет монеты, встаёт и убегает
-local function punchCivilian(c, from, now)
+---------------------------------------------------------------- ХАРАКТЕРЫ ПРОХОЖИХ
+-- coward — убегает, fighter — лезет в драку, calm — терпит первый удар и ругается, rich — отдаёт кошелёк и убегает
+local MOODS = { { "coward", 0.4 }, { "fighter", 0.3 }, { "calm", 0.18 }, { "rich", 0.12 } }
+local LINES = {
+	coward = { "А-а-а! Помогите!", "Не бейте меня!", "Я ничего не видел!", "Мама!" },
+	fighter = { "Ах так?! Ну держись!", "Ты на кого руку поднял?", "Иди сюда!", "Сейчас получишь!" },
+	calm = { "Эй, ты чего?", "Ещё раз тронешь — пожалеешь.", "Совсем уже?" },
+	rich = { "Забирай кошелёк, только не бей!", "Вот деньги! Вот!", "Бери всё!" },
+	yield = { "Всё-всё, сдаюсь!", "Ладно, твоя взяла!", "Ой, хватит!" },
+	friend = { "Эй! Отстань от друга!", "Наших бьют!", "А ну отошёл от него!" },
+	bored = { "То-то же!", "И чтоб больше не видел!", "Гуляй отсюда." },
+	car = { "Эй! Это моя машина!", "Полиция! Угоняют!", "Стой! Куда?!", "Я за неё ещё кредит не выплатил!" },
+	talk = { "А он ему и говорит…", "Ха-ха-ха!", "Да ладно?!", "Слышал, зомби видели?", "Пойдём в Макдоналдс?", "Я вчера на самолёте летал.", "Погода сегодня — класс.", "Ты где пропадал?" },
+}
+local function pickMood()
+	local r = math.random()
+	for _, e in ipairs(MOODS) do
+		r -= e[2]
+		if r <= 0 then return e[1] end
+	end
+	return "coward"
+end
+local function say(m, kind)
+	local head = m:FindFirstChild("Head") or rootOf(m)
+	if not head then return end
+	local old = head:FindFirstChild("Say")
+	if old then old:Destroy() end
+	local bb = Instance.new("BillboardGui")
+	bb.Name = "Say"
+	bb.Size, bb.StudsOffset, bb.MaxDistance = UDim2.fromOffset(230, 34), Vector3.new(0, 3.2, 0), 70
+	bb.AlwaysOnTop = true
+	bb.Parent = head
+	local l = Instance.new("TextLabel")
+	l.Size, l.BackgroundColor3, l.BackgroundTransparency = UDim2.fromScale(1, 1), Color3.new(1, 1, 1), 0.1
+	l.Font, l.TextScaled, l.TextColor3 = Enum.Font.GothamBold, true, Color3.fromRGB(30, 30, 36)
+	l.Text = LINES[kind][math.random(#LINES[kind])]
+	l.Parent = bb
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft, pad.PaddingRight, pad.PaddingTop, pad.PaddingBottom = UDim.new(0, 10), UDim.new(0, 10), UDim.new(0, 7), UDim.new(0, 7)
+	pad.Parent = l
+	local round = Instance.new("UICorner")
+	round.CornerRadius = UDim.new(0, 12)
+	round.Parent = l
+	game:GetService("Debris"):AddItem(bb, 2.8)
+end
+
+-- компании: ведущий гуляет, остальные идут рядом с ним
+local groups = {} -- [житель] = { want = сколько человек, members = { первый — ведущий } }
+local function groupAlive(g)
+	for i = #g.members, 1, -1 do
+		local m = g.members[i]
+		local h = m.Parent and m:FindFirstChildOfClass("Humanoid")
+		if not h or h.Health <= 0 then
+			groups[m] = nil
+			table.remove(g.members, i)
+		end
+	end
+	return g.members
+end
+local function startFight(m, player, now)
+	m:SetAttribute("FightUser", player.UserId)
+	m:SetAttribute("FightUntil", now + 15)
+	m:SetAttribute("FightHits", 0)
+	m:SetAttribute("FearUntil", nil)
+end
+local function friendsReact(victim, player, from, now)
+	local g = groups[victim]
+	if not g then return end
+	for _, m in ipairs(groupAlive(g)) do
+		local r = rootOf(m)
+		if m ~= victim and r and (r.Position - from.Position).Magnitude < 45 and (m:GetAttribute("FightUntil") or 0) < now then
+			if m:GetAttribute("Mood") == "fighter" then
+				startFight(m, player, now)
+				say(m, "friend")
+			else
+				m:SetAttribute("FearFrom", from.Position)
+				m:SetAttribute("FearUntil", now + 6)
+				if math.random() < 0.5 then say(m, "coward") end
+			end
+		end
+	end
+end
+
+-- прохожий не погибает: падает, роняет монеты, встаёт — а дальше по характеру
+local function punchCivilian(c, from, now, player)
 	if now > (c.m:GetAttribute("WalletAt") or 0) then
 		c.m:SetAttribute("PunchHits", 0)
 		c.m:SetAttribute("WalletAt", now + CFG.CIV_WALLET)
@@ -519,9 +636,21 @@ local function punchCivilian(c, from, now)
 	local hits = (c.m:GetAttribute("PunchHits") or 0) + 1
 	c.m:SetAttribute("PunchHits", hits)
 	local down = hits >= 2 and 3 or 1.5
+	local mood = c.m:GetAttribute("Mood") or "coward"
+	local fights = (mood == "fighter" and hits < 3) or (mood == "calm" and hits == 2)
+	if fights then
+		down = 1
+		startFight(c.m, player, now + down)
+		say(c.m, "fighter")
+	else
+		local quiet = mood == "calm" and hits == 1 -- спокойный с первого раза только ругается
+		c.m:SetAttribute("FightUntil", nil)
+		c.m:SetAttribute("FearFrom", from.Position)
+		c.m:SetAttribute("FearUntil", quiet and 0 or now + down + (mood == "coward" and 10 or 6))
+		say(c.m, (mood == "fighter" or mood == "calm" and hits > 2) and "yield" or mood)
+	end
+	friendsReact(c.m, player, from, now)
 	c.m:SetAttribute("StunUntil", now + down)
-	c.m:SetAttribute("FearFrom", from.Position)
-	c.m:SetAttribute("FearUntil", now + down + 6)
 	local away = Vector3.new(c.root.Position.X - from.Position.X, 0, c.root.Position.Z - from.Position.Z)
 	away = away.Magnitude > 0.1 and away.Unit or from.CFrame.LookVector
 	c.hum.PlatformStand = true
@@ -533,6 +662,7 @@ local function punchCivilian(c, from, now)
 		end
 	end)
 	local n = CFG.CIV_COINS[hits]
+	if mood == "rich" then n = hits == 1 and 8 or nil end -- отдал всё сразу
 	if n then dropCoins(c.root.Position, n) end
 end
 
@@ -547,7 +677,7 @@ punchEvent.OnServerEvent:Connect(function(player)
 	local z = punchTarget(r)
 	if not z then return end
 	if z.civ then
-		punchCivilian(z, r, now)
+		punchCivilian(z, r, now, player)
 		return
 	end
 
@@ -676,14 +806,51 @@ local function moveToward(hum, pos, goal)
 	hum:MoveTo(goal)
 end
 
+local SWING = Instance.new("Animation")
+SWING.AnimationId = "rbxassetid://522635514"
+local SLOTS = { Vector3.new(3.6, 0, 0.6), Vector3.new(-3.6, 0, 0.6), Vector3.new(0.4, 0, 4.2) }
 local function civBrain(m, hum, root, area)
 	local nextWander, pathTick = 0, 0
+	local lastHit, swing = 0, nil
+	local nextTalk = os.clock() + math.random(8, 40)
 	while m.Parent and hum.Health > 0 do
 		local now = os.clock()
 		local pos = root.Position
 		if now < (m:GetAttribute("StunUntil") or 0) then -- сбит с ног
 			task.wait(0.2)
 			continue
+		end
+		-- драка: бежит за обидчиком и бьёт, как зомби. Выдыхается через 15 секунд или после шести ударов
+		if now < (m:GetAttribute("FightUntil") or 0) then
+			local foe = Players:GetPlayerByUserId(m:GetAttribute("FightUser") or 0)
+			local ch = foe and foe.Character
+			local fh = ch and ch:FindFirstChildOfClass("Humanoid")
+			local fr = ch and ch:FindFirstChild("HumanoidRootPart")
+			local d = fr and (fr.Position - pos).Magnitude or math.huge
+			local done = m:GetAttribute("FightHits") or 0
+			if not fh or fh.Health <= 0 or fh.SeatPart or d > 90 or done >= 6 or fh.Health <= 15 then
+				m:SetAttribute("FightUntil", nil)
+				if done > 0 then say(m, "bored") end
+			else
+				hum.WalkSpeed = 18 -- игрок идёт 26: от драчуна можно уйти
+				hum:MoveTo(d > 3.5 and fr.Position or pos + (fr.Position - pos) * 0.05) -- вплотную не лезет, но поворачивается лицом
+				if d < 5.5 and now - lastHit > 1.1 then
+					lastHit = now
+					m:SetAttribute("FightHits", done + 1)
+					if not swing then
+						local animator = hum:FindFirstChildOfClass("Animator")
+						local ok, tr = pcall(function() return animator:LoadAnimation(SWING) end)
+						if ok and tr then
+							tr.Priority = Enum.AnimationPriority.Action
+							swing = tr
+						end
+					end
+					if swing then swing:Play(0.05) end
+					fh:TakeDamage(7)
+				end
+				task.wait(0.15)
+				continue
+			end
 		end
 		local fear = m:GetAttribute("FearFrom")
 		if fear and now < (m:GetAttribute("FearUntil") or 0) then -- убегает от обидчика
@@ -727,6 +894,18 @@ local function civBrain(m, hum, root, area)
 			away = Vector3.new(away.X, 0, away.Z)
 			if away.Magnitude < 0.1 then away = Vector3.new(1, 0, 0) end
 			hum:MoveTo(pos + away.Unit * 40)
+		elseif groups[m] and groupAlive(groups[m])[1] ~= m and groups[m].members[1] then -- идёт рядом со своей компанией
+			local g = groups[m]
+			local lead = rootOf(g.members[1])
+			local k = table.find(g.members, m) or 2
+			if lead then
+				local goal = lead.CFrame * SLOTS[(k - 2) % #SLOTS + 1] + lead.AssemblyLinearVelocity * 0.5
+				local d = Vector3.new(goal.X - pos.X, 0, goal.Z - pos.Z).Magnitude
+				if d > 2.5 then
+					hum.WalkSpeed = d > 40 and 18 or d > 9 and 12 or 8.5
+					hum:MoveTo(Vector3.new(goal.X, pos.Y, goal.Z))
+				end
+			end
 		elseif now > nextWander then
 			nextWander = now + math.random(3, 7)
 			hum.WalkSpeed = 8
@@ -737,10 +916,16 @@ local function civBrain(m, hum, root, area)
 			local tz = math.clamp(pos.Z + (wide and math.random(-70, 70) or math.random(-30, 30)), a.z[1], a.z[2])
 			hum:MoveTo(Vector3.new(tx, pos.Y, tz))
 		end
+		if now > nextTalk then
+			nextTalk = now + math.random(25, 60)
+			if groups[m] and #groups[m].members > 1 and not best and not z then say(m, "talk") end
+		end
 		task.wait(0.4)
 	end
 end
 
+local NAMES = { "Мила", "Дядя Саша", "Аня", "Кирилл", "Софа", "Игорь", "Вероника", "Степан", "Юля", "Борис", "Лена", "Макс",
+	"Тётя Галя", "Паша", "Даша", "Рома", "Катя", "Гоша", "Ника", "Виктор", "Злата", "Тимур", "Оля", "Федя", "Йован", "Милица", "Марко", "Ана" }
 spawnCivilian = function(fromTraffic)
 	-- привезённые NPC-машинами — сверх обычного лимита, но не бесконечно
 	local cap = fromTraffic == true and CFG.CIVILIANS + 12 or CFG.CIVILIANS
@@ -764,9 +949,32 @@ spawnCivilian = function(fromTraffic)
 			m:SetAttribute("CivCity", true)
 		end
 	end
-	m:PivotTo(CFrame.new(randIn(area)) * CFrame.Angles(0, math.rad(math.random(0, 359)), 0))
+	m:SetAttribute("Mood", pickMood())
+	hum.DisplayName = NAMES[math.random(#NAMES)]
+	hum.NameDisplayDistance = 45
+	-- кто-то гуляет один, кто-то вдвоём, кто-то компанией: сначала добираем начатые компании
+	local at, team
+	for _, c in ipairs(fromTraffic ~= true and civFolder:GetChildren() or {}) do
+		local g = groups[c]
+		if g and g.area == area and #groupAlive(g) > 0 and #g.members < g.want then
+			local lead = rootOf(g.members[1])
+			if lead then
+				team = g
+				at = groundPos(lead.Position.X + math.random(-5, 5), lead.Position.Z + math.random(-5, 5))
+				break
+			end
+		end
+	end
+	if not team then
+		local r = math.random()
+		team = { want = r < 0.4 and 1 or r < 0.72 and 2 or math.random(3, 4), area = area, members = {} }
+	end
+	table.insert(team.members, m)
+	groups[m] = team
+	m:PivotTo(CFrame.new(at or randIn(area)) * CFrame.Angles(0, math.rad(math.random(0, 359)), 0))
 	hum.WalkSpeed = 8
 	m.Parent = civFolder
+	m.Destroying:Connect(function() groups[m] = nil end)
 	pcall(function() root:SetNetworkOwner(nil) end)
 	setupAnimation(m, hum)
 	hum.Died:Connect(function()
@@ -774,6 +982,45 @@ spawnCivilian = function(fromTraffic)
 		task.delay(CFG.CIV_RESPAWN, spawnCivilian)
 	end)
 	task.spawn(civBrain, m, hum, root, area)
+end
+
+-- у водителя отняли машину: он вылетает на дорогу и ведёт себя по характеру
+do
+	local ev = Instance.new("BindableEvent")
+	ev.Name = "FlyCrashDriverOut"
+	ev.Parent = ServerStorage
+	local out = 0
+	ev.Event:Connect(function(cf, player)
+		if #civTemplates == 0 or out >= 5 or typeof(cf) ~= "CFrame" then return end
+		local m = civTemplates[math.random(#civTemplates)]:Clone()
+		local hum, root = m:FindFirstChildOfClass("Humanoid"), rootOf(m)
+		if not hum or not root then m:Destroy() return end
+		out += 1
+		local p = (cf * CFrame.new(-8, 4, 0)).Position
+		m:SetAttribute("Mood", math.random() < 0.55 and "fighter" or pickMood())
+		hum.DisplayName = "Водитель"
+		hum.NameDisplayDistance = 45
+		m:PivotTo(CFrame.new(p))
+		m.Parent = civFolder
+		pcall(function() root:SetNetworkOwner(nil) end)
+		setupAnimation(m, hum)
+		root.AssemblyLinearVelocity = cf.RightVector * -14 + Vector3.new(0, 12, 0)
+		say(m, "car")
+		local now = os.clock()
+		m:SetAttribute("StunUntil", now + 0.8)
+		if m:GetAttribute("Mood") == "fighter" and typeof(player) == "Instance" then
+			startFight(m, player, now + 1)
+		else
+			m:SetAttribute("FearFrom", cf.Position)
+			m:SetAttribute("FearUntil", now + 7)
+		end
+		local area = { x = { math.floor(p.X - 50), math.floor(p.X + 50) }, z = { math.floor(p.Z - 50), math.floor(p.Z + 50) } }
+		task.spawn(civBrain, m, hum, root, area)
+		task.delay(60, function()
+			out -= 1
+			if m.Parent then m:Destroy() end
+		end)
+	end)
 end
 
 -- NPC-машины, удравшие от орды, высаживают людей у аэропорта — они встают в очередь на рейс
@@ -853,6 +1100,8 @@ local t0 = os.clock()
 while not workspace:GetAttribute("WorldReady") and os.clock() - t0 < 60 do
 	task.wait(0.5)
 end
+t0 = os.clock()
+while not richLooks and os.clock() - t0 < 25 do task.wait(0.25) end -- ждём причёски и одежду, чтобы первые прохожие уже были разными
 for _ = 1, CFG.CIVILIANS do
 	spawnCivilian()
 	task.wait(0.1)

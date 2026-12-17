@@ -263,6 +263,34 @@ local function loadLooks()
 	end
 	local t = os.clock()
 	while left > 0 and os.clock() - t < 8 do task.wait(0.1) end
+	-- те же причёски и одежда — прохожим (OutbreakServer): 26 случайных сочетаний
+	local box = Instance.new("Folder")
+	box.Name = "CivLooks"
+	local tones = { { 255, 220, 190 }, { 240, 200, 160 }, { 225, 175, 135 }, { 180, 130, 95 }, { 125, 88, 62 } }
+	local function any(slot) return looks[slot][math.random(#looks[slot])] end
+	for i = 1, 26 do
+		local s = tones[math.random(#tones)]
+		local skin = Color3.fromRGB(s[1], s[2], s[3])
+		local d = Instance.new("HumanoidDescription")
+		d.Name = "Look" .. i
+		d.HeadColor, d.LeftArmColor, d.RightArmColor = skin, skin, skin
+		d.TorsoColor = Color3.fromHSV(math.random(), 0.35 + math.random() * 0.5, 0.45 + math.random() * 0.5)
+		d.LeftLegColor = Color3.fromHSV(math.random(), 0.3, 0.2 + math.random() * 0.4)
+		d.RightLegColor = d.LeftLegColor
+		d.HeightScale = 0.9 + math.random() * 0.15 -- высокие и низкие, худые и крепкие
+		d.WidthScale = 0.75 + math.random() * 0.25
+		d.DepthScale = d.WidthScale
+		d.HeadScale = 0.95 + math.random() * 0.05
+		if #looks.hat > 0 and math.random() < 0.15 then
+			d.HatAccessory = tostring(any("hat"))
+		elseif #looks.hair > 0 and math.random() < 0.94 then
+			d.HairAccessory = tostring(any("hair"))
+		end
+		if #looks.shirt > 0 and math.random() < 0.8 then d.Shirt = any("shirt") end -- остальные в одноцветном
+		if #looks.pants > 0 and math.random() < 0.8 then d.Pants = any("pants") end
+		d.Parent = box
+	end
+	box.Parent = ServerStorage
 	print(("BotPilots: причёсок %d, рубашек %d, штанов %d"):format(#looks.hair, #looks.shirt, #looks.pants))
 end
 
