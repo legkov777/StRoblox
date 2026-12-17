@@ -1038,3 +1038,102 @@ task.spawn(function()
 		end
 	end
 end)
+
+---------------------------------------------------------------- ТАКСИ: телефон со списком мест
+task.spawn(function()
+	local ev = Net:WaitForChild("Taxi", 300)
+	if not ev then return end
+	local CAS = game:GetService("ContextActionService")
+	local open, list, pick, busy = false, {}, 1, false
+	local call = box("TextButton", UDim2.fromOffset(150, 36), UDim2.new(0, 14, 0, 104))
+	call.Font, call.TextSize, call.TextColor3 = Enum.Font.GothamBlack, 15, Color3.fromRGB(20, 20, 20)
+	call.BackgroundColor3, call.BackgroundTransparency = Color3.fromRGB(255, 205, 40), 0.05
+	local ROWS2 = 12
+	local phone = box("Frame", UDim2.fromOffset(330, 84), UDim2.new(0, 14, 0, 148))
+	phone.BackgroundTransparency, phone.Visible = 0.05, false
+	local title = Instance.new("TextLabel")
+	title.Size, title.Position, title.BackgroundTransparency = UDim2.new(1, -20, 0, 34), UDim2.fromOffset(10, 4), 1
+	title.Font, title.TextSize, title.TextColor3 = Enum.Font.GothamBlack, 18, YELLOW
+	title.Parent = phone
+	local rows2 = {}
+	local function close()
+		if not open then return end
+		open = false
+		phone.Visible = false
+		for _, n in ipairs({ "TaxiUp", "TaxiDown", "TaxiOk", "TaxiNo" }) do CAS:UnbindAction(n) end
+	end
+	local function paint()
+		local pad = string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad"
+		title.Text = busy and "ТАКСИ УЖЕ ЕДЕТ" or (pad and "КУДА ЕДЕМ?  A — вызвать" or "КУДА ЕДЕМ?")
+		for i = 1, ROWS2 do
+			local r, d = rows2[i], list[i]
+			r.Visible = d ~= nil
+			if d then
+				r.Text = "  " .. d.name .. (d.price and ("   $" .. d.price) or "")
+				r.BackgroundColor3 = i == pick and Color3.fromRGB(255, 205, 40) or BG
+				r.TextColor3 = i == pick and Color3.fromRGB(20, 20, 20) or TEXT
+			end
+		end
+		phone.Size = UDim2.fromOffset(330, 46 + math.min(#list, ROWS2) * 34)
+	end
+	local function choose(i)
+		local d = list[i or pick]
+		close()
+		if not d then return end
+		if d.id == "cancel" then ev:FireServer("cancel") else ev:FireServer("go", d.id) end
+	end
+	for i = 1, ROWS2 do
+		local r = Instance.new("TextButton")
+		r.Size, r.Position = UDim2.new(1, -16, 0, 30), UDim2.fromOffset(8, 40 + (i - 1) * 34)
+		r.BackgroundTransparency, r.BorderSizePixel, r.AutoButtonColor = 0.1, 0, true
+		r.Font, r.TextSize, r.TextXAlignment = Enum.Font.GothamBold, 16, Enum.TextXAlignment.Left
+		r.TextTruncate = Enum.TextTruncate.AtEnd
+		Instance.new("UICorner").Parent = r
+		r.Parent = phone
+		r.Activated:Connect(function() choose(i) end)
+		rows2[i] = r
+	end
+	local function act(name, fn, ...)
+		CAS:BindActionAtPriority(name, function(_, state)
+			if state == Enum.UserInputState.Begin then fn() end
+			return Enum.ContextActionResult.Sink
+		end, false, 9500, ...)
+	end
+	local function canCall()
+		local c = player.Character
+		local h = c and c:FindFirstChildOfClass("Humanoid")
+		return h ~= nil and h.Health > 0 and not h.SeatPart and player:GetAttribute("FCInLobby") ~= true
+			and player:GetAttribute("FCShift") == nil
+	end
+	local function flip()
+		if open then close() elseif canCall() then ev:FireServer("menu") end
+	end
+	call.Activated:Connect(flip)
+	ev.OnClientEvent:Connect(function(got, isBusy)
+		busy = isBusy == true
+		list = busy and { { id = "cancel", name = "Отменить такси" } } or (type(got) == "table" and got or {})
+		while #list > ROWS2 do table.remove(list) end
+		if #list == 0 or not canCall() then return end
+		pick = 1
+		open = true
+		phone.Visible = true
+		paint()
+		act("TaxiUp", function() pick = (pick - 2) % #list + 1 paint() end, Enum.KeyCode.DPadUp, Enum.KeyCode.Up)
+		act("TaxiDown", function() pick = pick % #list + 1 paint() end, Enum.KeyCode.DPadDown, Enum.KeyCode.Down)
+		act("TaxiOk", function() choose() end, Enum.KeyCode.ButtonA, Enum.KeyCode.ButtonX, Enum.KeyCode.Return)
+		act("TaxiNo", close, Enum.KeyCode.ButtonB)
+	end)
+	CAS:BindActionAtPriority("TaxiCall", function(_, state)
+		if not open and not canCall() then return Enum.ContextActionResult.Pass end
+		if state == Enum.UserInputState.Begin then flip() end
+		return Enum.ContextActionResult.Sink
+	end, false, 5500, Enum.KeyCode.DPadLeft, Enum.KeyCode.T)
+	while true do
+		task.wait(0.25)
+		local ok = canCall()
+		if open and not ok then close() end
+		call.Visible = ok
+		local pad = string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad"
+		call.Text = (pad and "◀ " or (touch and "" or "T · ")) .. "ТАКСИ"
+	end
+end)

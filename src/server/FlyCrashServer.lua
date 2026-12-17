@@ -4013,6 +4013,7 @@ spawnFlight = function(owner, planeName, livery, at)
 	local f = {
 		owner = owner, name = planeName, livery = livery, token = token,
 		input = { pitch = 0, steer = 0, vert = 0 }, engineDead = {}, publishT = 0, passengers = 0,
+		noSit = CAR.noSit, -- такси: за рулём водитель, хозяин садится пассажиром сам
 	}
 	local plane = tmpl:Clone()
 	plane.Name = owner.Name
@@ -4304,7 +4305,7 @@ spawnFlight = function(owner, planeName, livery, at)
 		local char = p.Character
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
 		if not hum or hum.Health <= 0 or hum.SeatPart then return end
-		if p == owner and not f.pilotSeat.Occupant then
+		if p == owner and not f.noSit and not f.pilotSeat.Occupant then
 			f.pilotSeat:Sit(hum)
 			return
 		end
@@ -4346,7 +4347,7 @@ spawnFlight = function(owner, planeName, livery, at)
 	-- и игрок остаётся стоять на полосе, хотя самолёт уже создан.
 	task.spawn(function()
 		for _ = 1, 10 do
-			if flights[owner] ~= f or not f.pilotSeat or not f.pilotSeat.Parent then return end
+			if flights[owner] ~= f or f.noSit or not f.pilotSeat or not f.pilotSeat.Parent then return end
 			local char = owner.Character
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			if hum and hum.Health > 0 then
@@ -4357,7 +4358,9 @@ spawnFlight = function(owner, planeName, livery, at)
 			task.wait(0.2)
 		end
 	end)
-	if f.isCar then
+	if f.noSit then
+		f.plane:SetAttribute("TaxiCab", true)
+	elseif f.isCar then
 		msg(f, planeName .. " заведена. RT / W — газ, LT / S — тормоз и задний ход.")
 	else
 		msg(f, planeName .. " на стоянке. Пассажиры бегут к тебе — подожди их и лети на остров-убежище!")
@@ -5515,6 +5518,8 @@ local function carGround(p, fromY)
 end
 
 local function stepCar(f, dt, now)
+	if f.taxi then CAR.stepTaxi(f, dt, now) return end
+	if f.noSit then return end -- такси ещё выезжает
 	local st, perf = f.state, f.perf
 	local drive = f.input.pitch -- у машины клиент шлёт педаль: + газ, − тормоз / задний ход
 	local fwd = st.fwd or 0
@@ -6159,7 +6164,7 @@ api.OnInvoke = function(action, id, a, b)
 					kind = f.plane:GetAttribute("FCTaxi"), cap = f.capacity,
 					-- за угнанной машиной гонится полиция; с танком не связывается
 					stolen = f.stolen and not f.dealt and f.plane:GetAttribute("FCTank") ~= true and f.stolenId or nil,
-					driver = getPilot(f) ~= nil,
+					driver = getPilot(f) ~= nil, taxi = f.taxi ~= nil or nil,
 				})
 			end
 		end
@@ -6524,7 +6529,7 @@ local function smashBuildings()
 	houseParams.FilterDescendantsInstances = folders
 	for _, f in pairs(flights) do
 		local st = f.state
-		if f.isCar and not st.crashed and st.speed > 14 and f.plane.Parent and f.plane.PrimaryPart then
+		if f.isCar and not f.taxi and not st.crashed and st.speed > 14 and f.plane.Parent and f.plane.PrimaryPart then
 			local cf = f.plane:GetPivot()
 			local h = f.plane:GetAttribute("FCHeight") or 5
 			local hits = workspace:GetPartBoundsInBox(
@@ -6556,7 +6561,7 @@ local function smashTrees()
 	treeParams.FilterDescendantsInstances = { veg }
 	for _, f in pairs(flights) do
 		local st = f.state
-		if not st.crashed and st.speed > 8 and f.plane.Parent and f.plane.PrimaryPart then
+		if not f.taxi and not st.crashed and st.speed > 8 and f.plane.Parent and f.plane.PrimaryPart then
 			local cf = f.plane:GetPivot()
 			if cf.Position.Y < 90 then
 				local h = f.plane:GetAttribute("FCHeight") or 14
@@ -6957,7 +6962,7 @@ do
 	CAR.smashLight = function()
 		for _, f in pairs(flights) do
 			local st = f.state
-			if f.isCar and not st.crashed and math.abs(st.fwd or st.speed or 0) > 6 and f.plane.Parent then
+			if f.isCar and not f.taxi and not st.crashed and math.abs(st.fwd or st.speed or 0) > 6 and f.plane.Parent then
 				local cf = f.plane:GetPivot()
 				for _, s in ipairs(sites) do
 					if s.light and not s.down and gap(s, cf.Position) < (f.length or 14) then
@@ -7142,6 +7147,597 @@ do
 	end)
 end
 
+---------------------------------------------------------------- ТАКСИ: вызвал с телефона, приехал Мерседес, сам довёз
+-- Машина — обычная техника вызвавшего, только за рулём водитель: едет по заранее проложенному пути (CAR.stepTaxi).
+do
+	local R = 8 -- половина клетки сетки для пути вне дорог
+	local CELL = R * 2
+	local box, ray = OverlapParams.new(), RaycastParams.new()
+	box.FilterType, ray.FilterType = Enum.RaycastFilterType.Exclude, Enum.RaycastFilterType.Exclude
+	ray.RespectCanCollide = true
+	box.MaxParts = 40
+	local function refresh()
+		local skip = { flightsFolder }
+		for _, n in ipairs({ "Traffic", "TrafficWrecks", "Civilians", "ZombiesLive", "Guests", "NPCVisuals", "TireTracks", "FlyCrashDebris", "WorldBounds", "TaxiStops", "BotPilots" }) do
+			local o = workspace:FindFirstChild(n)
+			if o then table.insert(skip, o) end
+		end
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p.Character then table.insert(skip, p.Character) end
+		end
+		box.FilterDescendantsInstances, ray.FilterDescendantsInstances = skip, skip
+	end
+
+	-- путь по земле в обход зданий: A* по клеткам 16 × 16, клетки проверяются по мере надобности
+	local function walk(from, to)
+		refresh()
+		local x0, z0 = from.X, from.Z
+		local top = math.max(from.Y, to.Y) + 10
+		local cells = {}
+		local function cell(i, j)
+			local k = i * 4096 + j
+			local c = cells[k]
+			if c then return c end
+			c = { i = i, j = j, free = false, x = x0 + i * CELL, z = z0 + j * CELL }
+			cells[k] = c
+			local hit = workspace:Raycast(Vector3.new(c.x, top, c.z), Vector3.new(0, -60, 0), ray)
+			if hit and hit.Material ~= Enum.Material.Water and hit.Normal.Y > 0.8 then
+				c.y = hit.Position.Y
+				c.free = true
+				for _, q in ipairs(workspace:GetPartBoundsInBox(CFrame.new(c.x, c.y + 3.8, c.z), Vector3.new(CELL - 2, 4.8, CELL - 2), box)) do
+					if q.CanCollide or q.Name == "Trunk" then c.free = false break end
+				end
+			end
+			return c
+		end
+		local function near(pos) -- ближайшая свободная клетка
+			local ci, cj = math.floor((pos.X - x0) / CELL + 0.5), math.floor((pos.Z - z0) / CELL + 0.5)
+			local best, bd
+			for r = 0, 4 do
+				for i = -r, r do
+					for j = -r, r do
+						if math.max(math.abs(i), math.abs(j)) == r then
+							local c = cell(ci + i, cj + j)
+							local d = (c.x - pos.X) ^ 2 + (c.z - pos.Z) ^ 2
+							if c.free and (not bd or d < bd) then best, bd = c, d end
+						end
+					end
+				end
+				if best then return best end
+			end
+			return nil
+		end
+		local a, b = near(from), near(to)
+		if not a or not b then return nil end
+		local function h(c) return math.sqrt((c.i - b.i) ^ 2 + (c.j - b.j) ^ 2) end
+		local heap, n, seen = {}, 0, 0
+		local function push(c, f)
+			n += 1
+			local k = n
+			while k > 1 do
+				local up = k // 2
+				if heap[up][2] <= f then break end
+				heap[k] = heap[up]
+				k = up
+			end
+			heap[k] = { c, f }
+		end
+		local function pop()
+			local first, last = heap[1], heap[n]
+			heap[n] = nil
+			n -= 1
+			local k = 1
+			while n > 0 do
+				local c = k * 2
+				if c > n then break end
+				if c < n and heap[c + 1][2] < heap[c][2] then c += 1 end
+				if heap[c][2] >= last[2] then break end
+				heap[k] = heap[c]
+				k = c
+			end
+			if n > 0 then heap[k] = last end
+			return first[1]
+		end
+		a.g = 0
+		push(a, h(a))
+		while n > 0 do
+			local c = pop()
+			if c == b then break end
+			if not c.done then
+				c.done = true
+				seen += 1
+				if seen > 2600 then return nil end
+				if seen % 120 == 0 then task.wait() end
+				for di = -1, 1 do
+					for dj = -1, 1 do
+						if di ~= 0 or dj ~= 0 then
+							local o = cell(c.i + di, c.j + dj)
+							if o.free and not o.done and math.abs(o.y - c.y) < 3
+								and (di == 0 or dj == 0 or (cell(c.i + di, c.j).free and cell(c.i, c.j + dj).free)) then
+								local g = c.g + ((di ~= 0 and dj ~= 0) and 1.414 or 1)
+								if not o.g or g < o.g then
+									o.g, o.from = g, c
+									push(o, g + h(o))
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+		if not b.g then return nil end
+		local list, c = {}, b
+		while c do
+			table.insert(list, 1, c)
+			c = c.from
+		end
+		-- спрямляем: оставляем только клетки, между которыми нельзя проехать напрямик
+		local out, k = { list[1] }, 1
+		while k < #list do
+			local far = k + 1
+			for m = math.min(#list, k + 24), k + 2, -1 do
+				local p, q = list[k], list[m]
+				local steps = math.ceil(math.max(math.abs(p.x - q.x), math.abs(p.z - q.z)) / (CELL / 2))
+				local ok = true
+				for s = 1, steps - 1 do
+					local x, z = p.x + (q.x - p.x) * s / steps, p.z + (q.z - p.z) * s / steps
+					if not cell(math.floor((x - x0) / CELL + 0.5), math.floor((z - z0) / CELL + 0.5)).free then ok = false break end
+				end
+				if ok then far = m break end
+			end
+			table.insert(out, list[far])
+			k = far
+		end
+		for i, q in ipairs(out) do out[i] = Vector3.new(q.x, 0, q.z) end
+		return out
+	end
+	CAR.walk = walk
+
+	---------------- путь: точки со скоростью на участке после них
+	local LANE = 6
+	local function rightOf(a, b)
+		local d = Vector3.new(b.X - a.X, 0, b.Z - a.Z).Unit
+		return Vector3.new(-d.Z, 0, d.X)
+	end
+	local function addLeg(way, leg, v)
+		for _, p in ipairs(leg) do table.insert(way, { p = Vector3.new(p.X, 0, p.Z), v = v }) end
+	end
+	local function addRoad(way, pts, v) -- едем по правой полосе
+		for i, p in ipairs(pts) do
+			local before = i > 1 and rightOf(pts[i - 1], p) or nil
+			local after = i < #pts and rightOf(p, pts[i + 1]) or nil
+			local off
+			if before and after then
+				off = before:Dot(after) > 0.7 and after * LANE or (before + after) * LANE
+			else
+				off = (before or after or Vector3.zero) * LANE
+			end
+			table.insert(way, { p = Vector3.new(p.X, 0, p.Z) + off, v = v })
+		end
+	end
+	local function build(way) -- скругляем углы и считаем длину
+		local clean = {}
+		for _, w in ipairs(way) do
+			local last = clean[#clean]
+			if not last or (last.p - w.p).Magnitude > 2 then table.insert(clean, w) else last.v = w.v end
+		end
+		local pts = {}
+		for i, w in ipairs(clean) do
+			local a, b = clean[i - 1], clean[i + 1]
+			local cut = a and b and math.min(13, (a.p - w.p).Magnitude * 0.45, (b.p - w.p).Magnitude * 0.45) or 0
+			if cut > 1 and (w.p - a.p).Unit:Dot((b.p - w.p).Unit) < 0.97 then
+				local s, e = w.p + (a.p - w.p).Unit * cut, w.p + (b.p - w.p).Unit * cut
+				for k = 0, 5 do
+					local t = k / 5
+					table.insert(pts, { p = s:Lerp(w.p, t):Lerp(w.p:Lerp(e, t), t), v = k < 5 and math.min(a.v, w.v) or w.v })
+				end
+			else
+				table.insert(pts, { p = w.p, v = w.v })
+			end
+		end
+		local s = 0
+		for i, q in ipairs(pts) do
+			if i > 1 then s += (q.p - pts[i - 1].p).Magnitude end
+			q.s = s
+		end
+		return pts, s
+	end
+	CAR.taxiBuild, CAR.taxiRoad, CAR.taxiLeg = build, addRoad, addLeg
+	local function along(t, s)
+		local pts = t.way
+		s = math.clamp(s, 0, t.len)
+		local i = t.i or 1
+		while i > 1 and pts[i].s > s do i -= 1 end
+		while i < #pts - 1 and pts[i + 1].s <= s do i += 1 end
+		local a, b = pts[i], pts[i + 1]
+		local d = b.p - a.p
+		return a.p + d * ((s - a.s) / math.max(b.s - a.s, 0.01)), d.Unit, a.v, i
+	end
+	CAR.taxiAlong = along
+
+	-- кто впереди: NPC-машины и техника игроков; shift — сдвиг полосы, которую проверяем
+	local function ahead(f, pos, dir, shift, reach, back)
+		local right = Vector3.new(-dir.Z, 0, dir.X)
+		local best = math.huge
+		local function look(at, half)
+			local d = Vector3.new(at.X - pos.X, 0, at.Z - pos.Z)
+			local a = d:Dot(dir)
+			if a > -(back or 0) - half and a < reach + half and math.abs(d:Dot(right) - shift) < 6.5 and math.abs(at.Y - f.state.pos.Y) < 9 and (back or a > 2) then
+				best = math.min(best, a - half)
+			end
+		end
+		local tr = workspace:FindFirstChild("Traffic")
+		for _, g in ipairs(tr and tr:GetChildren() or {}) do
+			if g:IsA("BasePart") then look(g.Position, g.Size.Z / 2) end
+		end
+		for _, o in pairs(flights) do
+			if o ~= f and not o.state.crashed and o.plane.Parent then look(o.state.pos, (o.length or 14) / 2) end
+		end
+		return best
+	end
+
+	CAR.stepTaxi = function(f, dt, now)
+		local t, st = f.taxi, f.state
+		local moving = t.way ~= nil and not t.hold and t.s < t.len - 0.4
+		local want = 0
+		local dir
+		if t.way then
+			local p0, d0, v0, i0 = along(t, t.s)
+			t.i, dir = i0, d0
+			if moving then
+				want = math.min(v0, math.sqrt(2 * 24 * math.max(t.len - t.s, 0)) + 1.5)
+				for _, k in ipairs({ 14, 30, 50, 75 }) do -- впереди поворот: тормозим заранее
+					local _, dk, vk = along(t, t.s + k)
+					local c = dk:Dot(d0)
+					if c < 0.95 then want = math.min(want, 20 + k * 0.75 + math.max(c, 0) * 8) end
+					want = math.min(want, vk + k * 0.8)
+				end
+				-- пробка: держим дистанцию, постояли — объезжаем слева, если встречка свободна
+				if now > (t.lookAt or 0) then
+					t.lookAt = now + 0.1
+					local half = (f.length or 16) / 2
+					local here = Vector3.new(p0.X, 0, p0.Z)
+					local gapA = ahead(f, here, d0, 0, 60, t.side < -3 and 24 or nil) - half
+					t.gap = gapA
+					if gapA < 24 then t.stuck = (t.stuck or 0) + 0.1 else t.stuck = 0 end
+					if t.pass then
+						if gapA > 45 or now > t.pass then t.pass = nil end
+					elseif v0 > 50 and t.stuck > 1.5 and ahead(f, here, d0, -12, 150, 20) == math.huge then
+						t.pass = now + 12
+					end
+					if t.pass and ahead(f, here, d0, -12, 40) - half < 14 then t.pass = nil end
+				end
+				if not t.pass and t.stuck and t.stuck < 10 then want = math.min(want, math.max(0, (t.gap - 9) * 1.6)) end
+			end
+		end
+		t.side = (t.side or 0) + math.clamp((t.pass and -12 or 0) - (t.side or 0), -9 * dt, 9 * dt)
+		local v = t.v or 0
+		v = want > v and math.min(want, v + 24 * dt) or math.max(want, v - 62 * dt)
+		t.v = v
+		local pos = st.pos
+		if t.way then
+			t.s = math.min(t.len, t.s + v * dt)
+			local p, d = along(t, t.s)
+			dir = d
+			local _, d2 = along(t, math.min(t.len, t.s + 5))
+			local goal = (d + d2).Magnitude > 0.1 and (d + d2).Unit or d
+			local yaw = math.atan2(-goal.X, -goal.Z) + ((t.pass and t.side > -11) and 0.08 or 0)
+			local diff = (yaw - st.yaw + math.pi) % (2 * math.pi) - math.pi
+			st.yaw += math.clamp(diff * math.min(1, dt * 9), -3.4 * dt, 3.4 * dt)
+			local side = Vector3.new(-d.Z, 0, d.X) * t.side
+			pos = Vector3.new(p.X + side.X, st.pos.Y, p.Z + side.Z)
+		end
+		carRay.FilterDescendantsInstances = rayParams.FilterDescendantsInstances
+		carRay:AddToFilter(flightsFolder)
+		local look = CFrame.Angles(0, st.yaw, 0).LookVector
+		local hl = math.max(2, f.length * 0.35)
+		local gC = carGround(pos, pos.Y + 6)
+		local gF, gB = carGround(pos + look * hl, pos.Y + 6), carGround(pos - look * hl, pos.Y + 6)
+		if gC == -math.huge then gC = pos.Y end
+		if math.abs(gF - gC) > hl then gF = gC end
+		if math.abs(gB - gC) > hl then gB = gC end
+		local surf = math.max(gC, (gF + gB) / 2)
+		local y = pos.Y + (surf - pos.Y) * math.min(1, dt * 14)
+		st.pitch = (st.pitch or 0) + (math.clamp(math.atan2(gF - gB, hl * 2), -0.6, 0.6) - (st.pitch or 0)) * math.min(1, dt * 10)
+		st.roll, st.onGround, st.groundY = 0, true, surf
+		st.fwd, st.speed, st.throttle = v, v, v > 1 and 0.5 or 0
+		st.vel = look * v
+		st.pos = Vector3.new(pos.X, y, pos.Z)
+		f.engineStarted = true
+		if f.engineSound then
+			f.engineSound.Volume = 0.3
+			f.engineSound.PlaybackSpeed = 0.85 + math.clamp(v / 100, 0, 1) * 0.35
+		end
+		local cf = CFrame.new(st.pos) * CFrame.Angles(0, st.yaw, 0) * CFrame.Angles(st.pitch, 0, 0)
+		f.plane:PivotTo(cf)
+		PoseEvent:FireAllClients(f.plane, cf, st.vel)
+		f.plane:SetAttribute("EngineOn", true)
+	end
+
+	---------------- машина: табличка на крыше и водитель
+	local function dress(f)
+		local plane = f.plane
+		local function part(name, size, cf, color, mat, shape)
+			local q = Instance.new("Part")
+			q.Name, q.Size, q.CFrame, q.Color, q.Material = name, size, cf, color, mat or Enum.Material.SmoothPlastic
+			if shape then q.Shape = shape end
+			q.Anchored, q.CanCollide, q.CanQuery, q.CanTouch, q.Massless = true, false, false, false, true
+			q.Parent = f.pilotSeat.Parent
+			return q
+		end
+		local root = plane:GetPivot()
+		local high = 0
+		for _, d in ipairs(plane:GetDescendants()) do
+			if d:IsA("BasePart") and d.Transparency < 0.9 and not d:IsA("Seat") and not d:IsA("VehicleSeat") then
+				local o = root:PointToObjectSpace(d.Position)
+				if math.abs(o.X) < 2 and math.abs(o.Z) < 4 then
+					local cf, h = root:ToObjectSpace(d.CFrame), d.Size / 2
+					high = math.max(high, o.Y + math.abs(cf.RightVector.Y) * h.X + math.abs(cf.UpVector.Y) * h.Y + math.abs(cf.LookVector.Y) * h.Z)
+				end
+			end
+		end
+		if high > 1 and high < 14 then
+			local q = part("TaxiSign", Vector3.new(3.4, 1.1, 1), root * CFrame.new(0, high + 0.5, 0), Color3.fromRGB(255, 205, 40), Enum.Material.Neon)
+			for _, face in ipairs({ Enum.NormalId.Front, Enum.NormalId.Back }) do
+				local g = Instance.new("SurfaceGui")
+				g.Face, g.SizingMode, g.PixelsPerStud, g.LightInfluence = face, Enum.SurfaceGuiSizingMode.PixelsPerStud, 50, 0
+				g.Parent = q
+				local l = Instance.new("TextLabel")
+				l.Size, l.BackgroundTransparency, l.TextScaled = UDim2.fromScale(1, 1), 1, true
+				l.Font, l.TextColor3, l.Text = Enum.Font.GothamBlack, Color3.fromRGB(20, 20, 20), "ТАКСИ"
+				l.Parent = g
+			end
+		end
+		local s = f.pilotSeat.CFrame
+		part("DriverBody", Vector3.new(1.4, 1.3, 0.8), s * CFrame.new(0, 0.85, 0.2), Color3.fromRGB(30, 32, 40))
+		part("DriverHead", Vector3.new(1, 1, 1), s * CFrame.new(0, 1.95, 0.1), Color3.fromRGB(255, 214, 180), nil, Enum.PartType.Ball)
+		part("DriverCap", Vector3.new(1.1, 0.35, 1.2), s * CFrame.new(0, 2.4, 0), Color3.fromRGB(20, 20, 24))
+	end
+
+	---------------- куда можно поехать
+	local function ground(p)
+		local ch = p.Character
+		local r, h = ch and ch:FindFirstChild("HumanoidRootPart"), ch and ch:FindFirstChildOfClass("Humanoid")
+		if not r or not h or h.Health <= 0 then return nil end
+		return r.Position, h
+	end
+	local function places(p)
+		local at = ground(p)
+		local list = {}
+		local function add(id, name, pos)
+			if not pos or not at then return end
+			local d = Vector3.new(pos.X - at.X, 0, pos.Z - at.Z).Magnitude
+			if d > 160 then table.insert(list, { id = id, name = name, pos = pos, price = math.clamp(math.floor(d / 40 / 5 + 0.5) * 5, 20, 150) }) end
+		end
+		for i, c in ipairs(CAR.homes and CAR.homes(p) or {}) do add("home" .. i, i == 1 and "Мой дом" or ("Мой дом №" .. i), c.street) end
+		for _, o in ipairs(Players:GetPlayers()) do
+			local op = o ~= p and o:GetAttribute("FCInLobby") ~= true and ground(o)
+			if op and op.Y < 40 then add("p" .. o.UserId, "К игроку " .. o.DisplayName, op) end
+		end
+		add("air", "Аэродром", spawns[1] and spawns[1].pos)
+		local mc
+		for _, m in ipairs(workspace:FindFirstChild("Buildings") and workspace.Buildings:GetChildren() or {}) do
+			local o, s = m:GetAttribute("MapO"), m:GetAttribute("MapS")
+			if o and s then mc = o + Vector3.new(-212, 0, 76) * s end
+		end
+		add("mc", "Макдоналдс", mc)
+		add("bar", "Бруно Бар", Vector3.new(-2150, 2.3, 2768))
+		add("hall", "Мэрия", Vector3.new(-2450, 2.3, 2780))
+		add("deal", "Барыга", CAR.dealerAt)
+		local ps = workspace:FindFirstChild("PoliceStation")
+		local sp = ps and ps:FindFirstChild("StationPad", true)
+		add("cops", "Полиция", sp and sp.Position)
+		add("city", "Городской аэропорт", Vector3.new(-1985, 4, 2855))
+		add("base", "Военная база", Vector3.new(-1900, 1.2, -1190))
+		return list
+	end
+
+	---------------- поездка
+	local ev = Instance.new("RemoteEvent")
+	ev.Name = "Taxi"
+	ev.Parent = Net
+	local calls = {} -- [игрок] = { cancel = true? }
+	local function tell(p, text) HangarEvent:FireClient(p, "toast", text) end
+	local roadFn
+	local function road(...)
+		roadFn = roadFn or ServerStorage:FindFirstChild("RoadPath")
+		if not roadFn then return nil end
+		local ok, res = pcall(roadFn.Invoke, roadFn, ...)
+		return ok and res or nil
+	end
+	-- ближайшая дорога, до которой от точки можно доехать: { p, a, b }, путь от дороги к точке
+	local function toRoad(pos)
+		for _, r in ipairs(road("near", pos, 4) or {}) do
+			local d = Vector3.new(r.p.X - pos.X, 0, r.p.Z - pos.Z).Magnitude
+			if d < 16 then return r, {} end
+			if d < 900 then
+				local leg = walk(Vector3.new(r.p.X, pos.Y, r.p.Z), pos)
+				if leg then return r, leg end
+			end
+		end
+		return nil
+	end
+	local function flip(list)
+		local out = {}
+		for i = #list, 1, -1 do table.insert(out, list[i]) end
+		return out
+	end
+	local OFF, FAST = 36, 105
+	local function plan(from, to)
+		local way = {}
+		if Vector3.new(from.X - to.X, 0, from.Z - to.Z).Magnitude < 320 then
+			local leg = walk(from, to)
+			if leg then
+				addLeg(way, { from }, OFF)
+				addLeg(way, leg, OFF)
+				return way
+			end
+		end
+		local ra, la = toRoad(from)
+		local rb, lb = toRoad(to)
+		if not ra or not rb then return nil end
+		local mid = road("path", ra, rb)
+		if not mid or #mid < 2 then return nil end
+		addLeg(way, { from }, OFF)
+		addLeg(way, flip(la), OFF)
+		addRoad(way, mid, FAST)
+		way[#way].v = OFF
+		addLeg(way, lb, OFF)
+		return way
+	end
+	CAR.taxiPlan = plan
+	local function drive(f, way)
+		local t = f.taxi
+		local pts, len = build(way)
+		if #pts < 2 then return false end
+		t.way, t.len, t.s, t.i, t.side, t.pass, t.stuck = pts, len, 0, 1, 0, nil, 0
+		return true
+	end
+	local function anyone(f)
+		for _, s in ipairs(f.seats) do
+			if s.Parent and s.Occupant then return true end
+		end
+		return false
+	end
+
+	local function ride(p, call, dest)
+		local at, hum = ground(p)
+		if not at then return "Такси: сначала приди в себя" end
+		if hum.SeatPart then return "Такси: сначала выйди из машины" end
+		local tmpl
+		for _, m in ipairs(hangarStore:GetChildren()) do
+			local n = string.lower(m.Name)
+			if string.find(n, "maybach", 1, true) or (not tmpl and string.find(n, "mercedes", 1, true) and m:GetAttribute("FCCar") == true and not string.find(n, "brandweer", 1, true)) then tmpl = m end
+		end
+		if not tmpl then return "Такси сегодня не работает" end
+		local m = moneyValue(p)
+		if not m or m.Value < dest.price then return "Такси: поездка стоит $" .. dest.price .. ", не хватает денег" end
+		tell(p, "Такси выехало. Подожди немного")
+
+		-- подача: последние полторы сотни шагов пути от дороги к игроку
+		local r, leg = toRoad(at)
+		if not r then return "Такси сюда не доедет. Выйди ближе к дороге" end
+		local far = (r.a - r.p).Magnitude > (r.b - r.p).Magnitude and r.a or r.b
+		local dirR = Vector3.new(far.X - r.p.X, 0, far.Z - r.p.Z)
+		local way = {}
+		if dirR.Magnitude > 20 then
+			addRoad(way, { r.p + dirR.Unit * math.min(160, dirR.Magnitude), r.p }, 60)
+		else
+			addLeg(way, { r.p }, OFF)
+		end
+		addLeg(way, leg, OFF)
+		local pts, len = build(way)
+		if #pts < 2 then return "Такси сюда не доедет. Выйди ближе к дороге" end
+		local stop = #leg > 0 and math.max(len - 9, len * 0.5) or len -- не наезжаем на пассажира
+		local s0 = math.max(0, stop - 170)
+		local probe = { way = pts, len = len }
+		local p0, d0 = along(probe, s0)
+		refresh()
+		local hit = workspace:Raycast(Vector3.new(p0.X, at.Y + 12, p0.Z), Vector3.new(0, -60, 0), ray)
+		local start = Vector3.new(p0.X, hit and hit.Position.Y or at.Y - 3, p0.Z)
+		if call.cancel or not p.Parent then return nil end
+		CAR.noSit = true
+		local okS, errS = pcall(spawnFlight, p, tmpl.Name, 1, CFrame.lookAt(start, start + d0))
+		CAR.noSit = nil
+		local f = flights[p]
+		if not okS or not f or not f.noSit then
+			warn("FlyCrash: такси не выехало: " .. tostring(errS))
+			return "Такси сломалось. Попробуй ещё раз"
+		end
+		f.taxi = { way = pts, len = stop, s = s0, i = 1, v = 30, side = 0 }
+		f.plane:SetAttribute("FCTaxi", nil)
+		f.pilotSeat.Disabled = true
+		if f.prompt then f.prompt.ObjectText, f.prompt.ActionText = "Такси", "Сесть: " .. dest.name end
+		pcall(dress, f)
+		local function alive() return flights[p] == f and not f.state.crashed and p.Parent ~= nil end
+		local function gone(text)
+			if alive() then destroyFlight(p) end
+			return text
+		end
+
+		local t0, told = os.clock(), false
+		while alive() and not anyone(f) do
+			if call.cancel then return gone("Такси отменено") end
+			if not told and f.taxi.s >= f.taxi.len - 1 then
+				told = true
+				t0 = os.clock()
+				tell(p, "Такси у тебя. Подойди и садись")
+			end
+			if os.clock() - t0 > 60 then return gone("Такси не дождалось и уехало") end
+			task.wait(0.2)
+		end
+		if not alive() then return nil end
+		if m.Value < dest.price then return gone("Такси: не хватает денег") end
+		f.taxi.hold = true
+		tell(p, "Едем: " .. dest.name .. ", $" .. dest.price)
+		-- к игроку или домой: берём, где он сейчас
+		for _, q in ipairs(places(p)) do
+			if q.id == dest.id then dest.pos = q.pos end
+		end
+		local full = plan(f.state.pos, dest.pos)
+		if not alive() then return nil end
+		if not full or not drive(f, full) then return gone("Такси не нашло дорогу. Деньги не взяли") end
+		m.Value -= dest.price
+		task.wait(1.2) -- второй успеет сесть
+		f.taxi.hold = false
+		local empty = 0
+		while alive() and f.taxi.s < f.taxi.len - 1 do
+			task.wait(0.2)
+			if call.cancel then
+				f.taxi.hold = true
+				break
+			end
+			if anyone(f) then
+				empty = 0
+				f.taxi.hold = false
+			else
+				empty += 0.2
+				f.taxi.hold = true
+				if empty > 15 then return gone("Такси уехало") end
+			end
+		end
+		if not alive() then return nil end
+		tell(p, call.cancel and "Такси остановилось. Можно выходить" or ("Приехали: " .. dest.name .. ". Выходи!"))
+		t0 = os.clock()
+		while alive() and anyone(f) and os.clock() - t0 < 60 do task.wait(0.3) end
+		task.wait(4)
+		if alive() and not anyone(f) then return gone(nil) end
+		for _, s in ipairs(alive() and f.seats or {}) do
+			if s.Occupant then s.Occupant.Sit = false end
+		end
+		task.wait(2)
+		return gone(nil)
+	end
+
+	ev.OnServerEvent:Connect(function(p, what, id)
+		if what == "menu" then
+			local list = {}
+			for _, q in ipairs(places(p)) do table.insert(list, { id = q.id, name = q.name, price = q.price }) end
+			ev:FireClient(p, list, calls[p] ~= nil)
+		elseif what == "cancel" then
+			if calls[p] then calls[p].cancel = true end
+		elseif what == "go" and type(id) == "string" and not calls[p] and p:GetAttribute("FCInLobby") ~= true then
+			for _, q in ipairs(places(p)) do
+				if q.id == id then
+					local call = {}
+					calls[p] = call
+					task.spawn(function()
+						local ok, text = pcall(ride, p, call, q)
+						if not ok then
+							warn("FlyCrash: такси: " .. tostring(text))
+							text = "Такси сломалось"
+							if flights[p] and flights[p].noSit then destroyFlight(p) end
+						end
+						calls[p] = nil
+						if text and p.Parent then tell(p, text) end
+					end)
+					return
+				end
+			end
+		end
+	end)
+end
+
 ---------------------------------------------------------------- КОТТЕДЖИ ИГРОКОВ: купить, достроить, загнать машину в гараж
 task.spawn(function()
 	while not workspace:GetAttribute("MapDone") do task.wait(1) end
@@ -7157,6 +7753,13 @@ task.spawn(function()
 	local PRICE = { 0, 1000, 1500, 2500, 4000, 6000, 8000, 10000, 13000, 16000 } -- [2] — сам дом, дальше каждый этаж
 	local SLOTS = 3
 	local function say(p, text) HangarEvent:FireClient(p, "toast", text) end
+	CAR.homes = function(p) -- для такси
+		local list = {}
+		for _, c in ipairs(houses) do
+			if c.owner == p then table.insert(list, c) end
+		end
+		return list
+	end
 	local FREE_HOMES, MAX_HOMES = 2, 4 -- два дома свободно, остальные с разрешения мэрии
 	local function paint(c)
 		if not c.owner then
@@ -7498,7 +8101,7 @@ task.spawn(function()
 				end
 			end
 			local cars = c and c.rec.cars
-			if d and f and c and f.isCar and not f.state.crashed and f.plane.Parent and c.inGarage(f.plane:GetPivot().Position)
+			if d and f and c and f.isCar and not f.noSit and not f.state.crashed and f.plane.Parent and c.inGarage(f.plane:GetPivot().Position)
 				and os.clock() - (f.homeOut or 0) > 4 then
 				local pilot = getPilot(f)
 				if pilot then
@@ -7689,6 +8292,7 @@ do
 		light.Parent = lampP
 		-- площадка, на которой надо остановиться
 		pad = part("DealerPad", Vector3.new(26, 0.12, 30), CFrame.new(0, 0.5, -33), Color3.fromRGB(255, 200, 40), Enum.Material.Neon, true)
+		CAR.dealerAt = pad.Position
 		pad.Transparency = 0.55
 		part("PadSlab", Vector3.new(30, 0.6, 34), CFrame.new(0, 0.1, -33), Color3.fromRGB(60, 62, 66), Enum.Material.Asphalt)
 		-- заезд с дороги
@@ -7898,7 +8502,7 @@ do
 		if not ready then return end
 		for _, f in pairs(flights) do
 			local st = f.state
-			if not st.crashed and math.abs(st.speed) > 4 and f.plane.Parent and f.plane.PrimaryPart then
+			if not f.taxi and not st.crashed and math.abs(st.speed) > 4 and f.plane.Parent and f.plane.PrimaryPart then
 				local cf = f.plane:GetPivot()
 				local hw, hl = math.max(f.span or 6, 4) * 0.5, math.max(f.length or 8, 6) * 0.5
 				local r = math.max(hw, hl) + 14

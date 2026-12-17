@@ -468,12 +468,26 @@ end
 ---------------------------------------------------------------- ДОМА, В КОТОРЫЕ МОЖНО ЗАЙТИ
 -- Был сплошной кубик с нарисованной дверью. Увеличиваем в k раз, вместо кубика — стены, пол и потолок, дверь открыта, внутри мебель.
 -- parts — все детали одного дома, первая из них «House»; dy — насколько приподнять пол над землёй.
+local CollectionService = game:GetService("CollectionService")
+local WALLS = { -- цвет и материал стен: соседние дома всегда разные
+	{ rgb(236, 226, 204), "Plaster" }, { rgb(168, 92, 70), "Brick" }, { rgb(150, 186, 206), "Plaster" }, { rgb(240, 208, 130), "Plaster" },
+	{ rgb(134, 100, 70), "WoodPlanks" }, { rgb(178, 204, 160), "Plaster" }, { rgb(228, 170, 150), "Plaster" }, { rgb(214, 214, 218), "Brick" },
+	{ rgb(120, 150, 170), "WoodPlanks" }, { rgb(222, 150, 96), "Plaster" }, { rgb(196, 180, 214), "Plaster" }, { rgb(200, 176, 140), "Limestone" },
+	{ rgb(110, 140, 104), "WoodPlanks" },
+}
+local ROOFS = { rgb(170, 62, 46), rgb(74, 78, 88), rgb(112, 72, 48), rgb(52, 92, 72), rgb(58, 86, 128), rgb(120, 44, 54), rgb(196, 112, 60) }
+local DOORS = { rgb(90, 60, 40), rgb(170, 44, 40), rgb(34, 90, 140), rgb(40, 110, 72), rgb(230, 226, 214), rgb(222, 160, 40), rgb(50, 52, 60), rgb(60, 140, 150) }
+local painted = 0
 local function openHouse(parts, parent, k, dy)
 	local body = parts[1]
 	local w, h, d = body.Size.X * k, body.Size.Y * k, body.Size.Z * k
 	local foot = body.CFrame * CFrame.new(0, -body.Size.Y / 2, 0)
 	local unit = folder("HouseUnit", parent)
-	local col, mat = body.Color, body.Material
+	painted = painted + 1
+	local look = WALLS[(painted * 5) % #WALLS + 1]
+	local col, mat = look[1], Mat[look[2]]
+	local roofC, doorC = ROOFS[(painted * 3 + painted // 7) % #ROOFS + 1], DOORS[(painted * 3 + painted // 8) % #DOORS + 1]
+	local gap, dh = 5.4, min(8.6, h - 1) -- проём двери
 	local base = foot + Vector3.new(0, dy, 0)
 	local T = 0.8
 	for i = 2, #parts do
@@ -482,13 +496,16 @@ local function openHouse(parts, parent, k, dy)
 		local p = rel.Position
 		q.Size = q.Size * k
 		if q.Name == "Door" then
-			local dw, dh = min(q.Size.X, 5), min(max(q.Size.Y, 8), h - 1.5)
-			q.Size = Vector3.new(dw, dh, 0.4)
-			-- распахнута наружу, у левого косяка
-			q.CFrame = base * CFrame.new(-dw / 2 - 0.2, dh / 2, -d / 2 - dw / 2) * CFrame.Angles(0, math.pi / 2, 0)
-			q.CanCollide = false
+			-- закрыта; подошёл игрок — распахивается наружу у левого косяка (MF.doors)
+			local shut = base * CFrame.new(0, dh / 2, -d / 2 + T / 2)
+			q.Size, q.Color = Vector3.new(gap - 0.1, dh, 0.45), doorC
+			q:SetAttribute("Shut", shut)
+			q:SetAttribute("Ajar", base * CFrame.new(-gap / 2 + 0.3, dh / 2, -d / 2 - gap / 2) * CFrame.Angles(0, math.pi / 2, 0))
+			q.CFrame, q.CanCollide, q.CanQuery = shut, true, true
+			CollectionService:AddTag(q, "HouseDoor")
 		else
 			q.CFrame = base * (rel - p + p * k)
+			if q.Name == "Roof" then q.Color = roofC end
 			if q.Name == "Window" then -- окно видно и снаружи, и изнутри
 				local s, r = q.Size, rel - p
 				local n = (abs(p.X) / body.Size.X > abs(p.Z) / body.Size.Z) and Vector3.new(1, 0, 0) or Vector3.new(0, 0, 1)
@@ -502,7 +519,7 @@ local function openHouse(parts, parent, k, dy)
 	local function B(name, x, y, z, sx, sy, sz, c, m, soft)
 		return (soft and deco or P)(unit, name, Vector3.new(sx, sy, sz), base * CFrame.new(x, y, z), c or col, m or mat)
 	end
-	local gap, dh = 5.4, min(8.6, h - 1)
+	B("HousePorch", 0, dh + 0.5, -d / 2 - 1.6, gap + 2, 0.5, 3.2, roofC, Mat.Wood)
 	local skirt = 4 -- стены уходят в землю: на склоне под домом не видно щели
 	local H = h + skirt
 	local cy = (h - skirt) / 2
@@ -533,6 +550,41 @@ local function openHouse(parts, parent, k, dy)
 	B("Rug", 0, f + 0.04, -1, w * 0.36, 0.08, d * 0.3, rgb(170, 60, 60), Mat.Fabric, true)
 	light(B("Lamp", 0, top - 0.8, 0, 2, 0.4, 2, rgb(255, 236, 200), Mat.Neon, true), 26, 0.9)
 	return unit
+end
+
+-- двери домов: открываются перед игроком и закрываются за ним
+function MF.doors()
+	local Players = game:GetService("Players")
+	local list, scanAt = {}, 0
+	local open = {}
+	while true do
+		task.wait(0.25)
+		if os.clock() > scanAt then
+			scanAt = os.clock() + 4
+			list = {}
+			for _, q in ipairs(CollectionService:GetTagged("HouseDoor")) do
+				local shut = q:GetAttribute("Shut")
+				if shut and q.Anchored and q:IsDescendantOf(workspace) then table.insert(list, { q, shut.Position, shut, q:GetAttribute("Ajar") }) end
+			end
+		end
+		local at = {}
+		for _, p in ipairs(Players:GetPlayers()) do
+			local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+			if r then table.insert(at, r.Position) end
+		end
+		for _, it in ipairs(list) do
+			local near = false
+			for _, p in ipairs(at) do
+				if abs(p.X - it[2].X) < 9 and abs(p.Z - it[2].Z) < 9 and abs(p.Y - it[2].Y) < 9 then near = true end
+			end
+			local q = it[1]
+			if near ~= (open[q] == true) and q.Parent and q.Anchored then
+				open[q] = near or nil
+				q.CFrame = near and it[4] or it[3]
+				q.CanCollide = not near
+			end
+		end
+	end
 end
 
 -- деревни: каждый дом — «House» и детали сразу за ним. Увеличиваем, сколько позволяют дорога и соседи.
@@ -804,8 +856,9 @@ local function cottage(index, root)
 	end
 
 	local function rail(a0, a1, h, b0, b1)
-		B("Rail", a0, a1, h, h + 3.2, b0, b1, DARK, Mat.Metal).Transparency = 0.35
-		B("RailTop", a0 - 0.05, a1 + 0.05, h + 3.2, h + 3.6, b0 - 0.05, b1 + 0.05, accent, Mat.Metal)
+		local low = B("Rail", a0, a1, h, h + 3.2, b0, b1, DARK, Mat.Metal)
+		low.Transparency = 0.35
+		return low, B("RailTop", a0 - 0.05, a1 + 0.05, h + 3.2, h + 3.6, b0 - 0.05, b1 + 0.05, accent, Mat.Metal)
 	end
 	local function wall(h, a0, a1, b0, b1) -- наружная стена: низ, стекло, верх
 		local H = h + HF - 1
@@ -825,7 +878,7 @@ local function cottage(index, root)
 				B("Step", 30.6, 37.2, s - 1.6, s, 20 + (i - 1) * 1.6, 20 + i * 1.6, WOOD, Mat.Wood)
 			end
 			rail(29.7, 30, h, 20, 44)
-			rail(30, 37.2, h, 19.7, 20)
+			C.floors[n].front = { rail(30, 37.2, h, 19.7, 20) } -- мешают подняться выше: убираем, когда сверху есть этаж
 			wall(h, -38, 38, 0, 0.8)
 			B("Belt", -38.4, 38.4, h - 1.4, h + 0.4, -0.4, 0, accent, Mat.SmoothPlastic)
 		else
@@ -1117,7 +1170,13 @@ local function cottage(index, root)
 			into = model
 		end
 		C.level = n
-		for i = 1, n do C.floors[i].up.Enabled = i < n end
+		for i = 1, n do
+			C.floors[i].up.Enabled = i < n
+			for k, q in ipairs(C.floors[i].front or {}) do
+				q.Transparency = i < n and 1 or (k == 1 and 0.35 or 0)
+				q.CanCollide, q.CanQuery = i == n, i == n
+			end
+		end
 		roof(n)
 	end
 	-- открыть или закрыть: спрятанная створка никого не держит
@@ -1193,7 +1252,7 @@ local function cottage(index, root)
 	end
 	for _, a in ipairs({ -24, 0, 24 }) do tree(model, at(a, -0.6, 74), 0.9) end
 	local far = tag(desk, "", C_YEL, 7)
-	far.Parent.MaxDistance, far.Parent.Size = 500, UDim2.fromOffset(200, 34)
+	far.Parent.MaxDistance, far.Parent.Size, far.Parent.AlwaysOnTop = 260, UDim2.fromOffset(200, 34), false
 	function C.label(big, above, act)
 		text.Text, far.Text, C.prompt.ActionText = big, above, act
 	end
@@ -1748,6 +1807,7 @@ function MF.build(NT, roadsStr)
 	print(("MapFeatures: убрано деревьев с дорог/реки %d; мостов %d; город: башен %d, домов %d, частных %d, парков %d"):format(
 		removed, nb, st.towers, st.mid, st.houses, st.parks))
 	for _, s in ipairs(info) do print("MapFeatures: " .. s) end
+	task.spawn(MF.doors)
 	-- тоннели прорубаем, когда горы уже построены
 	task.spawn(function()
 		NT.waitDone()

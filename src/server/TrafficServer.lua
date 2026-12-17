@@ -234,6 +234,74 @@ task.spawn(function()
 	airportNode = nearestNode(pz and pz.Position or Vector3.new(-230, 0, 400))
 end)
 
+---------------------------------------------------------------- ДОРОГИ ДЛЯ ТАКСИ: ближайшая точка и путь (зовёт FlyCrashServer)
+do
+	local fn = Instance.new("BindableFunction")
+	fn.Name = "RoadPath"
+	local function flatD(a, b) return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude end
+	local function near(pos, k)
+		local list = {}
+		for _, a in ipairs(nodes) do
+			for _, b in ipairs(a.links) do
+				if a.id < b.id and not a.deep and not b.deep then
+					local d = b.pos - a.pos
+					local t = math.clamp((pos - a.pos):Dot(d) / math.max(d:Dot(d), 1), 0, 1)
+					local p = a.pos + d * t
+					table.insert(list, { p = p, a = a.pos, b = b.pos, ia = a.id, ib = b.id, d = flatD(p, pos) })
+				end
+			end
+		end
+		table.sort(list, function(x, y) return x.d < y.d end)
+		local out = {}
+		for _, r in ipairs(list) do
+			local same = false
+			for _, o in ipairs(out) do if flatD(o.p, r.p) < 20 then same = true end end
+			if not same then table.insert(out, r) end
+			if #out >= k then break end
+		end
+		return out
+	end
+	local function path(A, B)
+		if (A.ia == B.ia and A.ib == B.ib) then return { A.p, B.p } end
+		local from = { [nodes[A.ia]] = flatD(A.p, A.a), [nodes[A.ib]] = flatD(A.p, A.b) }
+		local dist, prev, done = {}, {}, {}
+		for n, d in pairs(from) do dist[n] = d end
+		while true do
+			local cur, cd = nil, math.huge
+			for n, d in pairs(dist) do
+				if not done[n] and d < cd then cur, cd = n, d end
+			end
+			if not cur then break end
+			done[cur] = true
+			for _, l in ipairs(cur.links) do
+				local nd = cd + flatD(l.pos, cur.pos)
+				if not l.deep and (not dist[l] or nd < dist[l]) then
+					dist[l] = nd
+					prev[l] = cur
+				end
+			end
+		end
+		local ea, eb = nodes[B.ia], nodes[B.ib]
+		local da, db = (dist[ea] or math.huge) + flatD(B.a, B.p), (dist[eb] or math.huge) + flatD(B.b, B.p)
+		if math.min(da, db) == math.huge then return nil end
+		local out, n = { B.p }, da < db and ea or eb
+		while n do
+			table.insert(out, 1, n.pos)
+			n = prev[n]
+		end
+		table.insert(out, 1, A.p)
+		for i = #out, 2, -1 do
+			if flatD(out[i], out[i - 1]) < 1 then table.remove(out, i) end
+		end
+		return out
+	end
+	fn.OnInvoke = function(what, a, b)
+		if what == "near" then return near(a, b or 3) end
+		return path(a, b)
+	end
+	fn.Parent = ServerStorage
+end
+
 ---------------------------------------------------------------- МОДЕЛИ из гаража (NPCVehicles)
 local lib = Instance.new("Folder")
 lib.Name = "NPCVehicles"
@@ -1176,6 +1244,7 @@ end
 
 -- машина игрока въехала в NPC: обе мнутся, NPC встаёт; после трёх ударов — сломана и дымит
 local function carHit(c, v)
+	if v.taxi then return false end -- такси само держит дистанцию
 	local hunting = c.state == "Hunt"
 	if c.state == "Wrecked" or os.clock() - (c.hitT or 0) < (hunting and 1.8 or 0.6) then return false end
 	local g = c.ghost
