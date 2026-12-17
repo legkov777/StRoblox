@@ -27,7 +27,7 @@ Wg.bootBtn.BackgroundColor3 = Color3.fromRGB(40, 180, 90)
 Wg.bootBtn.TextColor3 = Color3.new(1, 1, 1)
 Wg.bootBtn.Font = Enum.Font.GothamBlack
 Wg.bootBtn.TextSize = 26
-Wg.bootBtn.Text = "✈  АНГАР — САМОЛЁТЫ"
+Wg.bootBtn.Text = "АНГАР — ТРАНСПОРТ"
 Wg.bootBtn.Parent = bootGui
 Instance.new("UICorner", Wg.bootBtn).CornerRadius = UDim.new(0, 14)
 Wg.bootStroke = Instance.new("UIStroke", Wg.bootBtn)
@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v182"
+	vl.Text = "v183"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -480,7 +480,7 @@ make("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.Layo
 label(msgBox, { Size = UDim2.new(1, 0, 0, 14), LayoutOrder = 1, Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = C.blue, Text = "СИСТЕМА", ZIndex = 21 })
 Wg.msgL = label(msgBox, {
 	Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = 2,
-	Font = Enum.Font.Gotham, TextSize = 15, TextWrapped = true, Text = "Жми АНГАР внизу экрана — выбрать самолёт.", ZIndex = 21,
+	Font = Enum.Font.Gotham, TextSize = 15, TextWrapped = true, Text = "Жми АНГАР внизу экрана — выбрать транспорт.", ZIndex = 21,
 }, msgBox)
 player:GetAttributeChangedSignal("FCMessageT"):Connect(function()
 	Wg.msgL.Text = Wg.foe(player:GetAttribute("FCMessage") or "")
@@ -613,7 +613,7 @@ Wg.pauseBtn = pauseBtn
 -- огромная кнопка ангара — ВСЕГДА когда ангар закрыт (даже в кресле / пассажиром)
 Wg.hangarGate = make("TextButton", {
 	Name = "HangarGate",
-	Text = "✈  АНГАР — САМОЛЁТЫ",
+	Text = "АНГАР — ТРАНСПОРТ",
 	Size = UDim2.new(0, 440, 0, 72),
 	AnchorPoint = Vector2.new(0.5, 1),
 	Position = UDim2.new(0.5, 0, 1, -24),
@@ -969,14 +969,14 @@ label(Wg.callCard, {
 	Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = C.dim, Text = "АНГАР / ВЫЗОВ", ZIndex = 71,
 })
 Wg.callBtn = make("TextButton", {
-	Text = "✈  ВЫЗВАТЬ САМОЛЁТ", Size = UDim2.new(1, -28, 0, 52), Position = UDim2.new(0, 14, 0, 40),
+	Text = "ВЫЗВАТЬ ТРАНСПОРТ", Size = UDim2.new(1, -28, 0, 52), Position = UDim2.new(0, 14, 0, 40),
 	BackgroundColor3 = C.yellow, TextColor3 = C.bg, Font = Enum.Font.GothamBlack, TextSize = 20, ZIndex = 71,
 }, Wg.callCard)
 corner(Wg.callBtn, 12)
 label(Wg.callCard, {
 	Position = UDim2.new(0, 14, 0, 94), Size = UDim2.new(1, -28, 0, 18),
 	Font = Enum.Font.Gotham, TextSize = 13, TextColor3 = C.dim,
-	TextXAlignment = Enum.TextXAlignment.Center, Text = "Выбери самолёт и взлетай", ZIndex = 71,
+	TextXAlignment = Enum.TextXAlignment.Center, Text = "Самолёт, вертолёт или машина", ZIndex = 71,
 })
 Wg.callGrip = make("TextButton", {
 	Text = "=", Font = Enum.Font.GothamBlack, TextSize = 16, TextColor3 = C.cyan,
@@ -1803,11 +1803,11 @@ Wg.descL = label(info, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.Auto
 local statBars = {}
 local function statRow(title, order)
 	local r = make("Frame", { Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1, LayoutOrder = order }, info)
-	label(r, { Size = UDim2.new(0.6, 0, 0, 14), TextSize = 11, Font = Enum.Font.GothamBold, TextColor3 = C.dim, Text = title })
+	local tl = label(r, { Size = UDim2.new(0.6, 0, 0, 14), TextSize = 11, Font = Enum.Font.GothamBold, TextColor3 = C.dim, Text = title })
 	local v = label(r, { Position = UDim2.new(0.6, 0, 0, 0), Size = UDim2.new(0.4, 0, 0, 14), TextSize = 12, Font = Enum.Font.Code, TextXAlignment = Enum.TextXAlignment.Right })
 	local bg = make("Frame", { Position = UDim2.new(0, 0, 0, 20), Size = UDim2.new(1, 0, 0, 4), BackgroundColor3 = C.line, BorderSizePixel = 0 }, r)
 	local fill = make("Frame", { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = C.text, BorderSizePixel = 0 }, bg)
-	statBars[title] = { v = v, fill = fill }
+	statBars[title] = { v = v, fill = fill, t = tl }
 end
 statRow("МАКС. СКОРОСТЬ", 4)
 statRow("РАЗМАХ КРЫЛА", 5)
@@ -1816,7 +1816,7 @@ statRow("ВЫСОТА", 7)
 local bottomRow = make("Frame", { Size = UDim2.new(1, 0, 0, 36), BackgroundTransparency = 1, LayoutOrder = 8 }, info)
 label(bottomRow, { Size = UDim2.new(0.5, 0, 0, 14), TextSize = 11, Font = Enum.Font.GothamBold, TextColor3 = C.dim, Text = "ДВИГАТЕЛИ" })
 Wg.engL = label(bottomRow, { Position = UDim2.new(0, 0, 0, 16), Size = UDim2.new(0.5, 0, 0, 18), TextSize = 13, Font = Enum.Font.GothamBold })
-label(bottomRow, { Position = UDim2.new(0.5, 0, 0, 0), Size = UDim2.new(0.5, 0, 0, 14), TextSize = 11, Font = Enum.Font.GothamBold, TextColor3 = C.dim, Text = "ПЕРВЫЙ ПОЛЁТ" })
+Wg.yearT = label(bottomRow, { Position = UDim2.new(0.5, 0, 0, 0), Size = UDim2.new(0.5, 0, 0, 14), TextSize = 11, Font = Enum.Font.GothamBold, TextColor3 = C.dim, Text = "ПЕРВЫЙ ПОЛЁТ" })
 Wg.yearL = label(bottomRow, { Position = UDim2.new(0.5, 0, 0, 16), Size = UDim2.new(0.5, 0, 0, 18), TextSize = 13, Font = Enum.Font.GothamBold })
 
 local function setBar(title, text, frac)
@@ -1989,6 +1989,9 @@ local function refreshInfo()
 	local h = (t:GetAttribute("FCHeight") or 0) * Shared.REAL_M
 	setBar("МАКС. СКОРОСТЬ", top .. " км/ч", top / 1200)
 	setBar("РАЗМАХ КРЫЛА", ("%.1f м"):format(span), span / 70)
+	local onWheels = t:GetAttribute("FCCar") == true -- у машины не крылья и не полёт
+	statBars["РАЗМАХ КРЫЛА"].t.Text = onWheels and "ШИРИНА" or "РАЗМАХ КРЫЛА"
+	Wg.yearT.Text = onWheels and "ГОД ВЫПУСКА" or "ПЕРВЫЙ ПОЛЁТ"
 	setBar("ДЛИНА", ("%.1f м"):format(len), len / 75)
 	setBar("ВЫСОТА", ("%.1f м"):format(h), h / 20)
 	Wg.engL.Text = tostring(t:GetAttribute("FCEngines") or "—")
@@ -2153,7 +2156,7 @@ refreshHangarGate = function()
 			Wg.flyDock.Position = UDim2.new(0, 48, 1, -270)
 		end
 		Wg.callCard.Visible = true
-		Wg.callBtn.Text = "✈  ВЫЗВАТЬ САМОЛЁТ"
+		Wg.callBtn.Text = "ВЫЗВАТЬ ТРАНСПОРТ"
 		menuBtn.Visible = false
 		return
 	end
@@ -2168,7 +2171,7 @@ refreshHangarGate = function()
 	if needHangarBtn then
 		Wg.callBtn.Text = "✈  В АНГАР"
 	else
-		Wg.callBtn.Text = "✈  ВЫЗВАТЬ САМОЛЁТ"
+		Wg.callBtn.Text = "ВЫЗВАТЬ ТРАНСПОРТ"
 	end
 	menuBtn.Visible = true
 	menuBtn.ZIndex = 80
@@ -2197,7 +2200,7 @@ local function openHangar()
 	buildLiveries()
 	select(sel)
 	if #names == 0 then
-		toast("Ждём список самолётов…")
+		toast("Ждём список транспорта…")
 		task.delay(1, function()
 			if hangarOpen then buildCards() buildLiveries() select(sel) end
 		end)

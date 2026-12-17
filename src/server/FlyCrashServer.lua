@@ -7212,7 +7212,8 @@ do
 	end
 
 	-- путь по земле в обход зданий: A* по клеткам 16 × 16, клетки проверяются по мере надобности
-	local function walk(from, to)
+	-- grass — сколько студов можно проехать по траве; дальше останавливаемся на дороге
+	local function walk(from, to, grass)
 		refresh()
 		local x0, z0 = from.X, from.Z
 		local top = math.max(from.Y, to.Y) + 10
@@ -7227,6 +7228,7 @@ do
 			if hit and hit.Material ~= Enum.Material.Water and hit.Normal.Y > 0.8 then
 				c.y = hit.Position.Y
 				c.free = true
+				c.wild = hit.Instance == workspace.Terrain -- трава и земля: едем по ним, только если иначе никак
 				for _, q in ipairs(workspace:GetPartBoundsInBox(CFrame.new(c.x, c.y + 3.8, c.z), Vector3.new(CELL - 2, 4.8, CELL - 2), box)) do
 					if q.CanCollide or q.Name == "Trunk" then c.free = false break end
 				end
@@ -7297,7 +7299,7 @@ do
 							local o = cell(c.i + di, c.j + dj)
 							if o.free and not o.done and math.abs(o.y - c.y) < 3
 								and (di == 0 or dj == 0 or (cell(c.i + di, c.j).free and cell(c.i, c.j + dj).free)) then
-								local g = c.g + ((di ~= 0 and dj ~= 0) and 1.414 or 1)
+								local g = c.g + ((di ~= 0 and dj ~= 0) and 1.414 or 1) * (o.wild and 2.5 or 1)
 								if not o.g or g < o.g then
 									o.g, o.from = g, c
 									push(o, g + h(o))
@@ -7314,6 +7316,18 @@ do
 			table.insert(list, 1, c)
 			c = c.from
 		end
+		if grass then
+			local run = 0
+			for i = 2, #list do
+				if list[i].wild then run += CELL end
+				if run > grass then
+					for k = #list, i, -1 do list[k] = nil end
+					break
+				end
+			end
+			while #list > 1 and list[#list].wild do list[#list] = nil end
+			if #list < 2 then return {} end
+		end
 		-- спрямляем: оставляем только клетки, между которыми нельзя проехать напрямик
 		local out, k = { list[1] }, 1
 		while k < #list do
@@ -7325,6 +7339,7 @@ do
 				for s = 1, steps - 1 do
 					local x, z = p.x + (q.x - p.x) * s / steps, p.z + (q.z - p.z) * s / steps
 					if not cell(math.floor((x - x0) / CELL + 0.5), math.floor((z - z0) / CELL + 0.5)).free then ok = false break end
+					if not p.wild and not q.wild and cell(math.floor((x - x0) / CELL + 0.5), math.floor((z - z0) / CELL + 0.5)).wild then ok = false break end
 				end
 				if ok then far = m break end
 			end
@@ -7432,7 +7447,7 @@ do
 				for _, k in ipairs({ 14, 30, 50, 75 }) do -- впереди поворот: тормозим заранее
 					local _, dk, vk = along(t, t.s + k)
 					local c = dk:Dot(d0)
-					if c < 0.95 then want = math.min(want, 20 + k * 0.75 + math.max(c, 0) * 8) end
+					if c < 0.95 then want = math.min(want, 13 + k * 0.7 + math.max(c, 0) * 12) end
 					want = math.min(want, vk + k * 0.8)
 				end
 				-- пробка: держим дистанцию, постояли — объезжаем слева, если встречка свободна
@@ -7455,21 +7470,59 @@ do
 		end
 		t.side = (t.side or 0) + math.clamp((t.pass and -12 or 0) - (t.side or 0), -9 * dt, 9 * dt)
 		local v = t.v or 0
-		v = want > v and math.min(want, v + 24 * dt) or math.max(want, v - 62 * dt)
-		t.v = v
 		local pos = st.pos
 		if t.way then
-			t.s = math.min(t.len, t.s + v * dt)
-			local p, d = along(t, t.s)
-			dir = d
-			local _, d2 = along(t, math.min(t.len, t.s + 5))
-			local goal = (d + d2).Magnitude > 0.1 and (d + d2).Unit or d
-			local yaw = math.atan2(-goal.X, -goal.Z) + ((t.pass and t.side > -11) and 0.08 or 0)
-			local diff = (yaw - st.yaw + math.pi) % (2 * math.pi) - math.pi
-			st.yaw += math.clamp(diff * math.min(1, dt * 9), -3.4 * dt, 3.4 * dt)
-			local side = Vector3.new(-d.Z, 0, d.X) * t.side
-			pos = Vector3.new(p.X + side.X, st.pos.Y, p.Z + side.Z)
+			-- едет как настоящая машина: только вперёд или назад по направлению колёс и с радиусом поворота не меньше 12
+			local reach = math.clamp(7 + math.abs(v) * 0.42, 9, 40)
+			local aim, aimDir = along(t, math.min(t.len, t.s + reach))
+			if t.len - t.s < reach then aim += aimDir * (reach - (t.len - t.s)) end -- у цели держим прямую, а не крутимся
+			aim += Vector3.new(-aimDir.Z, 0, aimDir.X) * t.side
+			local dx, dz = aim.X - pos.X, aim.Z - pos.Z
+			local turn = (math.atan2(-dx, -dz) - st.yaw + math.pi) % (2 * math.pi) - math.pi
+			local far = math.max(math.sqrt(dx * dx + dz * dz), 4)
+			-- надо в обратную сторону: сдаём назад с вывернутым рулём, потом вперёд
+			if moving and not t.back and math.abs(turn) > 1.75 then
+				t.back, t.backWay = turn > 0 and 1 or -1, 0
+			elseif t.back and (math.abs(turn) < 0.75 or t.backWay > 45 or not moving) then
+				t.back = nil
+				t.noBack = 25 -- столько едем вперёд, прежде чем снова сдавать
+			end
+			if t.noBack then
+				t.noBack = t.noBack - math.abs(v) * dt
+				if t.noBack <= 0 then t.noBack = nil else t.back = nil end
+			end
+			local curve
+			if t.back then
+				want = -13
+				curve = -t.back / 12
+			else
+				curve = math.clamp(2 * math.sin(math.clamp(turn, -1.57, 1.57)) / far, -1 / 12, 1 / 12)
+				want = math.min(want, math.sqrt(30 / math.max(math.abs(curve), 0.003)))
+			end
+			if want > v then v = math.min(want, v + 24 * dt) else v = math.max(want, v - (v > 0 and 62 or 24) * dt) end
+			t.curve = (t.curve or 0) + math.clamp(curve - (t.curve or 0), -0.35 * dt, 0.35 * dt) -- руль не щёлкает мгновенно
+			st.yaw += v * t.curve * dt
+			local fwd = CFrame.Angles(0, st.yaw, 0).LookVector
+			pos = Vector3.new(pos.X + fwd.X * v * dt, pos.Y, pos.Z + fwd.Z * v * dt)
+			if v < 0 then t.backWay += -v * dt end
+			-- где мы теперь на пути: ближайшая точка немного впереди
+			local best, bd = t.s, math.huge
+			local i0 = t.i
+			for k = 0, 8 do
+				local q = math.min(t.len, t.s + k * (0.4 + math.abs(v) * dt * 0.5))
+				local p = along(t, q)
+				local d = (p.X - pos.X) ^ 2 + (p.Z - pos.Z) ^ 2
+				if d < bd then best, bd = q, d end
+			end
+			t.i = i0
+			t.s = best
+			-- срезал или обошёл последний поворот и стоит рядом с целью
+			if t.len - t.s < 14 and v < 2 and moving and (t.slow or 0) > 2 then t.s = t.len end
+			t.slow = math.abs(v) < 2 and moving and (t.slow or 0) + dt or 0
+		else
+			v = math.max(0, v - 62 * dt)
 		end
+		t.v = v
 		carRay.FilterDescendantsInstances = rayParams.FilterDescendantsInstances
 		carRay:AddToFilter(flightsFolder)
 		local look = CFrame.Angles(0, st.yaw, 0).LookVector
@@ -7483,13 +7536,14 @@ do
 		local y = pos.Y + (surf - pos.Y) * math.min(1, dt * 14)
 		st.pitch = (st.pitch or 0) + (math.clamp(math.atan2(gF - gB, hl * 2), -0.6, 0.6) - (st.pitch or 0)) * math.min(1, dt * 10)
 		st.roll, st.onGround, st.groundY = 0, true, surf
-		st.fwd, st.speed, st.throttle = v, v, v > 1 and 0.5 or 0
+		st.fwd, st.speed, st.throttle = v, math.abs(v), math.abs(v) > 1 and 0.5 or 0
 		st.vel = look * v
 		st.pos = Vector3.new(pos.X, y, pos.Z)
+		f.plane:SetAttribute("Reverse", v < -0.3)
 		f.engineStarted = true
 		if f.engineSound then
 			f.engineSound.Volume = 0.3
-			f.engineSound.PlaybackSpeed = 0.85 + math.clamp(v / 100, 0, 1) * 0.35
+			f.engineSound.PlaybackSpeed = 0.85 + math.clamp(math.abs(v) / 100, 0, 1) * 0.35
 		end
 		local cf = CFrame.new(st.pos) * CFrame.Angles(0, st.yaw, 0) * CFrame.Angles(st.pitch, 0, 0)
 		f.plane:PivotTo(cf)
@@ -7530,6 +7584,14 @@ do
 				l.Font, l.TextColor3, l.Text = Enum.Font.GothamBlack, Color3.fromRGB(20, 20, 20), "ТАКСИ"
 				l.Parent = g
 			end
+			local bb = Instance.new("BillboardGui") -- издалека видно, где ждёт
+			bb.Name = "TaxiMark"
+			bb.Size, bb.StudsOffset, bb.MaxDistance, bb.AlwaysOnTop = UDim2.fromOffset(120, 34), Vector3.new(0, 4, 0), 700, true
+			bb.Parent = q
+			local l = Instance.new("TextLabel")
+			l.Size, l.BackgroundTransparency, l.TextScaled = UDim2.fromScale(1, 1), 1, true
+			l.Font, l.TextColor3, l.TextStrokeTransparency, l.Text = Enum.Font.GothamBlack, Color3.fromRGB(255, 205, 40), 0.1, "ТАКСИ"
+			l.Parent = bb
 		end
 		local s = f.pilotSeat.CFrame
 		part("DriverBody", Vector3.new(1.4, 1.3, 0.8), s * CFrame.new(0, 0.85, 0.2), Color3.fromRGB(30, 32, 40))
@@ -7594,7 +7656,8 @@ do
 			local d = Vector3.new(r.p.X - pos.X, 0, r.p.Z - pos.Z).Magnitude
 			if d < 16 then return r, {} end
 			if d < 900 then
-				local leg = walk(Vector3.new(r.p.X, pos.Y, r.p.Z), pos)
+				-- у аэродрома ровное поле и подъезда к зданиям нет, там можно; в городе и у трассы — только по дорогам
+				local leg = walk(Vector3.new(r.p.X, pos.Y, r.p.Z), pos, zoneOf(pos) ~= "airport" and 40 or nil)
 				if leg then return r, leg end
 			end
 		end
@@ -7608,7 +7671,7 @@ do
 	local OFF, FAST = 36, 105
 	local function plan(from, to)
 		local way = {}
-		if Vector3.new(from.X - to.X, 0, from.Z - to.Z).Magnitude < 320 then
+		if Vector3.new(from.X - to.X, 0, from.Z - to.Z).Magnitude < 320 and zoneOf(from) == "airport" and zoneOf(to) == "airport" then
 			local leg = walk(from, to)
 			if leg then
 				addLeg(way, { from }, OFF)
@@ -7704,9 +7767,11 @@ do
 			if not told and f.taxi.s >= f.taxi.len - 1 then
 				told = true
 				t0 = os.clock()
-				tell(p, "Такси у тебя. Подойди и садись")
+				local here = ground(p)
+				local d = here and (here - f.state.pos).Magnitude or 0
+				tell(p, d > 45 and "Такси ждёт на дороге, видно надпись «ТАКСИ»" or "Такси у тебя. Подойди и садись")
 			end
-			if os.clock() - t0 > 60 then return gone("Такси не дождалось и уехало") end
+			if os.clock() - t0 > 90 then return gone("Такси не дождалось и уехало") end
 			task.wait(0.2)
 		end
 		if not alive() then return nil end
@@ -7721,6 +7786,9 @@ do
 		if not alive() then return nil end
 		if not full or not drive(f, full) then return gone("Такси не нашло дорогу. Деньги не взяли") end
 		m.Value -= dest.price
+		for _, q in ipairs(f.plane:GetDescendants()) do
+			if q.Name == "TaxiMark" then q.Enabled = false end -- едем: надпись больше не нужна
+		end
 		task.wait(1.2) -- второй успеет сесть
 		f.taxi.hold = false
 		local empty = 0

@@ -1631,6 +1631,33 @@ local function buildCity(root)
 	P(streets, "Street", Vector3.new(24, SH, 280), CFrame.new(-2300, SY, 1990), C_ASPH, Mat.Asphalt)
 	shoulderNS(-2300, 24, 280, 1990, SY)
 	Terrain:FillBlock(CFrame.new(-2055, 6, 2855), Vector3.new(240, 10, 56), Enum.Material.Air)
+	-- второй въезд с трассы: прямо на улицу с коттеджами и баром
+	do
+		local x, z0, z1, top = -2150, 1911, 2130, SY + SH / 2
+		for _, pass in ipairs({ 1, 2 }) do -- сейчас и ещё раз, когда горы уже построены
+			local mid, len = (z0 + z1) / 2, z1 - z0
+			local air = { CFrame.new(x, 21, mid), Vector3.new(24 + SL * 2 + 10, 40, len + 6) }
+			if pass == 1 then
+				Terrain:FillBlock(CFrame.new(x, -5.5, mid), Vector3.new(110, 13, len), Mat.Grass) -- насыпь под дорогой
+				Terrain:FillBlock(air[1], air[2], Mat.Air)
+			else
+				table.insert(tunnelCarve, air)
+			end
+		end
+		local zs0 = 1940 -- до этого места пологий подъём от трассы
+		P(streets, "EntryRoad", Vector3.new(24, SH, z1 - zs0), CFrame.new(x, SY, (zs0 + z1) / 2), C_ASPH, Mat.Asphalt)
+		shoulderNS(x, 24, z1 - zs0, (zs0 + z1) / 2, SY)
+		local a, b = Vector3.new(x, 1.2, z0 - 1), Vector3.new(x, top, zs0)
+		P(streets, "EntryRoad", Vector3.new(24, 1.2, (b - a).Magnitude), CFrame.lookAt((a + b) / 2, b) * CFrame.new(0, -0.6, 0), C_ASPH, Mat.Asphalt)
+		for _, s in ipairs({ -1, 1 }) do
+			deco(streets, "StreetEdge", Vector3.new(0.45, 0.06, z1 - zs0), CFrame.new(x + s * 10.6, top + 0.04, (zs0 + z1) / 2), C_LINE)
+			lamp(streets, Vector3.new(x + s * 17, 0.6, s > 0 and 2000 or 2070), Vector3.new(-s, 0, 0), 16)
+		end
+		for z = zs0 + 10, z1 - 10, 30 do deco(streets, "StreetDash", Vector3.new(0.5, 0.06, 12), CFrame.new(x, top + 0.04, z), C_LINE) end
+		-- невидимая ось для графа дорог (TrafficServer): от трассы до улицы
+		local axis = P(streets, "Street", Vector3.new(2, 0.2, z1 - 1900), CFrame.new(x, top, (1900 + z1) / 2), C_ASPH)
+		axis.Transparency, axis.CanCollide, axis.CanQuery, axis.CanTouch = 1, false, false, false
+	end
 	local rampA, rampB = Vector3.new(-2130, SY + SH / 2, 2855), Vector3.new(-1980, 4.0, 2855)
 	local ramp = (rampA + rampB) / 2
 	local rcf = CFrame.lookAt(ramp, rampB)

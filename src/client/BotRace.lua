@@ -1049,12 +1049,18 @@ task.spawn(function()
 	if not ev then return end
 	local CAS = game:GetService("ContextActionService")
 	local open, list, pick, busy = false, {}, 1, false
-	local call = box("TextButton", UDim2.fromOffset(150, 36), UDim2.new(0, 14, 0, 104))
+	local call = box("TextButton", UDim2.fromOffset(130, 42), UDim2.new(0, 190, 0, 58)) -- справа от денег: под ними таблички задания
 	call.Font, call.TextSize, call.TextColor3 = Enum.Font.GothamBlack, 15, Color3.fromRGB(20, 20, 20)
 	call.BackgroundColor3, call.BackgroundTransparency = Color3.fromRGB(255, 205, 40), 0.05
 	local ROWS2 = 12
-	local phone = box("Frame", UDim2.fromOffset(330, 84), UDim2.new(0, 14, 0, 148))
-	phone.BackgroundTransparency, phone.Visible = 0.05, false
+	-- список поверх всего и посередине экрана, чтобы не ложился на другие таблички
+	local over = Instance.new("ScreenGui")
+	over.Name, over.ResetOnSpawn, over.IgnoreGuiInset, over.DisplayOrder = "TaxiPhone", false, true, 200
+	over.Parent = player:WaitForChild("PlayerGui")
+	local phone = box("Frame", UDim2.fromOffset(360, 84), UDim2.fromScale(0.5, 0.5))
+	phone.AnchorPoint = Vector2.new(0.5, 0.5)
+	phone.BackgroundTransparency, phone.Visible = 0, false
+	phone.Parent = over
 	local title = Instance.new("TextLabel")
 	title.Size, title.Position, title.BackgroundTransparency = UDim2.new(1, -20, 0, 34), UDim2.fromOffset(10, 4), 1
 	title.Font, title.TextSize, title.TextColor3 = Enum.Font.GothamBlack, 18, YELLOW
@@ -1078,7 +1084,7 @@ task.spawn(function()
 				r.TextColor3 = i == pick and Color3.fromRGB(20, 20, 20) or TEXT
 			end
 		end
-		phone.Size = UDim2.fromOffset(330, 46 + math.min(#list, ROWS2) * 34)
+		phone.Size = UDim2.fromOffset(360, 46 + math.min(#list, ROWS2) * 34)
 	end
 	local function choose(i)
 		local d = list[i or pick]
@@ -1089,7 +1095,7 @@ task.spawn(function()
 	for i = 1, ROWS2 do
 		local r = Instance.new("TextButton")
 		r.Size, r.Position = UDim2.new(1, -16, 0, 30), UDim2.fromOffset(8, 40 + (i - 1) * 34)
-		r.BackgroundTransparency, r.BorderSizePixel, r.AutoButtonColor = 0.1, 0, true
+		r.BackgroundTransparency, r.BorderSizePixel, r.AutoButtonColor, r.Selectable = 0, 0, true, false
 		r.Font, r.TextSize, r.TextXAlignment = Enum.Font.GothamBold, 16, Enum.TextXAlignment.Left
 		r.TextTruncate = Enum.TextTruncate.AtEnd
 		Instance.new("UICorner").Parent = r
@@ -1107,6 +1113,7 @@ task.spawn(function()
 		local c = player.Character
 		local h = c and c:FindFirstChildOfClass("Humanoid")
 		return h ~= nil and h.Health > 0 and not h.SeatPart and player:GetAttribute("FCInLobby") ~= true
+			and player:GetAttribute("FCHangarOpen") ~= true
 			and player:GetAttribute("FCShift") == nil
 	end
 	local function flip()
