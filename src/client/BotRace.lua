@@ -1148,3 +1148,391 @@ task.spawn(function()
 		call.Text = (pad and "◀ " or (touch and "" or "T · ")) .. "ТАКСИ"
 	end
 end)
+
+---------------------------------------------------------------- КАРТА: мини-карта в углу и большая на весь экран
+-- Точки сервер кладёт в атрибуты: Net.PtDealer / PtPolice, у игрока FCHomes («x,z;x,z»), FCPos, FCCarAt.
+task.spawn(function()
+	local CAS = game:GetService("ContextActionService")
+	local WX0, WX1, WZ0, WZ1 = -3700, 5500, -3900, 4300
+	local WW, WH = WX1 - WX0, WZ1 - WZ0
+	local function rgb(...) return Color3.fromRGB(...) end
+	local LAND, SEA, SAND, ROAD = rgb(92, 134, 70), rgb(46, 110, 158), rgb(214, 196, 132), rgb(52, 55, 62)
+	local GRID = { -- улицы города: те же числа, что в MapFeatures.buildCity
+		x = { -3350, -3200, -3050, -2900, -2750, -2600, -2450, -2300, -2150 }, z = {} }
+	for i = 0, 10 do GRID.z[i + 1] = 2150 + 141 * i end
+	local ROADS = "420,-1900,420,2600;-700,-1900,-700,1900;-2600,1900,420,1900;-1900,-1200,420,-1200;420,2600,1900,2600;420,1700,1900,1700;1900,1700,1900,2600;420,450,2250,450;420,-1500,2250,-1500;2250,-1500,2250,450;-700,900,-1300,900;-1300,900,-1300,1900;-700,-600,-1900,-600;-1900,-1200,-1900,-600;-450,-1200,-450,-2700;-700,-1900,420,-1900;-2300,1900,-2300,2130;-2150,1900,-2150,2130;-2130,2855,-1980,2855"
+	local RIVER = { { -1330, -1960 }, { -1180, -2280 }, { -850, -2540 }, { -450, -2560 }, { -50, -2700 }, { 600, -2880 }, { 1250, -3120 }, { 1900, -3320 }, { 2500, -3420 }, { 3150, -3470 } }
+	local CURVE = { { -1300, -600 }, { -1272, -418 }, { -1530, -262 }, { -1655, -23 }, { -1638, 217 }, { -1515, 386 }, { -1347, 452 }, { -1198, 429 }, { -1040, 410 }, { -940, 380 }, { -840, 330 }, { -760, 300 }, { -700, 300 } }
+
+	-- полотно: всё в долях размера, поэтому масштаб меняется одним размером полотна
+	local function canvas(parent)
+		local c = Instance.new("Frame")
+		c.BackgroundColor3, c.BorderSizePixel = SEA, 0
+		c.Parent = parent
+		local function rect(x0, x1, z0, z1, color, z, round, minPx)
+			local f = Instance.new("Frame")
+			f.AnchorPoint = Vector2.new(0.5, 0.5)
+			f.Position = UDim2.fromScale(((x0 + x1) / 2 - WX0) / WW, ((z0 + z1) / 2 - WZ0) / WH)
+			f.Size = UDim2.fromScale((x1 - x0) / WW, (z1 - z0) / WH)
+			f.BackgroundColor3, f.BorderSizePixel, f.ZIndex = color, 0, z
+			if minPx then
+				local k = Instance.new("UISizeConstraint")
+				k.MinSize = Vector2.new(minPx, minPx)
+				k.Parent = f
+			end
+			if round then
+				local k = Instance.new("UICorner")
+				k.CornerRadius = round == true and UDim.new(1, 0) or UDim.new(0, round)
+				k.Parent = f
+			end
+			f.Parent = c
+			return f
+		end
+		local function trail(pts, w, color, z)
+			for i = 1, #pts - 1 do
+				local a, b = pts[i], pts[i + 1]
+				local n = math.ceil(math.sqrt((a[1] - b[1]) ^ 2 + (a[2] - b[2]) ^ 2) / (w * 0.6))
+				for k = 0, n - 1 do
+					local x, y = a[1] + (b[1] - a[1]) * k / n, a[2] + (b[2] - a[2]) * k / n
+					rect(x - w / 2, x + w / 2, y - w / 2, y + w / 2, color, z, true, 2)
+				end
+			end
+		end
+		rect(WX0, 3080, WZ0, WZ1, SAND, 1)
+		rect(WX0, 3000, WZ0, WZ1, LAND, 2)
+		rect(4460, 5340, -1020, 1020, SAND, 2, 14)
+		rect(4500, 5300, -980, 980, rgb(126, 168, 78), 3, 12)
+		for _, l in ipairs({ { -3700, -2500, 180 }, { 1900, -4300, 170 }, { -200, 4000, 140 } }) do rect(l[1] - l[3], l[1] + l[3], l[2] - l[3], l[2] + l[3], SEA, 3, true) end
+		trail(RIVER, 60, SEA, 3)
+		trail(CURVE, 40, ROAD, 4)
+		rect(-3372, -2128, 2128, 3582, rgb(150, 154, 150), 4)
+		for _, x in ipairs(GRID.x) do rect(x - 12, x + 12, 2130, 3580, ROAD, 5, nil, 1) end
+		for _, z in ipairs(GRID.z) do rect(-3370, -2130, z - 12, z + 12, ROAD, 5, nil, 1) end
+		for a, b, x, z in string.gmatch(ROADS, "(-?%d+),(-?%d+),(-?%d+),(-?%d+)") do
+			a, b, x, z = tonumber(a), tonumber(b), tonumber(x), tonumber(z)
+			rect(math.min(a, x) - 12, math.max(a, x) + 12, math.min(b, z) - 12, math.max(b, z) + 12, ROAD, 5, nil, 2)
+		end
+		rect(-2650, -2150, -2540, -1860, rgb(96, 100, 70), 4, 4) -- база
+		rect(-570, -270, 170, 430, rgb(128, 134, 142), 4)
+		local strip = rgb(34, 36, 42)
+		rect(-60, 60, -1200, 1200, strip, 6)
+		rect(-1960, -1840, 2100, 4000, strip, 6)
+		rect(4850, 4950, -700, 700, strip, 6)
+		rect(-2256, -2181, 2743, 2817, rgb(244, 188, 4), 6) -- Бруно Бар
+		rect(-331, -247, -3, 85, rgb(214, 52, 44), 6) -- Макдоналдс
+		return c
+	end
+	local function marker(parent, icon, color, size)
+		local m = Instance.new("TextLabel")
+		m.AnchorPoint, m.Size = Vector2.new(0.5, 0.5), UDim2.fromOffset(size, size)
+		m.BackgroundColor3, m.BorderSizePixel, m.ZIndex = color, 0, 20
+		m.Font, m.TextScaled, m.Text, m.TextColor3 = Enum.Font.GothamBlack, true, icon, Color3.new(1, 1, 1)
+		local r = Instance.new("UICorner")
+		r.CornerRadius = UDim.new(1, 0)
+		r.Parent = m
+		local s = Instance.new("UIStroke")
+		s.Color, s.Thickness, s.ApplyStrokeMode = Color3.new(1, 1, 1), 1.5, Enum.ApplyStrokeMode.Border
+		s.Parent = m
+		local p = Instance.new("UIPadding")
+		p.PaddingTop, p.PaddingBottom = UDim.new(0.14, 0), UDim.new(0.14, 0)
+		p.Parent = m
+		m.Parent = parent
+		return m
+	end
+	local function arrowOn(parent, size)
+		local a = Instance.new("TextLabel")
+		a.AnchorPoint, a.Size, a.BackgroundTransparency, a.ZIndex = Vector2.new(0.5, 0.5), UDim2.fromOffset(size, size), 1, 30
+		a.Font, a.TextScaled, a.Text, a.TextColor3, a.TextStrokeTransparency = Enum.Font.GothamBlack, true, "▲", rgb(80, 230, 255), 0
+		a.Parent = parent
+		return a
+	end
+
+	---------------- точки
+	local function points()
+		local list = {}
+		local function add(id, name, icon, color, x, z) table.insert(list, { id = id, name = name, icon = icon, color = color, x = x, z = z }) end
+		local i = 0
+		for x, z in string.gmatch(player:GetAttribute("FCHomes") or "", "(-?[%d%.]+),(-?[%d%.]+)") do
+			i += 1
+			add("home" .. i, i == 1 and "Мой дом" or "Мой дом №" .. i, "🏠", rgb(40, 150, 80), tonumber(x), tonumber(z))
+		end
+		local car = player:GetAttribute("FCCarAt")
+		if car then add("car", "Моя машина", "🚗", rgb(40, 120, 200), car.X, car.Z) end
+		for _, p in ipairs(Players:GetPlayers()) do
+			local at = p ~= player and p:GetAttribute("FCPos")
+			if at then add("p" .. p.UserId, p.DisplayName, "🙂", rgb(190, 70, 160), at.X, at.Z) end
+		end
+		add("bar", "Бруно Бар", "B", rgb(206, 150, 0), -2219, 2780)
+		add("hall", "Мэрия", "🏛", rgb(38, 84, 150), -2515, 2780)
+		add("mc", "Макдоналдс", "🍔", rgb(200, 50, 40), -289, 41)
+		add("air", "Аэродром", "✈", rgb(70, 80, 95), -420, 300)
+		add("city", "Городской аэропорт", "✈", rgb(70, 80, 95), -1800, 2800)
+		local d, c = Net:GetAttribute("PtDealer"), Net:GetAttribute("PtPolice")
+		if d then add("deal", "Барыга", "$", rgb(150, 110, 20), d.X, d.Z) end
+		if c then add("cops", "Полиция", "🚓", rgb(30, 80, 180), c.X, c.Z) end
+		add("base", "Военная база", "★", rgb(150, 50, 40), -2400, -2200)
+		add("isle", "Остров-убежище", "🏝", rgb(30, 130, 130), 4900, 0)
+		return list
+	end
+	local function me()
+		local c = player.Character
+		local r = c and c:FindFirstChild("HumanoidRootPart")
+		if not r then return nil end
+		local h = c:FindFirstChildOfClass("Humanoid")
+		local seat = h and h.SeatPart
+		local veh = seat and workspace:FindFirstChild("Flights") and seat:FindFirstAncestorWhichIsA("Model")
+		while veh and veh.Parent ~= workspace.Flights and veh.Parent do veh = veh.Parent end
+		if veh and veh.Parent ~= workspace.Flights then veh = nil end
+		return r, seat, veh
+	end
+	local function far(x, z, at) -- как в полёте: километры игры
+		return ("%.1f км"):format(math.sqrt((x - at.X) ^ 2 + (z - at.Z) ^ 2) * 0.28 / 1000 * 3)
+	end
+
+	---------------- мини-карта
+	local K = 0.15 -- пикселей на студ
+	local mini = box("Frame", UDim2.fromOffset(230, 190), UDim2.new(1, -22, 1, -26))
+	mini.AnchorPoint, mini.ClipsDescendants, mini.BackgroundColor3, mini.BackgroundTransparency = Vector2.new(1, 1), true, SEA, 0
+	mini.Visible = false
+	local mc = canvas(mini)
+	mc.Size = UDim2.fromOffset(WW * K, WH * K)
+	local mArrow = arrowOn(mini, 24)
+	mArrow.Position = UDim2.fromScale(0.5, 0.5)
+	local mMarks = {}
+	local goal = nil -- выбранная точка: { id, name, x, z }
+	local hintL = Instance.new("TextLabel")
+	hintL.Size, hintL.Position, hintL.ZIndex = UDim2.new(1, 0, 0, 20), UDim2.new(0, 0, 1, -20), 31
+	hintL.BackgroundColor3, hintL.BackgroundTransparency, hintL.BorderSizePixel = BG, 0.25, 0
+	hintL.Font, hintL.TextSize, hintL.TextColor3 = Enum.Font.GothamBold, 13, TEXT
+	hintL.Parent = mini
+
+	---------------- большая карта
+	local over = Instance.new("ScreenGui")
+	over.Name, over.ResetOnSpawn, over.IgnoreGuiInset, over.DisplayOrder, over.Enabled = "BigMap", false, true, 190, false
+	over.Parent = player:WaitForChild("PlayerGui")
+	local dim = Instance.new("TextButton")
+	dim.Size, dim.BackgroundColor3, dim.BackgroundTransparency, dim.Text, dim.AutoButtonColor, dim.Selectable = UDim2.fromScale(1, 1), rgb(6, 10, 18), 0.15, "", false, false
+	dim.Parent = over
+	local view = Instance.new("Frame")
+	view.AnchorPoint, view.Position, view.Size = Vector2.new(0, 0.5), UDim2.fromScale(0.04, 0.5), UDim2.fromScale(0.66, 0.86)
+	view.BackgroundColor3, view.BorderSizePixel, view.ClipsDescendants = SEA, 0, true
+	view.Parent = over
+	local bc = canvas(view)
+	local bArrow = arrowOn(bc, 30)
+	local nameL = Instance.new("TextLabel")
+	nameL.AnchorPoint, nameL.Size, nameL.ZIndex = Vector2.new(0.5, 1), UDim2.fromOffset(220, 26), 40
+	nameL.BackgroundColor3, nameL.BackgroundTransparency, nameL.BorderSizePixel = BG, 0.1, 0
+	nameL.Font, nameL.TextSize, nameL.TextColor3 = Enum.Font.GothamBlack, 16, YELLOW
+	Instance.new("UICorner").Parent = nameL
+	nameL.Parent = bc
+	local side = Instance.new("Frame")
+	side.AnchorPoint, side.Position, side.Size = Vector2.new(0, 0.5), UDim2.fromScale(0.715, 0.5), UDim2.fromScale(0.245, 0.86)
+	side.BackgroundColor3, side.BorderSizePixel = BG, 0
+	side.Parent = over
+	Instance.new("UICorner").Parent = side
+	local head = Instance.new("TextLabel")
+	head.Size, head.BackgroundTransparency, head.Text = UDim2.new(1, 0, 0, 44), 1, "КАРТА"
+	head.Font, head.TextSize, head.TextColor3 = Enum.Font.GothamBlack, 24, YELLOW
+	head.Parent = side
+	local help = Instance.new("TextLabel")
+	help.AnchorPoint, help.Position, help.Size = Vector2.new(0, 1), UDim2.new(0, 10, 1, -6), UDim2.new(1, -20, 0, 84)
+	help.BackgroundTransparency, help.TextWrapped, help.Font, help.TextSize, help.TextColor3 = 1, true, Enum.Font.GothamBold, 14, TEXT
+	help.Parent = side
+	local ROWS3 = 16
+	local rows3, list, pick, zoom, open = {}, {}, 1, false, false
+	local bMarks = {}
+
+	local function setGoal(d)
+		if not d or (goal and goal.id == d.id) then goal = nil else goal = { id = d.id, name = d.name, x = d.x, z = d.z } end
+	end
+	local function layout()
+		local v = view.AbsoluteSize
+		local k = math.min(v.X / WW, v.Y / WH) * (zoom and 3.2 or 1)
+		bc.Size = UDim2.fromOffset(WW * k, WH * k)
+		local d = list[pick]
+		local ox, oy = (v.X - WW * k) / 2, (v.Y - WH * k) / 2
+		if zoom and d then
+			ox = math.clamp(v.X / 2 - (d.x - WX0) * k, v.X - WW * k, 0)
+			oy = math.clamp(v.Y / 2 - (d.z - WZ0) * k, v.Y - WH * k, 0)
+		end
+		bc.Position = UDim2.fromOffset(ox, oy)
+	end
+	local function paint()
+		local r, seat = me()
+		local pad = string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad"
+		for _, m in ipairs(bMarks) do m:Destroy() end
+		bMarks = {}
+		for i = 1, ROWS3 do
+			local q, d = rows3[i], list[i]
+			q.Visible = d ~= nil
+			if d then
+				local on = i == pick
+				q.Text = "  " .. d.icon .. "  " .. d.name .. (r and ("   " .. far(d.x, d.z, r.Position)) or "") .. (goal and goal.id == d.id and "  ◎" or "")
+				q.BackgroundColor3, q.TextColor3 = on and YELLOW or BG, on and rgb(20, 20, 20) or TEXT
+				local m = marker(bc, d.icon, d.color, on and 40 or 26)
+				m.Position = UDim2.fromScale((d.x - WX0) / WW, (d.z - WZ0) / WH)
+				m.ZIndex = on and 25 or 20
+				table.insert(bMarks, m)
+				if on then
+					nameL.Text = d.name
+					nameL.Position = UDim2.new((d.x - WX0) / WW, 0, (d.z - WZ0) / WH, -24)
+				end
+			end
+		end
+		help.Text = pad and ("▲▼ выбрать · A метка · Y крупнее" .. (seat and "" or " · X такси сюда") .. " · B закрыть")
+			or (touch and "Нажми на место, чтобы поставить метку. Нажми на карту, чтобы закрыть" or ("↑↓ выбрать · Enter метка · Z крупнее" .. (seat and "" or " · T такси сюда") .. " · Tab закрыть"))
+		layout()
+	end
+	local ACTS = { "MapUp", "MapDown", "MapOk", "MapZoom", "MapTaxi", "MapNo" }
+	local function close()
+		if not open then return end
+		open = false
+		over.Enabled = false
+		for _, n in ipairs(ACTS) do CAS:UnbindAction(n) end
+	end
+	local function act(name, fn, ...)
+		CAS:BindActionAtPriority(name, function(_, state)
+			if state == Enum.UserInputState.Begin then fn() end
+			return Enum.ContextActionResult.Sink
+		end, false, 9400, ...)
+	end
+	local function usable()
+		local r, seat, veh = me()
+		if not r or player:GetAttribute("FCInLobby") == true or player:GetAttribute("FCHangarOpen") == true or player:GetAttribute("FCShift") ~= nil then return false end
+		return true, seat, veh
+	end
+	local function show()
+		if open or not usable() then return end
+		list = points()
+		while #list > ROWS3 do table.remove(list) end
+		pick = math.clamp(pick, 1, #list)
+		open = true
+		over.Enabled = true
+		paint()
+		act("MapUp", function() pick = (pick - 2) % #list + 1 paint() end, Enum.KeyCode.DPadUp, Enum.KeyCode.Up)
+		act("MapDown", function() pick = pick % #list + 1 paint() end, Enum.KeyCode.DPadDown, Enum.KeyCode.Down)
+		act("MapOk", function() setGoal(list[pick]) paint() end, Enum.KeyCode.ButtonA, Enum.KeyCode.Return)
+		act("MapZoom", function() zoom = not zoom paint() end, Enum.KeyCode.ButtonY, Enum.KeyCode.Z)
+		act("MapTaxi", function()
+			local d = list[pick]
+			local _, seat = me()
+			local ev = Net:FindFirstChild("Taxi")
+			if d and ev and not seat and d.id ~= "isle" and d.id ~= "car" then
+				ev:FireServer("go", d.id)
+				close()
+			end
+		end, Enum.KeyCode.ButtonX, Enum.KeyCode.T)
+		act("MapNo", close, Enum.KeyCode.ButtonB, Enum.KeyCode.Tab)
+	end
+	for i = 1, ROWS3 do
+		local q = Instance.new("TextButton")
+		q.Size, q.Position = UDim2.new(1, -16, 0.047, 0), UDim2.new(0, 8, 0.075 + (i - 1) * 0.05, 0)
+		q.BorderSizePixel, q.Selectable, q.Font, q.TextScaled = 0, false, Enum.Font.GothamBold, true
+		q.TextXAlignment = Enum.TextXAlignment.Left
+		local lim = Instance.new("UITextSizeConstraint")
+		lim.MaxTextSize = 17
+		lim.Parent = q
+		Instance.new("UICorner").Parent = q
+		q.Parent = side
+		q.Activated:Connect(function()
+			pick = i
+			setGoal(list[i])
+			paint()
+		end)
+		rows3[i] = q
+	end
+	dim.Activated:Connect(close)
+
+	local btn = box("TextButton", UDim2.fromOffset(130, 42), UDim2.new(0, 328, 0, 58))
+	btn.Font, btn.TextSize, btn.TextColor3 = Enum.Font.GothamBlack, 15, TEXT
+	btn.Selectable = false
+	btn.Activated:Connect(show)
+	CAS:BindActionAtPriority("MapOpen", function(_, state, input)
+		local ok, _, veh = usable()
+		-- в вооружённой технике крестовина вверх занята оружием
+		if not ok or (veh and input.KeyCode == Enum.KeyCode.DPadUp and (veh:GetAttribute("FCArmed") == true or veh:GetAttribute("FCTank") == true)) then
+			return Enum.ContextActionResult.Pass
+		end
+		if state == Enum.UserInputState.Begin then show() end
+		return Enum.ContextActionResult.Sink
+	end, false, 5400, Enum.KeyCode.DPadUp, Enum.KeyCode.Tab)
+
+	---------------- метка в мире: видна сквозь всё, с расстоянием
+	local post = Instance.new("Part")
+	post.Name, post.Size, post.Transparency = "MapGoal", Vector3.new(1, 1, 1), 1
+	post.Anchored, post.CanCollide, post.CanQuery, post.CanTouch = true, false, false, false
+	local bb = Instance.new("BillboardGui")
+	bb.Size, bb.AlwaysOnTop, bb.LightInfluence = UDim2.fromOffset(200, 54), true, 0
+	bb.Parent = post
+	local gl = Instance.new("TextLabel")
+	gl.Size, gl.BackgroundTransparency = UDim2.fromScale(1, 1), 1
+	gl.Font, gl.TextSize, gl.TextColor3, gl.TextStrokeTransparency = Enum.Font.GothamBlack, 18, YELLOW, 0.1
+	gl.Parent = bb
+
+	local slowAt, pts = 0, {}
+	while true do
+		task.wait(0.05)
+		local ok, seat, veh = usable()
+		local r = ok and me()
+		if open and not ok then close() end
+		local flying = veh ~= nil and veh:GetAttribute("FCCar") ~= true -- в полёте своя карта
+		mini.Visible = ok and not flying and not open and not touch
+		btn.Visible = ok and not seat and not open
+		if r then
+			local at = r.Position
+			if os.clock() > slowAt then
+				slowAt = os.clock() + 1
+				pts = points()
+				local pad = string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad"
+				btn.Text = (pad and "▲ " or (touch and "" or "Tab · ")) .. "КАРТА"
+				for _, m in ipairs(mMarks) do m[1]:Destroy() end
+				mMarks = {}
+				for _, d in ipairs(pts) do
+					local keep = goal and goal.id == d.id or string.sub(d.id, 1, 4) == "home" -- дом и метка видны у края, даже если далеко
+					if d.id == (goal and goal.id) then goal.x, goal.z = d.x, d.z end
+					table.insert(mMarks, { marker(mini, d.icon, d.color, (goal and goal.id == d.id) and 28 or 20), d, keep })
+				end
+				hintL.Text = goal and (goal.name .. "  " .. far(goal.x, goal.z, at)) or (pad and "▲ большая карта" or "Tab — большая карта")
+				if open then
+					local id = list[pick] and list[pick].id
+					list = points()
+					while #list > ROWS3 do table.remove(list) end
+					pick = math.clamp(pick, 1, #list)
+					for i, d in ipairs(list) do if d.id == id then pick = i end end
+					paint()
+				end
+			end
+			local look = (veh and veh:GetPivot() or r.CFrame).LookVector
+			local yaw = math.deg(math.atan2(look.X, -look.Z))
+			if mini.Visible then
+				mc.Position = UDim2.fromOffset(115 - (at.X - WX0) * K, 95 - (at.Z - WZ0) * K)
+				mArrow.Rotation = yaw
+				for _, m in ipairs(mMarks) do
+					local x, y = (m[2].x - at.X) * K, (m[2].z - at.Z) * K
+					local out = math.max(math.abs(x) / 100, (y > 0 and y / 60 or -y / 80))
+					m[1].Visible = out <= 1 or m[3]
+					if out > 1 then x, y = x / out, y / out end
+					m[1].Position = UDim2.fromOffset(115 + x, 95 + y)
+				end
+			end
+			if open then
+				bArrow.Rotation = yaw
+				bArrow.Position = UDim2.fromScale(math.clamp((at.X - WX0) / WW, 0, 1), math.clamp((at.Z - WZ0) / WH, 0, 1))
+			end
+			if goal then
+				if math.sqrt((goal.x - at.X) ^ 2 + (goal.z - at.Z) ^ 2) < 55 then goal = nil end
+			end
+			if goal then
+				local dir = Vector3.new(goal.x - at.X, 0, goal.z - at.Z)
+				local d = math.min(dir.Magnitude, 900) -- далёкую точку рисуем ближе, иначе её съедает туман и край видимости
+				post.Position = at + dir.Unit * d + Vector3.new(0, 14 + d * 0.03, 0)
+				gl.Text = goal.name .. "\n▼ " .. far(goal.x, goal.z, at)
+				if not post.Parent then post.Parent = workspace end
+			elseif post.Parent then
+				post.Parent = nil
+			end
+		elseif post.Parent then
+			post.Parent = nil
+		end
+	end
+end)

@@ -7820,6 +7820,34 @@ do
 		return gone(nil)
 	end
 
+	-- точки для карты (рисует BotRace)
+	task.spawn(function()
+		local function put(o, name, v)
+			local old = o:GetAttribute(name)
+			if v == nil then
+				if old ~= nil then o:SetAttribute(name, nil) end
+			elseif typeof(v) ~= "Vector3" then
+				if old ~= v then o:SetAttribute(name, v) end
+			elseif not old or (old - v).Magnitude > 8 then
+				o:SetAttribute(name, v)
+			end
+		end
+		while true do
+			task.wait(1)
+			put(Net, "PtDealer", CAR.dealerAt)
+			local ps = workspace:FindFirstChild("PoliceStation")
+			local sp = ps and ps:FindFirstChild("StationPad", true)
+			put(Net, "PtPolice", sp and sp.Position)
+			for _, p in ipairs(Players:GetPlayers()) do
+				put(p, "FCPos", p:GetAttribute("FCInLobby") ~= true and ground(p) or nil)
+				local homes = {}
+				for _, c in ipairs(CAR.homes and CAR.homes(p) or {}) do table.insert(homes, ("%.0f,%.0f"):format(c.street.X - 60, c.street.Z + 19)) end
+				put(p, "FCHomes", #homes > 0 and table.concat(homes, ";") or nil)
+				local f = flights[p]
+				put(p, "FCCarAt", f and not f.noSit and not f.state.crashed and not getPilot(f) and f.state.pos or nil)
+			end
+		end
+	end)
 	ev.OnServerEvent:Connect(function(p, what, id)
 		if what == "menu" then
 			local list = {}

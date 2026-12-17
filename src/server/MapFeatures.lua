@@ -1839,6 +1839,11 @@ function MF.build(NT, roadsStr)
 	task.spawn(function()
 		NT.waitDone()
 		for _, c in ipairs(tunnelCarve) do Terrain:FillBlock(c[1], c[2], Mat.Air) end
+		-- полоса и перрон городского аэропорта: под плитами лежал газон, травинки росли прямо сквозь асфальт
+		for _, r in ipairs({ { -1900, 3050, 120 + 40, 1900 }, { -1800, 2800, 76, 896 }, { -1710, 2800, 36, 182 } }) do
+			Terrain:FillBlock(CFrame.new(r[1], 22, r[2]), Vector3.new(r[3], 44, r[4]), Mat.Air)
+			Terrain:FillBlock(CFrame.new(r[1], -5, r[2]), Vector3.new(r[3], 10, r[4]), Mat.Asphalt) -- на асфальте трава не растёт
+		end
 		print(("MapFeatures: тоннели прорублены (%d участков), всё за %.1f с"):format(#tunnelCarve, os.clock() - t0))
 	end)
 end
