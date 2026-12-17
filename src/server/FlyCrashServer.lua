@@ -4024,6 +4024,8 @@ spawnFlight = function(owner, planeName, livery, at)
 		plane:SetAttribute("FCCar", false)
 		f.isCar = false
 	end
+	-- модель приходит к игроку целиком, а не по деталям: иначе копия на экране выходила без колёс
+	pcall(function() plane.ModelStreamingMode = Enum.ModelStreamingMode.Atomic end)
 	plane.Parent = flightsFolder
 	flights[owner] = f
 

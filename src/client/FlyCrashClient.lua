@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v166"
+	vl.Text = "v167"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -2967,7 +2967,9 @@ local function hideServerPlane(pl, cache)
 	cache.hideAt = os.clock() + 0.4
 	cache.hidden = cache.hidden or {}
 	cache.hiddenGui = cache.hiddenGui or {}
+	local n = 0
 	for _, d in ipairs(pl:GetDescendants()) do
+		if d:IsA("BasePart") then n += 1 end
 		if (d:IsA("BasePart") or d:IsA("Decal") or d:IsA("Texture")) and d.LocalTransparencyModifier < 1 then
 			d.LocalTransparencyModifier = 1
 			table.insert(cache.hidden, d)
@@ -2975,6 +2977,12 @@ local function hideServerPlane(pl, cache)
 			d.Enabled = false
 			table.insert(cache.hiddenGui, d)
 		end
+	end
+	-- модель доходит до игрока по частям: копию могли снять, когда колёса ещё не приехали,
+	-- и машина так и ездила без них. Пришли новые детали — копию делаем заново
+	if cache.visual and cache.srcN and n > cache.srcN and (cache.remade or 0) < 12 then
+		cache.remade = (cache.remade or 0) + 1
+		clearVisual(cache)
 	end
 end
 
@@ -2989,6 +2997,14 @@ local function ensureVisual(pl, cache)
 			return pl:Clone()
 		end)
 		cache.building = false
+		local srcN = 0
+		for _, d in ipairs(ok and clone and clone:GetDescendants() or {}) do
+			if d:IsA("BasePart") then
+				srcN += 1
+				d.LocalTransparencyModifier = 0
+			end
+		end
+		cache.srcN, cache.lostW = srcN, nil
 		if not ok or not clone or not pl.Parent or pl:GetAttribute("State") == "КРУШЕНИЕ" then
 			if clone then clone:Destroy() end
 			return
