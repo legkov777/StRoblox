@@ -2764,9 +2764,17 @@ local function loadPlayer(p)
 	m.Parent = ls
 
 	local saved = nil
+	local noSave = store ~= nil -- сохранение не прочиталось: не затираем его пустым
 	if store then
-		local ok, res = pcall(function() return store:GetAsync("p_" .. p.UserId) end)
-		if ok then saved = res end
+		for try = 1, 4 do
+			local ok, res = pcall(function() return store:GetAsync("p_" .. p.UserId) end)
+			if ok then
+				saved = res
+				noSave = false
+				break
+			end
+			task.wait(try)
+		end
 	end
 	local rescued = Instance.new("IntValue")
 	rescued.Name = "Спасено"
@@ -2788,18 +2796,29 @@ local function loadPlayer(p)
 	if saved and saved.codes then
 		for _, c in ipairs(saved.codes) do used[c] = true end
 	end
-	local cars = {}
-	for _, c in ipairs(saved and saved.cars or {}) do
-		if type(c) == "table" and type(c.n) == "string" and #cars < 3 then table.insert(cars, c) end
+	-- дома: { l = этажей, lot = участок, cars = машины }. В старых сохранениях был один дом
+	local homes = {}
+	local list = saved and saved.homes
+	if type(list) ~= "table" or #list == 0 then
+		list = saved and tonumber(saved.house) and { { l = saved.house, lot = saved.lot, cars = saved.cars } } or {}
 	end
-	pdata[p] = { owned = owned, used = used, house = saved and tonumber(saved.house) or nil, lot = saved and tonumber(saved.lot) or nil, cars = cars }
+	for _, h in ipairs(list) do
+		if type(h) == "table" and #homes < 4 then
+			local cars = {}
+			for _, c in ipairs(type(h.cars) == "table" and h.cars or {}) do
+				if type(c) == "table" and type(c.n) == "string" and #cars < 3 then table.insert(cars, c) end
+			end
+			table.insert(homes, { l = tonumber(h.l) or 2, lot = tonumber(h.lot), cars = cars })
+		end
+	end
+	pdata[p] = { owned = owned, used = used, homes = homes, permits = math.clamp(saved and tonumber(saved.permits) or 0, 0, 2), noSave = noSave }
 	publishOwned(p)
 end
 
 local function savePlayer(p)
 	local d = pdata[p]
 	local m = moneyValue(p)
-	if not store or not d or not m then return end
+	if not store or not d or not m or d.noSave then return end
 	local list = {}
 	for n in pairs(d.owned) do table.insert(list, n) end
 	pcall(function()
@@ -2807,8 +2826,10 @@ local function savePlayer(p)
 		local zk = p.leaderstats:FindFirstChild("Зомби")
 		local codes = {}
 		for c in pairs(d.used or {}) do table.insert(codes, c) end
+		local h1 = d.homes[1] or {} -- первый дом пишем и по-старому: его поймут ещё не обновлённые серверы
 		store:SetAsync("p_" .. p.UserId, { money = m.Value, owned = list, rescued = r and r.Value or 0,
-			zombies = zk and zk.Value or 0, codes = codes, house = d.house, lot = d.lot, cars = d.cars })
+			zombies = zk and zk.Value or 0, codes = codes, homes = d.homes, permits = d.permits,
+			house = h1.l, lot = h1.lot, cars = h1.cars })
 	end)
 	local r = p:FindFirstChild("leaderstats") and p.leaderstats:FindFirstChild("Спасено")
 	if topStore and r and r.Value > 0 then
@@ -7128,7 +7149,7 @@ task.spawn(function()
 	food.Name = "HomeFood"
 	food.Parent = ServerStorage
 	local MF = require(game:GetService("ServerScriptService"):WaitForChild("MapFeatures"))
-	local ok, houses = pcall(MF.cottages)
+	local ok, houses, hall = pcall(MF.cottages)
 	if not ok then
 		warn("FlyCrash: коттеджи не построились: " .. tostring(houses))
 		return
@@ -7136,12 +7157,7 @@ task.spawn(function()
 	local PRICE = { 0, 1000, 1500, 2500, 4000, 6000, 8000, 10000, 13000, 16000 } -- [2] — сам дом, дальше каждый этаж
 	local SLOTS = 3
 	local function say(p, text) HangarEvent:FireClient(p, "toast", text) end
-	local function homeOf(p)
-		for _, c in ipairs(houses) do
-			if c.owner == p then return c end
-		end
-		return nil
-	end
+	local FREE_HOMES, MAX_HOMES = 2, 4 -- два дома свободно, остальные с разрешения мэрии
 	local function paint(c)
 		if not c.owner then
 			c.label("ПРОДАЁТСЯ\n$" .. PRICE[2], "ДОМ ПРОДАЁТСЯ", "Купить за $" .. PRICE[2])
@@ -7182,13 +7198,13 @@ task.spawn(function()
 		pr.Parent = host
 		pr.Triggered:Connect(function(p)
 			if c.owner ~= p then say(p, "Это машина хозяина дома") return end
-			local d = pdata[p]
+			local rec = pdata[p] and c.rec
 			local ch = p.Character
 			local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-			if not d or not hum or hum.Health <= 0 or hum.SeatPart then return end
-			local k = table.find(d.cars, car)
+			if not rec or not hum or hum.Health <= 0 or hum.SeatPart then return end
+			local k = table.find(rec.cars, car)
 			if not k then return end
-			table.remove(d.cars, k)
+			table.remove(rec.cars, k)
 			m:Destroy()
 			spawnFlight(p, car.n, car.l or 1, spot)
 			local f = flights[p]
@@ -7205,7 +7221,7 @@ task.spawn(function()
 		for _, m in ipairs(c.parked or {}) do m:Destroy() end
 		c.parked = {}
 		local d = c.owner and pdata[c.owner]
-		for i, car in ipairs(d and d.cars or {}) do
+		for i, car in ipairs(d and c.rec and c.rec.cars or {}) do
 			local okC, m = pcall(parkedCopy, c, i, car)
 			if okC and m then table.insert(c.parked, m) end
 		end
@@ -7242,9 +7258,13 @@ task.spawn(function()
 		say(p, "Позвонили хозяину: " .. c.owner.DisplayName)
 	end
 	ask.OnServerEvent:Connect(function(owner, id, yes)
-		local c = homeOf(owner)
 		local p = type(id) == "number" and Players:GetPlayerByUserId(id) or nil
-		if not c or not p or not c.asked[p] or os.clock() - c.asked[p] > 30 then return end
+		if not p then return end
+		local c -- в какой из домов хозяина звонили последним
+		for _, q in ipairs(houses) do
+			if q.owner == owner and q.asked[p] and os.clock() - q.asked[p] <= 30 and (not c or q.asked[p] > c.asked[p]) then c = q end
+		end
+		if not c then return end
 		if yes == true then
 			c.asked[p] = nil
 			c.guests[p] = true
@@ -7308,16 +7328,16 @@ task.spawn(function()
 		end
 	end)
 
-	local function settle(c, p, level)
-		c.owner = p
+	local function settle(c, p, rec)
+		c.owner, c.rec = p, rec
+		rec.lot = c.index
 		lockReset(c)
-		if pdata[p] then pdata[p].lot = c.index end
-		c.setLevel(math.clamp(level, 2, MF.HOUSE_MAX))
+		c.setLevel(math.clamp(rec.l, 2, MF.HOUSE_MAX))
 		paint(c)
 		showCars(c)
 	end
 	local function vacate(c)
-		c.owner = nil
+		c.owner, c.rec = nil, nil
 		lockReset(c)
 		c.doorOpen, c.gateOpen = true, true -- непроданный дом можно посмотреть
 		c.setOpen(true, true)
@@ -7338,7 +7358,10 @@ task.spawn(function()
 			local d, m = pdata[p], moneyValue(p)
 			if not d or not m then return end
 			if c.owner and c.owner ~= p then say(p, "Это дом игрока " .. c.owner.DisplayName) return end
-			if not c.owner and homeOf(p) then say(p, "У тебя уже есть дом") return end
+			if not c.owner and #d.homes >= math.min(FREE_HOMES + d.permits, MAX_HOMES) then
+				say(p, #d.homes >= MAX_HOMES and "Больше четырёх домов иметь нельзя" or ("Домов уже %d. На следующий нужно разрешение мэрии"):format(#d.homes))
+				return
+			end
 			local level = c.owner and c.level + 1 or 2
 			local price = PRICE[level]
 			if not price then say(p, "Дом достроен: " .. c.level .. " этажей!") return end
@@ -7346,17 +7369,60 @@ task.spawn(function()
 			if os.clock() - (c.soldAt or -9) < 2 then return end -- двойное нажатие не купит сразу два этажа
 			c.soldAt = os.clock()
 			m.Value -= price
-			d.house = level
 			if c.owner then
+				c.rec.l = level
 				c.setLevel(level)
 				paint(c)
 				say(p, "Готов этаж " .. level .. "! Поднимись на лифте")
 			else
-				settle(c, p, level)
+				local rec = { l = level, cars = {} }
+				table.insert(d.homes, rec)
+				settle(c, p, rec)
 				say(p, "Дом твой! Заезжай в гараж и выходи — машина останется дома")
 			end
 			task.spawn(savePlayer, p)
 		end)
+	end
+
+	---------------- мэрия: третий и четвёртый дом
+	if hall then
+		local FEE = { 5000, 10000 }
+		local sure = {} -- первое нажатие называет цену, второе платит
+		hall.Triggered:Connect(function(p)
+			local d, m = pdata[p], moneyValue(p)
+			if not d or not m then return end
+			local n = #d.homes
+			if n >= MAX_HOMES then say(p, "Мэрия: больше четырёх домов не разрешаем") return end
+			if n < FREE_HOMES then say(p, "Мэрия: два дома можно купить без разрешения") return end
+			if FREE_HOMES + d.permits > n then say(p, "Мэрия: разрешение у тебя есть, выбирай участок") return end
+			if (p:GetAttribute("FCCrime") or 0) > workspace:GetServerTimeNow() then
+				say(p, "Мэрия: тебя ищет полиция. Приходи, когда всё уляжется")
+				return
+			end
+			for _, h in ipairs(d.homes) do
+				if h.l < 4 then say(p, "Мэрия: сначала дострой свои дома хотя бы до 4 этажей") return end
+			end
+			local free = 0
+			for _, c in ipairs(houses) do
+				if not c.owner then free += 1 end
+			end
+			if free < 4 then say(p, "Мэрия: участков мало, оставляем их новым жителям") return end
+			local fee = FEE[d.permits + 1]
+			if not fee then return end
+			if m.Value < fee then say(p, "Мэрия: разрешение стоит $" .. fee .. ", у тебя не хватает") return end
+			if os.clock() - (sure[p] or -99) > 12 then
+				sure[p] = os.clock()
+				say(p, "Мэрия: всё в порядке. Сбор $" .. fee .. ". Нажми ещё раз, чтобы оплатить")
+				return
+			end
+			if os.clock() - sure[p] < 0.6 then return end
+			sure[p] = nil
+			m.Value -= fee
+			d.permits += 1
+			say(p, "Мэрия: разрешение на " .. (FREE_HOMES + d.permits) .. "-й дом выдано!")
+			task.spawn(savePlayer, p)
+		end)
+		Players.PlayerRemoving:Connect(function(p) sure[p] = nil end)
 	end
 
 	while true do
@@ -7366,17 +7432,27 @@ task.spawn(function()
 		end
 		for _, p in ipairs(Players:GetPlayers()) do
 			local d = pdata[p]
-			if d and d.house and not homeOf(p) then -- зашёл в игру: ставим его дом на свободный участок
-				local mine = houses[d.lot or 0] -- прежний участок, если его не заняли
-				if mine and not mine.owner then
-					settle(mine, p, d.house)
-				else
-					for _, c in ipairs(houses) do
-						if not c.owner then settle(c, p, d.house) break end
+			local f, c = flights[p], nil
+			local here = f and f.isCar and f.plane.Parent and f.plane:GetPivot().Position
+			for _, rec in ipairs(d and d.homes or {}) do
+				local mine
+				for _, q in ipairs(houses) do
+					if q.rec == rec then mine = q break end
+				end
+				if not mine then -- зашёл в игру: ставим дом на прежний участок, а если занят — на свободный
+					local q = houses[rec.lot or 0]
+					if not q or q.owner then
+						q = nil
+						for _, o in ipairs(houses) do
+							if not o.owner then q = o break end
+						end
 					end
+					if q then settle(q, p, rec) end
+				elseif here and mine.inGarage(here) then
+					c = mine
 				end
 			end
-			local f, c = flights[p], homeOf(p)
+			local cars = c and c.rec.cars
 			if d and f and c and f.isCar and not f.state.crashed and f.plane.Parent and c.inGarage(f.plane:GetPivot().Position)
 				and os.clock() - (f.homeOut or 0) > 4 then
 				local pilot = getPilot(f)
@@ -7384,9 +7460,9 @@ task.spawn(function()
 					f.homeSeen = true
 					if not f.homeHint then
 						f.homeHint = true
-						say(p, #d.cars < SLOTS and "Ты дома. Выйди — машина останется в гараже" or "Гараж полон: в нём уже 3 машины")
+						say(p, #cars < SLOTS and "Ты дома. Выйди — машина останется в гараже" or "Гараж полон: в нём уже 3 машины")
 					end
-				elseif f.homeSeen and math.abs(f.state.fwd or 0) < 1 and #d.cars < SLOTS then
+				elseif f.homeSeen and math.abs(f.state.fwd or 0) < 1 and #cars < SLOTS then
 					local busy = false
 					for _, s in ipairs(f.seats) do
 						if s.Occupant then busy = true end
@@ -7394,7 +7470,7 @@ task.spawn(function()
 					if not busy then
 						f.homeGone = f.homeGone or os.clock()
 						if os.clock() - f.homeGone > 0.8 then -- игрок уже вышел и стоит рядом
-							table.insert(d.cars, { n = f.name, l = f.livery, s = f.stolen == true or nil })
+							table.insert(cars, { n = f.name, l = f.livery, s = f.stolen == true or nil })
 							destroyFlight(p)
 							showCars(c)
 							say(p, f.name .. " в гараже")

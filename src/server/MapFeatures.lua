@@ -1183,6 +1183,88 @@ local function cottage(index, root)
 	return C
 end
 
+-- мэрия: здесь просят разрешение на третий и четвёртый дом (условия проверяет FlyCrashServer)
+local HALL = { 6, 5 }
+local function cityHall(root)
+	local X0, ZC = lotAt(HALL[1], HALL[2])
+	X0 = X0 - 10
+	local model = folder("CityHall", root)
+	local WHITE, STONE, BLUE, WOOD = rgb(238, 234, 224), rgb(206, 200, 188), rgb(38, 84, 150), rgb(120, 78, 46)
+	local GOLD = rgb(222, 178, 70)
+	local function at(a, h, b) return Vector3.new(X0 - b, LOT_TOP + h, ZC + a) end
+	local function B(name, a0, a1, h0, h1, b0, b1, col, mat, soft)
+		return (soft and deco or P)(model, name, Vector3.new(b1 - b0, h1 - h0, a1 - a0),
+			CFrame.new(at((a0 + a1) / 2, (h0 + h1) / 2, (b0 + b1) / 2)), col, mat)
+	end
+	B("Floor", -35, 35, -3, 0, -9, 48, STONE, Mat.Marble)
+	local function wall(a0, a1, b0, b1)
+		B("Wall", a0, a1, 0, 4, b0, b1, WHITE, Mat.Marble)
+		local g = B("Window", a0, a1, 4, 13, b0, b1, rgb(150, 200, 222), Mat.Glass)
+		g.Transparency = 0.5
+		B("Wall", a0, a1, 13, 18, b0, b1, WHITE, Mat.Marble)
+	end
+	wall(-35, -6, 0, 1)
+	wall(6, 35, 0, 1)
+	B("Wall", -6, 6, 12, 18, 0, 1, WHITE, Mat.Marble)
+	wall(-35, -34, 1, 47)
+	wall(34, 35, 1, 47)
+	B("Wall", -35, 35, 0, 18, 47, 48, WHITE, Mat.Marble)
+	for _, a in ipairs({ -34.5, -20, 20, 34.5 }) do
+		for _, b in ipairs({ 0.5, 47.5 }) do B("Pilaster", a - 1, a + 1, 0, 18, b - 1, b + 1, STONE, Mat.Marble) end
+	end
+	B("Roof", -36, 36, 18, 19.4, -9.5, 49, STONE, Mat.Marble)
+	for _, a in ipairs({ -30, -19, -9, 9, 19, 30 }) do -- колонны
+		local c = P(model, "Column", Vector3.new(17, 2.6, 2.6), CFrame.new(at(a, 8.5, -6.5)) * CFrame.Angles(0, 0, math.pi / 2), WHITE, Mat.Marble)
+		c.Shape = Enum.PartType.Cylinder
+		B("ColumnTop", a - 1.8, a + 1.8, 17, 18, -8.3, -4.7, STONE, Mat.Marble)
+	end
+	for _, s in ipairs({ -1, 1 }) do -- фронтон: два ската к середине
+		W(model, "Pediment", Vector3.new(6, 8, 36), CFrame.new(at(s * 18, 23.4, -6.5)) * CFrame.Angles(0, s > 0 and math.pi or 0, 0), WHITE, Mat.Marble)
+	end
+	local board = B("HallSign", -13, 13, 14.2, 17.6, -0.4, 0, BLUE)
+	board.CFrame = CFrame.new(at(0, 20.6, -9.7))
+	sign(board, Enum.NormalId.Right, "МЭРИЯ", C_WHITE, BLUE)
+	light(board, 36, 0.8)
+	B("Tower", -5, 5, 19.4, 34, 18, 28, WHITE, Mat.Marble)
+	local clock = B("Clock", -3, 3, 27.6, 33.4, 17.7, 18, C_WHITE)
+	sign(clock, Enum.NormalId.Right, "12:00", rgb(30, 30, 40), C_WHITE)
+	B("TowerTop", -6, 6, 34, 35.2, 17, 29, BLUE, Mat.Metal)
+	B("Spire", -0.3, 0.3, 35.2, 46, 22.7, 23.3, GOLD, Mat.Metal, true)
+
+	-- внутри: ковёр, стойка, скамейки, правила на стене
+	B("Carpet", -4, 4, 0, 0.08, 1, 32, rgb(150, 34, 40), Mat.Fabric, true)
+	local desk = B("HallDesk", -12, 12, 0, 3.4, 33, 36, WOOD, Mat.Wood)
+	B("HallDeskTop", -12.4, 12.4, 3.4, 3.8, 32.6, 36.4, rgb(50, 40, 34), Mat.Marble)
+	local rules = B("HallRules", -13, 13, 6, 15, 46.6, 47, BLUE)
+	sign(rules, Enum.NormalId.Right, "ДО 2 ДОМОВ — БЕЗ РАЗРЕШЕНИЯ\n3-й И 4-й ДОМ — ЧЕРЕЗ МЭРИЮ", C_WHITE, BLUE)
+	for _, s in ipairs({ -1, 1 }) do
+		for _, b in ipairs({ 12, 22 }) do
+			B("Bench", s * 20 - 5, s * 20 + 5, 1.5, 2, b, b + 2.6, WOOD, Mat.Wood)
+			B("BenchLeg", s * 20 - 4, s * 20 + 4, 0, 1.5, b + 0.8, b + 1.8, STONE, Mat.Marble)
+		end
+		B("FlagPole", s * 17 - 0.15, s * 17 + 0.15, 0, 12, 44, 44.3, GOLD, Mat.Metal, true)
+		B("Flag", s * 17 - 2.4, s * 17 + 2.4, 7, 11.6, 43.9, 44, BLUE, Mat.Fabric, true)
+		light(B("Lamp", s * 16 - 2, s * 16 + 2, 17.4, 18, 14, 18, rgb(255, 238, 206), Mat.Neon, true), 44, 0.9)
+		lamp(model, at(s * 33, -0.6, -11), Vector3.new(1, 0, 0), 14)
+	end
+	light(B("Lamp", -2, 2, 17.4, 18, 36, 40, rgb(255, 238, 206), Mat.Neon, true), 40, 0.9)
+	local spot = B("ClerkSpot", -0.5, 0.5, 0, 0.1, 39, 40, STONE, nil, true) -- чиновника ставит OutbreakServer
+	spot.Transparency = 1
+	local call = B("HallBell", -0.5, 0.5, 3.8, 4.4, 33.2, 34.2, GOLD, Mat.Metal, true)
+	local pr = Instance.new("ProximityPrompt")
+	pr.ObjectText, pr.ActionText = "Мэрия", "Разрешение на ещё один дом"
+	pr.MaxActivationDistance, pr.RequiresLineOfSight = 10, false
+	pr.Parent = call
+	local bb = Instance.new("BillboardGui")
+	bb.Size, bb.StudsOffsetWorldSpace, bb.MaxDistance = UDim2.fromOffset(150, 34), Vector3.new(0, 30, 0), 700
+	bb.Parent = board
+	local l = Instance.new("TextLabel")
+	l.Size, l.BackgroundTransparency = UDim2.fromScale(1, 1), 1
+	l.Font, l.TextScaled, l.TextColor3, l.TextStrokeTransparency, l.Text = Enum.Font.GothamBlack, true, C_WHITE, 0.2, "МЭРИЯ"
+	l.Parent = bb
+	return pr
+end
+
 function MF.cottages()
 	local root = workspace:FindFirstChild("Cottages")
 	if root then root:Destroy() end
@@ -1193,7 +1275,9 @@ function MF.cottages()
 		task.wait()
 	end
 	print("MapFeatures: коттеджей " .. #list)
-	return list
+	local okH, hall = pcall(cityHall, root)
+	if not okH then warn("MapFeatures: мэрия не построилась: " .. tostring(hall)) end
+	return list, okH and hall or nil
 end
 
 ---------------------------------------------------------------- БРУНО БАР: два этажа, внизу стойка, наверху зал с длинным столом
@@ -1599,6 +1683,10 @@ local function buildCity(root)
 						end
 					end
 				end
+			end
+			if i == 6 and j == 5 then -- площадь перед мэрией (MF.cottages → cityHall)
+				blk:ClearAllChildren()
+				P(blk, "Sidewalk", Vector3.new(bw, 0.9, bd), CFrame.new(bx, 0.45, bz), C_CONC, Mat.Pavement)
 			end
 			if isLot(i, j) then -- участки под коттеджи игроков (MF.cottages)
 				blk:ClearAllChildren()

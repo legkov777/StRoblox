@@ -2135,6 +2135,23 @@ local function runCafe(bar)
 	end
 end
 task.spawn(runCafe, false)
+task.spawn(function() -- чиновник за стойкой мэрии
+	local root = workspace:WaitForChild("Cottages", 300)
+	local hall = root and root:WaitForChild("CityHall", 120)
+	local spot = hall and hall:WaitForChild("ClerkSpot", 30)
+	if not spot then return end
+	while #civTemplates == 0 or not richLooks and os.clock() < 60 do task.wait(0.5) end
+	local who = civTemplates[math.random(#civTemplates)]:Clone()
+	local h = who:FindFirstChildOfClass("Humanoid")
+	local r = who:FindFirstChild("HumanoidRootPart") or who.PrimaryPart
+	if not h or not r then return end
+	who.Name, h.DisplayName = "Чиновник", "Чиновник"
+	r.Anchored = true
+	local at = spot.Position + Vector3.new(0, h.HipHeight + r.Size.Y / 2, 0)
+	who:PivotTo(CFrame.lookAt(at, at + Vector3.new(1, 0, 0)))
+	who.Parent = hall
+	setupAnimation(who, h)
+end)
 task.spawn(runCafe, true)
 
 ---------------------------------------------------------------- ВЫСАДКА В УБЕЖИЩЕ
