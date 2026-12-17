@@ -833,7 +833,7 @@ if not buildings then
 end
 local SKIP = {
 	Hangar = true, HangarBuilding = true, Airport = true, Trees = true, TreeRows = true, Fields = true,
-	Villages = true, Roads = true, City = true, Ground = true, RunwayMarkings = true, Runway = true,
+	Villages = true, Roads = true, City = true, Cottages = true, Ground = true, RunwayMarkings = true, Runway = true,
 	RunwayLights = true, Taxiways = true, Vegetation = true, Traffic = true,
 	Zombies = true, Birds = true, Drones = true, Flights = true, FlyCrashDebris = true, ZombiesLive = true,
 	Civilians = true, SafeAirport = true, PassengerGate = true, Buildings = true, Scenery = true, Props = true,
@@ -2130,7 +2130,7 @@ do
 	local WORLD = {
 		Buildings = true, PassengerGate = true, SafeAirport = true, Hangar = true, Runway = true, RunwayMarkings = true,
 		RunwayLights = true, Taxiways = true, Airport = true, HangarBuilding = true, Roads = true, Vegetation = true,
-		Villages = true, City = true, Zombies = true, Birds = true, Drones = true, Flights = true, WorldBounds = true,
+		Villages = true, City = true, Cottages = true, Zombies = true, Birds = true, Drones = true, Flights = true, WorldBounds = true,
 		Traffic = true, ZombiesLive = true, TireTracks = true, Boats = true, CityAirport = true, MilitaryBase = true, MilitaryPark = true,
 	}
 	local DROP_WORDS = { "crown by carpenter", "school bus", "schoolbus", "cobalt", "chevrolet", "littlebird",
@@ -2788,7 +2788,11 @@ local function loadPlayer(p)
 	if saved and saved.codes then
 		for _, c in ipairs(saved.codes) do used[c] = true end
 	end
-	pdata[p] = { owned = owned, used = used }
+	local cars = {}
+	for _, c in ipairs(saved and saved.cars or {}) do
+		if type(c) == "table" and type(c.n) == "string" and #cars < 3 then table.insert(cars, c) end
+	end
+	pdata[p] = { owned = owned, used = used, house = saved and tonumber(saved.house) or nil, cars = cars }
 	publishOwned(p)
 end
 
@@ -2804,7 +2808,7 @@ local function savePlayer(p)
 		local codes = {}
 		for c in pairs(d.used or {}) do table.insert(codes, c) end
 		store:SetAsync("p_" .. p.UserId, { money = m.Value, owned = list, rescued = r and r.Value or 0,
-			zombies = zk and zk.Value or 0, codes = codes })
+			zombies = zk and zk.Value or 0, codes = codes, house = d.house, cars = d.cars })
 	end)
 	local r = p:FindFirstChild("leaderstats") and p.leaderstats:FindFirstChild("Спасено")
 	if topStore and r and r.Value > 0 then
@@ -6423,7 +6427,8 @@ local function buildingFolder(part)
 end
 
 local function fellHouse(folder, hit, dir, speed, flight)
-	local near = workspace:GetPartBoundsInRadius(hit.Position, 14, houseParams)
+	local unit = hit.Parent and hit.Parent.Name == "HouseUnit" and hit.Parent or nil -- дом с комнатой падает целиком
+	local near = unit and unit:GetDescendants() or workspace:GetPartBoundsInRadius(hit.Position, 14, houseParams)
 	local group = {}
 	for _, q in ipairs(near) do
 		if q:IsA("BasePart") and q.Anchored and not houseSmashed[q] and buildingFolder(q) == folder then
@@ -6435,7 +6440,7 @@ local function fellHouse(folder, hit, dir, speed, flight)
 		end
 	end
 	if #group == 0 then return end
-	if #group > 36 then
+	if #group > 36 and not unit then
 		table.sort(group, function(a, b)
 			return (a.Position - hit.Position).Magnitude < (b.Position - hit.Position).Magnitude
 		end)
@@ -7115,6 +7120,180 @@ do
 		if name == "PlaneCrash" and typeof(pos) == "Vector3" then CAR.blastSites(pos, 14, 100) end
 	end)
 end
+
+---------------------------------------------------------------- КОТТЕДЖИ ИГРОКОВ: купить, достроить, загнать машину в гараж
+task.spawn(function()
+	while not workspace:GetAttribute("MapDone") do task.wait(1) end
+	local food = ServerStorage:FindFirstChild("HomeFood") or Instance.new("BindableEvent")
+	food.Name = "HomeFood"
+	food.Parent = ServerStorage
+	local MF = require(game:GetService("ServerScriptService"):WaitForChild("MapFeatures"))
+	local ok, houses = pcall(MF.cottages)
+	if not ok then
+		warn("FlyCrash: коттеджи не построились: " .. tostring(houses))
+		return
+	end
+	local PRICE = { 0, 1000, 1500, 2500, 4000, 6000, 8000, 10000, 13000, 16000 } -- [2] — сам дом, дальше каждый этаж
+	local SLOTS = 3
+	local function say(p, text) HangarEvent:FireClient(p, "toast", text) end
+	local function homeOf(p)
+		for _, c in ipairs(houses) do
+			if c.owner == p then return c end
+		end
+		return nil
+	end
+	local function paint(c)
+		if not c.owner then
+			c.label("ПРОДАЁТСЯ\n$" .. PRICE[2], "ДОМ ПРОДАЁТСЯ", "Купить за $" .. PRICE[2])
+			return
+		end
+		local name = c.owner.DisplayName
+		local nextP = PRICE[c.level + 1]
+		c.label(("ДОМ: %s\nэтажей %d"):format(name, c.level), "ДОМ: " .. name, nextP and ("Достроить этаж %d за $%d"):format(c.level + 1, nextP) or "Дом достроен")
+	end
+
+	-- машина в гараже: неподвижная копия с кнопкой «Сесть»
+	local showCars
+	local function parkedCopy(c, i, car)
+		local tmpl = hangarStore:FindFirstChild(car.n)
+		if not tmpl or not c.slots[i] then return nil end
+		local m = tmpl:Clone()
+		m.Name = "HomeCar"
+		for _, d in ipairs(m:GetDescendants()) do
+			if d:IsA("Seat") or d:IsA("VehicleSeat") then
+				d.Disabled = true
+				d.CanTouch = false
+			end
+			if d:IsA("BasePart") then
+				d.Anchored, d.CanTouch = true, false
+				d.CanCollide = d.Transparency < 0.9 and d.Name ~= "Root" and d.Name ~= "Core" and not d:IsA("Seat") and not d:IsA("VehicleSeat")
+			elseif d:IsA("ProximityPrompt") or d:IsA("LuaSourceContainer") or d:IsA("Sound") then
+				d:Destroy()
+			end
+		end
+		pcall(function() Shared.applyLivery(m, car.l or 1) end)
+		local spot = CFrame.lookAt(c.slots[i], c.slots[i] + Vector3.new(1, 0, 0))
+		m:PivotTo(spot)
+		local host = m:FindFirstChild("Core") or m.PrimaryPart or m:FindFirstChildWhichIsA("BasePart", true)
+		if not host then m:Destroy() return nil end
+		local pr = Instance.new("ProximityPrompt")
+		pr.ObjectText, pr.ActionText = car.n, "Сесть"
+		pr.MaxActivationDistance, pr.RequiresLineOfSight = math.max(9, (tmpl:GetAttribute("FCLength") or 14) / 2 + 4), false
+		pr.Parent = host
+		pr.Triggered:Connect(function(p)
+			if c.owner ~= p then say(p, "Это машина хозяина дома") return end
+			local d = pdata[p]
+			local ch = p.Character
+			local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+			if not d or not hum or hum.Health <= 0 or hum.SeatPart then return end
+			local k = table.find(d.cars, car)
+			if not k then return end
+			table.remove(d.cars, k)
+			m:Destroy()
+			spawnFlight(p, car.n, car.l or 1, spot)
+			local f = flights[p]
+			if f then
+				f.homeOut = os.clock()
+				f.stolen = car.s == true
+			end
+			showCars(c)
+		end)
+		m.Parent = c.model
+		return m
+	end
+	showCars = function(c)
+		for _, m in ipairs(c.parked or {}) do m:Destroy() end
+		c.parked = {}
+		local d = c.owner and pdata[c.owner]
+		for i, car in ipairs(d and d.cars or {}) do
+			local okC, m = pcall(parkedCopy, c, i, car)
+			if okC and m then table.insert(c.parked, m) end
+		end
+	end
+
+	local function settle(c, p, level)
+		c.owner = p
+		c.setLevel(math.clamp(level, 2, MF.HOUSE_MAX))
+		paint(c)
+		showCars(c)
+	end
+	local function vacate(c)
+		c.owner = nil
+		c.setLevel(2)
+		showCars(c)
+		paint(c)
+	end
+	for _, c in ipairs(houses) do
+		paint(c)
+		c.prompt.Triggered:Connect(function(p)
+			local d, m = pdata[p], moneyValue(p)
+			if not d or not m then return end
+			if c.owner and c.owner ~= p then say(p, "Это дом игрока " .. c.owner.DisplayName) return end
+			if not c.owner and homeOf(p) then say(p, "У тебя уже есть дом") return end
+			local level = c.owner and c.level + 1 or 2
+			local price = PRICE[level]
+			if not price then say(p, "Дом достроен: " .. c.level .. " этажей!") return end
+			if m.Value < price then say(p, "Не хватает денег: нужно $" .. price) return end
+			if os.clock() - (c.soldAt or -9) < 2 then return end -- двойное нажатие не купит сразу два этажа
+			c.soldAt = os.clock()
+			m.Value -= price
+			d.house = level
+			if c.owner then
+				c.setLevel(level)
+				paint(c)
+				say(p, "Готов этаж " .. level .. "! Поднимись на лифте")
+			else
+				settle(c, p, level)
+				say(p, "Дом твой! Заезжай в гараж и выходи — машина останется дома")
+			end
+			task.spawn(savePlayer, p)
+		end)
+	end
+
+	while true do
+		task.wait(0.4)
+		for _, c in ipairs(houses) do
+			if c.owner and not c.owner.Parent then vacate(c) end
+		end
+		for _, p in ipairs(Players:GetPlayers()) do
+			local d = pdata[p]
+			if d and d.house and not homeOf(p) then -- зашёл в игру: ставим его дом на свободный участок
+				for _, c in ipairs(houses) do
+					if not c.owner then settle(c, p, d.house) break end
+				end
+			end
+			local f, c = flights[p], homeOf(p)
+			if d and f and c and f.isCar and not f.state.crashed and f.plane.Parent and c.inGarage(f.plane:GetPivot().Position)
+				and os.clock() - (f.homeOut or 0) > 4 then
+				local pilot = getPilot(f)
+				if pilot then
+					f.homeSeen = true
+					if not f.homeHint then
+						f.homeHint = true
+						say(p, #d.cars < SLOTS and "Ты дома. Выйди — машина останется в гараже" or "Гараж полон: в нём уже 3 машины")
+					end
+				elseif f.homeSeen and math.abs(f.state.fwd or 0) < 1 and #d.cars < SLOTS then
+					local busy = false
+					for _, s in ipairs(f.seats) do
+						if s.Occupant then busy = true end
+					end
+					if not busy then
+						f.homeGone = f.homeGone or os.clock()
+						if os.clock() - f.homeGone > 0.8 then -- игрок уже вышел и стоит рядом
+							table.insert(d.cars, { n = f.name, l = f.livery, s = f.stolen == true or nil })
+							destroyFlight(p)
+							showCars(c)
+							say(p, f.name .. " в гараже")
+							task.spawn(savePlayer, p)
+						end
+					end
+				end
+			elseif f then
+				f.homeHint, f.homeGone = nil, nil
+			end
+		end
+	end
+end)
 
 ---------------------------------------------------------------- ГАРАЖ БАРЫГИ: сюда сдают угнанные машины
 do

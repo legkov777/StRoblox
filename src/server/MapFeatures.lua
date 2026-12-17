@@ -465,6 +465,679 @@ local function buildGridBridges(NT, root, roadsStr)
 	return n
 end
 
+---------------------------------------------------------------- ДОМА, В КОТОРЫЕ МОЖНО ЗАЙТИ
+-- Был сплошной кубик с нарисованной дверью. Увеличиваем в k раз, вместо кубика — стены, пол и потолок, дверь открыта, внутри мебель.
+-- parts — все детали одного дома, первая из них «House»; dy — насколько приподнять пол над землёй.
+local function openHouse(parts, parent, k, dy)
+	local body = parts[1]
+	local w, h, d = body.Size.X * k, body.Size.Y * k, body.Size.Z * k
+	local foot = body.CFrame * CFrame.new(0, -body.Size.Y / 2, 0)
+	local unit = folder("HouseUnit", parent)
+	local col, mat = body.Color, body.Material
+	local base = foot + Vector3.new(0, dy, 0)
+	local T = 0.8
+	for i = 2, #parts do
+		local q = parts[i]
+		local rel = foot:ToObjectSpace(q.CFrame)
+		local p = rel.Position
+		q.Size = q.Size * k
+		if q.Name == "Door" then
+			local dw, dh = min(q.Size.X, 5), min(max(q.Size.Y, 8), h - 1.5)
+			q.Size = Vector3.new(dw, dh, 0.4)
+			-- распахнута наружу, у левого косяка
+			q.CFrame = base * CFrame.new(-dw / 2 - 0.2, dh / 2, -d / 2 - dw / 2) * CFrame.Angles(0, math.pi / 2, 0)
+			q.CanCollide = false
+		else
+			q.CFrame = base * (rel - p + p * k)
+			if q.Name == "Window" then -- окно видно и снаружи, и изнутри
+				local s, r = q.Size, rel - p
+				local n = (abs(p.X) / body.Size.X > abs(p.Z) / body.Size.Z) and Vector3.new(1, 0, 0) or Vector3.new(0, 0, 1)
+				local inner = r:VectorToObjectSpace(n)
+				q.Size = abs(inner.X) > 0.7 and Vector3.new(T + 0.5, s.Y, s.Z) or Vector3.new(s.X, s.Y, T + 0.5)
+				q.CFrame = q.CFrame - base:VectorToWorldSpace(n * (n:Dot(p) > 0 and T / 2 or -T / 2))
+			end
+		end
+		q.Parent = unit
+	end
+	local function B(name, x, y, z, sx, sy, sz, c, m, soft)
+		return (soft and deco or P)(unit, name, Vector3.new(sx, sy, sz), base * CFrame.new(x, y, z), c or col, m or mat)
+	end
+	local gap, dh = 5.4, min(8.6, h - 1)
+	local skirt = 4 -- стены уходят в землю: на склоне под домом не видно щели
+	local H = h + skirt
+	local cy = (h - skirt) / 2
+	B("House", 0, cy, d / 2 - T / 2, w, H, T)
+	B("House", -w / 2 + T / 2, cy, 0, T, H, d - T * 2)
+	B("House", w / 2 - T / 2, cy, 0, T, H, d - T * 2)
+	local side = (w - gap) / 2
+	B("House", -(gap + side) / 2, cy, -d / 2 + T / 2, side, H, T)
+	B("House", (gap + side) / 2, cy, -d / 2 + T / 2, side, H, T)
+	B("House", 0, dh + (h - dh) / 2, -d / 2 + T / 2, gap, h - dh, T)
+	B("HouseFloor", 0, -1.8, 0, w - T, 4, d - T, rgb(150, 108, 70), Mat.WoodPlanks)
+	local top = min(h, 13)
+	B("HouseCeiling", 0, top - 0.3, 0, w - T * 2, 0.6, d - T * 2, rgb(235, 230, 220), Mat.SmoothPlastic)
+	B("HouseStep", 0, -1.9, -d / 2 - 1.2, gap + 1, 3.6, 2.4, C_CONC, Mat.Concrete)
+	-- мебель
+	local f = 0.2
+	local bx, bz = -w / 2 + 3.4, d / 2 - 5
+	B("Bed", bx, f + 0.9, bz, 4.4, 1.8, 7.4, rgb(120, 80, 50), Mat.Wood)
+	B("Bed", bx, f + 2.05, bz - 0.8, 4.2, 0.5, 5.6, rgb(70, 120, 180), Mat.Fabric)
+	B("Bed", bx, f + 2.1, bz + 2.7, 3.4, 0.6, 1.4, C_WHITE, Mat.Fabric, true)
+	local tx, tz = w / 2 - 4.2, d / 2 - 4.6
+	B("Table", tx, f + 2.8, tz, 4, 0.4, 3.4, rgb(140, 95, 60), Mat.Wood)
+	B("Table", tx, f + 1.3, tz, 0.8, 2.6, 0.8, rgb(140, 95, 60), Mat.Wood)
+	local seat = Instance.new("Seat")
+	seat.Name, seat.Anchored, seat.Size, seat.Color, seat.Material = "Stool", true, Vector3.new(2.2, 1.8, 2.2), rgb(190, 70, 50), Mat.Fabric
+	seat.CFrame = base * CFrame.new(tx, f + 0.9, tz - 3.2) * CFrame.Angles(0, math.pi, 0)
+	seat.Parent = unit
+	B("Rug", 0, f + 0.04, -1, w * 0.36, 0.08, d * 0.3, rgb(170, 60, 60), Mat.Fabric, true)
+	light(B("Lamp", 0, top - 0.8, 0, 2, 0.4, 2, rgb(255, 236, 200), Mat.Neon, true), 26, 0.9)
+	return unit
+end
+
+-- деревни: каждый дом — «House» и детали сразу за ним. Увеличиваем, сколько позволяют дорога и соседи.
+function MF.openVillages()
+	local vf = workspace:FindFirstChild("Villages")
+	if not vf then return 0 end
+	local HOUSE = { Roof = true, Chimney = true, Door = true, Window = true }
+	local list, cur = {}, nil
+	for _, q in ipairs(vf:GetChildren()) do
+		if q.Name == "House" and q:IsA("BasePart") then
+			cur = { q }
+			table.insert(list, cur)
+		elseif cur and HOUSE[q.Name] and (q.Position - cur[1].Position).Magnitude < 30 then
+			table.insert(cur, q)
+		else
+			cur = nil
+		end
+	end
+	local busy = OverlapParams.new()
+	busy.FilterType = Enum.RaycastFilterType.Include
+	local solid = { vf }
+	for _, n in ipairs({ "Roads", "MapFeatures", "City", "MilitaryBase", "BaseTunnel" }) do
+		local o = workspace:FindFirstChild(n)
+		if o then table.insert(solid, o) end
+	end
+	busy.FilterDescendantsInstances = solid
+	local ray = RaycastParams.new()
+	ray.FilterType = Enum.RaycastFilterType.Include
+	ray.FilterDescendantsInstances = { Terrain }
+	ray.IgnoreWater = true
+	local done, t0 = 0, os.clock()
+	for _, parts in ipairs(list) do
+		local body = parts[1]
+		local mine = {}
+		for _, q in ipairs(parts) do mine[q] = true end
+		local k
+		for _, try in ipairs({ 1.6, 1.45, 1.3 }) do
+			local size = Vector3.new(body.Size.X * try + 1, 6, body.Size.Z * try + 4)
+			local free = true
+			for _, q in ipairs(workspace:GetPartBoundsInBox(body.CFrame, size, busy)) do
+				if not mine[q] and q.Name ~= "Leaves" and q.Name ~= "Trunk" and q.Name ~= "Fence" then free = false break end
+			end
+			if free then k = try break end
+		end
+		if k and body.Size.Y * k < 10.5 then k = 10.5 / body.Size.Y end
+		if k and body.Parent then
+			-- деревья и забор, которые окажутся внутри стен, убираем
+			for _, q in ipairs(workspace:GetPartBoundsInBox(body.CFrame, Vector3.new(body.Size.X * k + 2, 30, body.Size.Z * k + 8), busy)) do
+				if q.Parent == vf and (q.Name == "Trunk" or q.Name == "Fence" or q.Name == "Leaves") then q:Destroy() end
+			end
+			local low = body.Position.Y - body.Size.Y / 2
+			local ground = low
+			for _, sx in ipairs({ -0.45, 0, 0.45 }) do
+				for _, sz in ipairs({ -0.45, 0, 0.45 }) do
+					local at = body.CFrame * Vector3.new(body.Size.X * k * sx, 0, body.Size.Z * k * sz)
+					local hit = workspace:Raycast(Vector3.new(at.X, low + 14, at.Z), Vector3.new(0, -24, 0), ray)
+					if hit then ground = max(ground, hit.Position.Y) end
+				end
+			end
+			openHouse(parts, vf, k, min(ground - low, 5) + 0.3)
+			body:Destroy()
+			done = done + 1
+		end
+		if os.clock() - t0 > 0.05 then
+			task.wait()
+			t0 = os.clock()
+		end
+	end
+	print(("MapFeatures: домов, куда можно зайти: %d из %d"):format(done, #list))
+	return done
+end
+
+---------------------------------------------------------------- КОТТЕДЖИ: гараж, кухня, санузел, до 10 этажей
+-- Этажи достраиваются по одному. Координаты: a — вдоль фасада, b — вглубь от фасада, h — вверх от пола первого этажа.
+MF.HOUSE_MAX = 10
+local HF = 15 -- высота этажа
+local LOTS = { 2502.5, 2643.5, 2930, 3066.5 } -- z середины фасада; бар стоит между вторым и третьим
+local LOT_X, LOT_TOP = -2181, 1.5
+local ACCENT = { rgb(176, 62, 48), rgb(38, 92, 150), rgb(60, 130, 78), rgb(206, 140, 30) }
+
+local function cottage(index, root)
+	local ZC = LOTS[index]
+	local accent = ACCENT[index]
+	local model = folder("Cottage" .. index, root)
+	local C = { index = index, model = model, level = 0, floors = {} }
+	local DARK, WOOD, PLASTER, TILE = rgb(44, 46, 54), rgb(150, 104, 66), rgb(236, 230, 218), rgb(205, 222, 228)
+	local METAL = rgb(170, 176, 184)
+	local into = model
+	local function at(a, h, b) return Vector3.new(LOT_X - b, LOT_TOP + h, ZC + a) end
+	local function B(name, a0, a1, h0, h1, b0, b1, col, mat, soft)
+		return (soft and deco or P)(into, name, Vector3.new(b1 - b0, h1 - h0, a1 - a0),
+			CFrame.new(at((a0 + a1) / 2, (h0 + h1) / 2, (b0 + b1) / 2)), col, mat)
+	end
+	local function glass(...)
+		local q = B(...)
+		q.Color, q.Material, q.Transparency = rgb(160, 205, 222), Mat.Glass, 0.55
+		return q
+	end
+	local ROT = { front = -math.pi / 2, back = math.pi / 2, left = math.pi, right = 0 } -- куда лицом: left — в сторону +a
+	local function seat(a, h, b, face, col, w)
+		local s = Instance.new("Seat")
+		s.Name, s.Anchored, s.Size, s.Color, s.Material = "Seat", true, Vector3.new(w or 2.6, 0.6, 2.6), col or accent, Mat.Fabric
+		s.CFrame = CFrame.new(at(a, h, b)) * CFrame.Angles(0, ROT[face], 0)
+		s.Parent = into
+		return s
+	end
+	local function rel(a, h, b, face, name, size, off, col, mat, soft)
+		return (soft and deco or P)(into, name, size, CFrame.new(at(a, h, b)) * CFrame.Angles(0, ROT[face], 0) * CFrame.new(off), col, mat)
+	end
+	local function chair(a, h, b, face, col)
+		seat(a, h + 1.9, b, face, col)
+		rel(a, h, b, face, "ChairBack", Vector3.new(2.6, 3, 0.4), Vector3.new(0, 3.6, 1.3), WOOD, Mat.Wood)
+		rel(a, h, b, face, "ChairLeg", Vector3.new(1.4, 1.6, 1.4), Vector3.new(0, 0.8, 0), DARK, Mat.Metal)
+	end
+	local function sofa(a, h, b, face, n, col)
+		n = n or 3
+		local w = n * 3 + 1.6
+		rel(a, h, b, face, "Sofa", Vector3.new(w, 1.6, 3.4), Vector3.new(0, 0.8, 0.2), col or accent, Mat.Fabric)
+		rel(a, h, b, face, "Sofa", Vector3.new(w, 4, 0.9), Vector3.new(0, 2, 2), col or accent, Mat.Fabric)
+		local cf = CFrame.Angles(0, ROT[face], 0)
+		for i = 1, n do
+			local o = cf * Vector3.new((i - (n + 1) / 2) * 3, 0, 0)
+			local s = Instance.new("Seat")
+			s.Name, s.Anchored, s.Size, s.Color, s.Material = "Seat", true, Vector3.new(2.8, 0.5, 2.8), col or accent, Mat.Fabric
+			s.CFrame = CFrame.new(at(a, h + 1.85, b) + o) * cf
+			s.Parent = into
+		end
+	end
+	local function bed(a, h, b, face, w, col)
+		rel(a, h, b, face, "Bed", Vector3.new(w, 1.6, 9), Vector3.new(0, 0.8, 0), WOOD, Mat.Wood)
+		rel(a, h, b, face, "Bed", Vector3.new(w - 0.4, 0.7, 6.4), Vector3.new(0, 1.95, -1.1), col, Mat.Fabric)
+		rel(a, h, b, face, "Pillow", Vector3.new(w - 1.4, 0.8, 1.8), Vector3.new(0, 2, 3.2), C_WHITE, Mat.Fabric, true)
+		rel(a, h, b, face, "BedHead", Vector3.new(w, 4.4, 0.5), Vector3.new(0, 2.2, 4.7), WOOD, Mat.Wood)
+	end
+	local function plant(a, h, b)
+		B("Pot", a - 1, a + 1, h, h + 2, b - 1, b + 1, accent)
+		deco(into, "Plant", Vector3.new(4.4, 4.4, 4.4), CFrame.new(at(a, h + 4, b)), rgb(62, 120, 54), Mat.Grass).Shape = Enum.PartType.Ball
+	end
+	local function lampAt(a, h, b, r)
+		light(B("Lamp", a - 1.4, a + 1.4, h + HF - 1.5, h + HF - 1, b - 1.4, b + 1.4, rgb(255, 238, 206), Mat.Neon, true), r or 36, 0.9)
+	end
+	local function tv(a, h, b, w, text) -- экран на задней стене, смотрит к фасаду
+		local q = B("TV", a - w / 2, a + w / 2, h + 3.4, h + 3.4 + w * 0.5, b, b + 0.4, rgb(18, 20, 28))
+		sign(q, Enum.NormalId.Right, text, rgb(120, 220, 255), rgb(18, 30, 60))
+	end
+	local function prompt(part, obj, act, dist)
+		local pr = Instance.new("ProximityPrompt")
+		pr.ObjectText, pr.ActionText = obj, act
+		pr.MaxActivationDistance, pr.RequiresLineOfSight = dist or 8, false
+		pr.Parent = part
+		return pr
+	end
+	local function tag(part, text, col, up)
+		local bb = Instance.new("BillboardGui")
+		bb.Size, bb.StudsOffset, bb.MaxDistance = UDim2.fromOffset(170, 30), Vector3.new(0, up or 2.5, 0), 40
+		bb.AlwaysOnTop = true
+		bb.Parent = part
+		local l = Instance.new("TextLabel")
+		l.Size, l.BackgroundTransparency = UDim2.fromScale(1, 1), 1
+		l.Font, l.TextScaled, l.TextColor3, l.TextStrokeTransparency, l.Text = Enum.Font.GothamBlack, true, col or rgb(255, 220, 90), 0.2, text
+		l.Parent = bb
+		return l
+	end
+
+	-- санузел: a0..a1 × b0..b1, дверь со стороны фасада
+	local function bathroom(h, a0, a1, b0, b1)
+		local H = h + HF - 1
+		B("BathTile", a0, a1, h, h + 0.08, b0, b1, TILE, Mat.Marble, true)
+		B("BathWall", a0, a0 + 0.5, h, H, b0, b1, TILE, Mat.SmoothPlastic)
+		B("BathWall", a1 - 0.5, a1, h, H, b0, b1, TILE, Mat.SmoothPlastic)
+		local m = a0 + 4
+		B("BathWall", a0 + 0.5, m - 2.6, h, H, b0, b0 + 0.5, TILE, Mat.SmoothPlastic)
+		B("BathWall", m + 2.6, a1 - 0.5, h, H, b0, b0 + 0.5, TILE, Mat.SmoothPlastic)
+		local lintel = B("BathWall", m - 2.6, m + 2.6, h + 8.6, H, b0, b0 + 0.5, TILE, Mat.SmoothPlastic)
+		sign(lintel, Enum.NormalId.Right, "САНУЗЕЛ", C_WHITE, accent)
+		-- унитаз
+		B("Toilet", a0 + 2.6, a0 + 5.4, h, h + 1.5, b1 - 4.4, b1 - 1.6, C_WHITE, Mat.SmoothPlastic)
+		B("Toilet", a0 + 2.4, a0 + 5.6, h, h + 4, b1 - 1.6, b1 - 0.6, C_WHITE, Mat.SmoothPlastic)
+		seat(a0 + 4, h + 1.8, b1 - 3, "front", C_WHITE)
+		-- раковина и зеркало
+		B("Sink", a1 - 3, a1 - 0.5, h + 2.6, h + 3.4, b0 + 2, b0 + 6, C_WHITE, Mat.SmoothPlastic)
+		B("Sink", a1 - 2.2, a1 - 0.5, h, h + 2.6, b0 + 3.2, b0 + 4.8, WOOD, Mat.Wood)
+		B("Mirror", a1 - 0.65, a1 - 0.5, h + 4.4, h + 8.4, b0 + 2, b0 + 6, rgb(200, 225, 235), Mat.Glass).Reflectance = 0.4
+		-- ванна и душ
+		local x0, x1, y0, y1 = a1 - 9, a1 - 0.8, b1 - 5, b1 - 0.6
+		B("Bath", x0, x1, h, h + 2.4, y0, y0 + 0.4, C_WHITE, Mat.SmoothPlastic)
+		B("Bath", x0, x1, h, h + 2.4, y1 - 0.4, y1, C_WHITE, Mat.SmoothPlastic)
+		B("Bath", x0, x0 + 0.4, h, h + 2.4, y0, y1, C_WHITE, Mat.SmoothPlastic)
+		B("Bath", x1 - 0.4, x1, h, h + 2.4, y0, y1, C_WHITE, Mat.SmoothPlastic)
+		B("BathWater", x0 + 0.4, x1 - 0.4, h + 0.2, h + 1.7, y0 + 0.4, y1 - 0.4, rgb(90, 170, 215), Mat.Glass, true).Transparency = 0.3
+		local head = B("ShowerHead", x1 - 2.6, x1 - 1.4, h + 8.6, h + 8.9, y0 + 1.4, y0 + 2.8, METAL, Mat.Metal, true)
+		B("ShowerPipe", x1 - 1, x1 - 0.8, h + 2.4, h + 8.9, y0 + 2, y0 + 2.2, METAL, Mat.Metal, true)
+		local drops = Instance.new("ParticleEmitter")
+		drops.Rate, drops.Lifetime, drops.Speed = 70, NumberRange.new(0.7), NumberRange.new(9)
+		drops.EmissionDirection = Enum.NormalId.Bottom
+		drops.SpreadAngle = Vector2.new(9, 9)
+		drops.Size = NumberSequence.new(0.14)
+		drops.Color = ColorSequence.new(rgb(150, 210, 255))
+		drops.Enabled = false
+		drops.Parent = head
+		local tap = B("ShowerTap", x1 - 2.3, x1 - 1.7, h + 4, h + 4.6, y0 - 0.2, y0 + 0.2, METAL, Mat.Metal, true)
+		local pr = prompt(tap, "Душ", "Включить", 7)
+		pr.Triggered:Connect(function()
+			drops.Enabled = not drops.Enabled
+			pr.ActionText = drops.Enabled and "Выключить" or "Включить"
+		end)
+		lampAt((a0 + a1) / 2, h, (b0 + b1) / 2, 24)
+	end
+
+	-- плита, фритюр и холодильник: еда появляется в руках (OutbreakServer), съесть — Y / F
+	local function kitchen(h, a0, a1, b1)
+		local food = game:GetService("ServerStorage"):FindFirstChild("HomeFood")
+		local b0 = b1 - 4
+		B("KitchenBase", a0, a1 - 5, h, h + 3.2, b0, b1, accent, Mat.Wood)
+		B("KitchenTop", a0, a1 - 5, h + 3.2, h + 3.6, b0 - 0.2, b1, DARK, Mat.Marble)
+		B("KitchenShelf", a0, a1 - 14, h + 7.4, h + 10.4, b1 - 2, b1, accent, Mat.Wood)
+		local fridge = B("Fridge", a1 - 4.6, a1 - 0.4, h, h + 8.4, b0, b1, rgb(225, 230, 235), Mat.Metal)
+		B("FridgeHandle", a1 - 4.2, a1 - 3.9, h + 3, h + 6.4, b0 - 0.3, b0, DARK, Mat.Metal, true)
+		B("KitchenSink", a0 + 1, a0 + 4.6, h + 3.6, h + 3.7, b0 + 0.6, b1 - 0.8, METAL, Mat.Metal, true)
+		B("KitchenTap", a0 + 2.6, a0 + 3, h + 3.6, h + 5.2, b1 - 1, b1 - 0.6, METAL, Mat.Metal, true)
+		local function cooker(a, obj, act, kind, raw, done)
+			B("Stove", a - 2, a + 2, h + 3.6, h + 3.75, b0 + 0.3, b1 - 0.5, rgb(20, 20, 24), Mat.Metal, true)
+			local pan = B("Pan", a - 1.2, a + 1.2, h + 3.75, h + 4.1, b0 + 0.9, b0 + 3.2, DARK, Mat.Metal, true)
+			local meal = B("Meal", a - 0.8, a + 0.8, h + 4.1, h + 4.4, b0 + 1.3, b0 + 2.8, raw, Mat.SmoothPlastic, true)
+			meal.Transparency = 1
+			local pr, l = prompt(pan, obj, act, 7), tag(pan, obj)
+			local state = 0
+			pr.Triggered:Connect(function(p)
+				if state == 0 then
+					state = 1
+					pr.Enabled = false
+					meal.Transparency, meal.Color = 0, raw
+					for i = 5, 1, -1 do
+						l.Text = "Жарится… " .. i
+						task.wait(1)
+						meal.Color = raw:Lerp(done, (6 - i) / 5)
+					end
+					l.Text = "ГОТОВО!"
+					pr.ActionText, pr.Enabled = "Взять", true
+					state = 2
+				elseif state == 2 and p:GetAttribute("FCHold") == nil then
+					state = 0
+					meal.Transparency = 1
+					l.Text, pr.ActionText = obj, act
+					if food then food:Fire(p, kind) end
+				end
+			end)
+		end
+		cooker(a0 + 8.5, "Плита", "Приготовить бургер", "burger", rgb(225, 120, 120), rgb(95, 55, 35))
+		cooker(a0 + 14.5, "Фритюр", "Пожарить картошку", "fries", rgb(250, 240, 195), rgb(255, 200, 60))
+		prompt(fridge, "Холодильник", "Взять колу", 7).Triggered:Connect(function(p)
+			if food and p:GetAttribute("FCHold") == nil then food:Fire(p, "cola") end
+		end)
+	end
+
+	local function rail(a0, a1, h, b0, b1)
+		B("Rail", a0, a1, h, h + 3.2, b0, b1, DARK, Mat.Metal).Transparency = 0.35
+		B("RailTop", a0 - 0.05, a1 + 0.05, h + 3.2, h + 3.6, b0 - 0.05, b1 + 0.05, accent, Mat.Metal)
+	end
+	local function wall(h, a0, a1, b0, b1) -- наружная стена: низ, стекло, верх
+		local H = h + HF - 1
+		B("Wall", a0, a1, h, h + 3, b0, b1, PLASTER, Mat.Concrete)
+		glass("Window", a0, a1, h + 3, h + 11, b0, b1)
+		B("Wall", a0, a1, h + 11, H, b0, b1, PLASTER, Mat.Concrete)
+	end
+
+	local function shell(n)
+		local h = (n - 1) * HF
+		if n > 1 then -- перекрытие с проёмом под лестницу и сама лестница
+			for _, r in ipairs({ { -38, 30, 0, 64 }, { 30, 38, 0, 20 }, { 30, 38, 44, 64 } }) do
+				B("Slab", r[1], r[2], h - 1, h, r[3], r[4], rgb(170, 128, 88), Mat.WoodPlanks)
+			end
+			for i = 1, HF do
+				local s = h - HF + i
+				B("Step", 30.6, 37.2, s - 1.6, s, 20 + (i - 1) * 1.6, 20 + i * 1.6, WOOD, Mat.Wood)
+			end
+			rail(29.7, 30, h, 20, 44)
+			rail(30, 37.2, h, 19.7, 20)
+			wall(h, -38, 38, 0, 0.8)
+			B("Belt", -38.4, 38.4, h - 1.4, h + 0.4, -0.4, 0, accent, Mat.SmoothPlastic)
+		else
+			B("Slab", -38, 38, -3, 0, 0, 64, rgb(170, 128, 88), Mat.WoodPlanks)
+		end
+		wall(h, -38, -37.2, 0.8, 63.2)
+		wall(h, 37.2, 38, 0.8, 63.2)
+		wall(h, -38, 38, 63.2, 64)
+		for _, p in ipairs({ { -38, 0 }, { 38, 0 }, { -38, 64 }, { 38, 64 } }) do
+			B("Pillar", p[1] - 0.9, p[1] + 0.9, h - (n == 1 and 3 or 0), h + HF, p[2] - 0.9, p[2] + 0.9, DARK, Mat.Concrete)
+		end
+		-- лифт: светящаяся площадка, вверх и вниз
+		local pad = B("LiftPad", 31, 37, h, h + 0.15, 51, 59, rgb(90, 200, 255), Mat.Neon, true)
+		pad.Transparency = 0.35
+		B("LiftWall", 31, 37, h, h + 11, 62.4, 63.2, METAL, Mat.Metal)
+		local face = B("LiftSign", 32, 36, h + 7.6, h + 10, 62.1, 62.4, DARK)
+		sign(face, Enum.NormalId.Right, n .. " ЭТАЖ", C_WHITE, DARK)
+		local btn = B("LiftButton", 33.4, 34.6, h + 3.4, h + 4.6, 62.1, 62.4, accent, Mat.Neon, true)
+		local function ride(up)
+			local pr = prompt(btn, "Лифт", up and "Вверх" or "Вниз", 12)
+			pr.Exclusivity = Enum.ProximityPromptExclusivity.AlwaysShow
+			pr.KeyboardKeyCode, pr.GamepadKeyCode = up and Enum.KeyCode.E or Enum.KeyCode.Q, up and Enum.KeyCode.ButtonX or Enum.KeyCode.ButtonB
+			pr.UIOffset = Vector2.new(0, up and -40 or 40)
+			pr.Triggered:Connect(function(p)
+				local to = n + (up and 1 or -1)
+				local ch = p.Character
+				local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+				if to < 1 or to > C.level or not hum or hum.SeatPart then return end
+				ch:PivotTo(ch:GetPivot() + Vector3.new(0, (to - n) * HF + 0.3, 0))
+			end)
+			return pr
+		end
+		if n > 1 then ride(false) end
+		C.floors[n].up = ride(true)
+		lampAt(34, h, 54, 22)
+	end
+
+	local ROOMS = {}
+	ROOMS[1] = function(h)
+		-- фасад: ворота гаража и вход
+		B("Wall", -38, -36, 0, 14, 0, 0.8, PLASTER, Mat.Concrete)
+		B("Wall", -2, 0, 0, 14, 0, 0.8, PLASTER, Mat.Concrete)
+		local gate = B("GarageBeam", -36, -2, 11, 14, 0, 0.8, accent, Mat.SmoothPlastic)
+		sign(gate, Enum.NormalId.Right, "ГАРАЖ", C_WHITE, accent)
+		B("Wall", 0, 12, 0, 3, 0, 0.8, PLASTER, Mat.Concrete)
+		glass("Window", 0, 12, 3, 11, 0, 0.8)
+		B("Wall", 20, 38, 0, 3, 0, 0.8, PLASTER, Mat.Concrete)
+		glass("Window", 20, 38, 3, 11, 0, 0.8)
+		B("Wall", 0, 38, 11, 14, 0, 0.8, PLASTER, Mat.Concrete)
+		B("Porch", 11, 21, 11, 11.6, -5, 0, accent, Mat.SmoothPlastic)
+		-- подъезд к воротам и дорожка к двери: плавно спускаются к тротуару
+		for _, r in ipairs({ { -36, -2, C_ASPH }, { 12, 20, rgb(200, 190, 170) } }) do
+			P(into, "Drive", Vector3.new(16, 1, r[2] - r[1]), CFrame.new(at((r[1] + r[2]) / 2, -0.72, -7.9)) * CFrame.Angles(0, 0, -math.rad(1.6)), r[3], Mat.Asphalt)
+		end
+		-- гараж на три машины
+		B("GarageFloor", -37.2, -0.6, 0, 0.06, 0.8, 40, rgb(112, 114, 120), Mat.Concrete, true)
+		B("Wall", -37.2, -0.6, 0, 14, 40, 40.6, PLASTER, Mat.Concrete)
+		B("Wall", -0.6, 0, 0, 14, 0.8, 28, PLASTER, Mat.Concrete)
+		B("Wall", -0.6, 0, 0, 14, 35, 40.6, PLASTER, Mat.Concrete)
+		B("Wall", -0.6, 0, 9, 14, 28, 35, PLASTER, Mat.Concrete)
+		for _, a in ipairs({ -25.2, -13 }) do deco(into, "BayLine", Vector3.new(34, 0.08, 0.4), CFrame.new(at(a, 0.1, 20)), C_YEL) end
+		B("ToolShelf", -30, -8, 5, 5.4, 38, 40, WOOD, Mat.Wood)
+		lampAt(-19, h, 12)
+		lampAt(-19, h, 30)
+		kitchen(h, -37, -7, 63.2)
+		B("KitchenTile", -37.2, -6, 0, 0.07, 40.6, 63.2, TILE, Mat.Marble, true)
+		B("DinnerTable", -27, -17, 3, 3.4, 47, 52, WOOD, Mat.Wood)
+		B("TableLeg", -23, -21, 0, 3, 48.5, 50.5, DARK, Mat.Metal)
+		for _, a in ipairs({ -25, -19 }) do
+			chair(a, h, 45.4, "back")
+			chair(a, h, 53.6, "front")
+		end
+		lampAt(-22, h, 50)
+		bathroom(h, -4, 14, 47, 63.2)
+		-- гостиная
+		B("Rug", 4, 26, 0, 0.08, 14, 34, accent, Mat.Fabric, true)
+		sofa(13, h, 16, "back", 4)
+		B("CoffeeTable", 10, 16, 1.6, 2, 21, 24, WOOD, Mat.Wood)
+		local unitTv = B("TVStand", 7, 19, 0, 2.2, 36, 38, DARK, Mat.Wood)
+		tv(13, h, 36.8, 10, "МУЛЬТИКИ")
+		plant(26, h, 5)
+		plant(3, h, 42)
+		lampAt(14, h, 22, 40)
+		C.slots = {}
+		for i, a in ipairs({ -31, -19, -7 }) do C.slots[i] = at(a, 0.1, 20) end
+	end
+	ROOMS[2] = function(h) -- спальни
+		for _, b in ipairs({ { 0.8, 24 }, { 31, 38 } }) do B("Wall", -8, -7.4, h, h + 14, b[1], b[2], PLASTER, Mat.Concrete) end
+		B("Wall", -8, -7.4, h, h + 14, 45, 63.2, PLASTER, Mat.Concrete)
+		for _, b in ipairs({ { 24, 31 }, { 38, 45 } }) do B("Wall", -8, -7.4, h + 9, h + 14, b[1], b[2], PLASTER, Mat.Concrete) end
+		B("Wall", -37.2, -8, h, h + 14, 34, 34.6, PLASTER, Mat.Concrete)
+		bed(-26, h, 12, "left", 7.4, rgb(120, 60, 90))
+		B("Wardrobe", -36.8, -30, h, h + 9, 30, 33.6, WOOD, Mat.Wood)
+		plant(-12, h, 5)
+		lampAt(-22, h, 16)
+		for i, c in ipairs({ rgb(60, 130, 200), rgb(220, 120, 50) }) do bed(-32, h, 41 + i * 9 - 4, "left", 4.6, c) end
+		B("ToyBox", -14, -10, h, h + 2.4, 58, 62, rgb(230, 80, 80), Mat.SmoothPlastic)
+		for i, c in ipairs({ rgb(240, 200, 60), rgb(80, 180, 90), rgb(70, 130, 220) }) do B("Block", -20 + i * 1.8, -18.4 + i * 1.8, h, h + 1.6, 59, 60.6, c) end
+		lampAt(-22, h, 49)
+		bathroom(h, -4, 14, 47, 63.2)
+		sofa(10, h, 12, "back", 3)
+		plant(26, h, 6)
+		lampAt(11, h, 22, 40)
+	end
+	ROOMS[3] = function(h) -- игровая
+		B("PoolTable", -30, -16, h + 2.4, h + 3.4, 12, 20, rgb(30, 120, 70), Mat.Fabric)
+		B("PoolTable", -30.6, -15.4, h + 2.2, h + 3.2, 11.4, 20.6, WOOD, Mat.Wood)
+		B("TableLeg", -27, -19, h, h + 2.2, 14, 18, DARK, Mat.Wood)
+		for i = 0, 5 do
+			local q = deco(into, "Ball", Vector3.new(0.6, 0.6, 0.6), CFrame.new(at(-28 + i * 2, h + 3.7, 14 + (i * 3) % 5)), Color3.fromHSV(i / 6, 0.8, 0.95))
+			q.Shape = Enum.PartType.Ball
+		end
+		for i = 0, 4 do -- автоматы
+			local a = -34 + i * 7
+			B("Arcade", a - 1.8, a + 1.8, h, h + 8, 59.6, 63, Color3.fromHSV(i / 5, 0.7, 0.8))
+			local s = B("ArcadeScreen", a - 1.4, a + 1.4, h + 4, h + 6.6, 59.4, 59.6, rgb(20, 30, 60), Mat.Neon)
+			sign(s, Enum.NormalId.Right, ({ "ТАНКИ", "ЗОМБИ", "ГОНКИ", "ПОЛЁТ", "ЛУНА" })[i + 1], C_YEL, rgb(20, 30, 70))
+			chair(a, h, 56, "back", DARK)
+		end
+		sofa(14, h, 14, "back", 4)
+		tv(14, h, 40, 16, "ИГРАЕМ!")
+		B("TVWall", 4, 24, h, h + 14, 40.4, 41, DARK, Mat.Concrete)
+		lampAt(-22, h, 16, 40)
+		lampAt(-18, h, 50, 40)
+		lampAt(14, h, 24, 40)
+	end
+	ROOMS[4] = function(h) -- спортзал
+		B("GymFloor", -37, 29, h, h + 0.06, 1, 63, rgb(60, 64, 74), Mat.Rubber, true)
+		for i = 0, 2 do
+			local a = -32 + i * 8
+			B("Treadmill", a - 2, a + 2, h, h + 0.8, 5, 14, DARK, Mat.Metal)
+			B("Treadmill", a - 2, a + 2, h + 4.2, h + 5.2, 4.4, 5, accent, Mat.Metal)
+			B("Treadmill", a - 1.8, a - 1.5, h, h + 4.4, 4.6, 5, METAL, Mat.Metal)
+			B("Treadmill", a + 1.5, a + 1.8, h, h + 4.4, 4.6, 5, METAL, Mat.Metal)
+		end
+		for i = 0, 1 do
+			local b = 36 + i * 14
+			B("Bench", -30, -22, h + 1.4, h + 2, b, b + 3, accent, Mat.Fabric)
+			B("Bench", -27, -25, h, h + 1.4, b + 1, b + 2, DARK, Mat.Metal)
+			B("Barbell", -30, -29.7, h + 4, h + 4.3, b - 4, b + 7, METAL, Mat.Metal, true)
+			for _, e in ipairs({ -4, 6.4 }) do
+				deco(into, "Weight", Vector3.new(0.6, 3, 3), CFrame.new(at(-29.85, h + 4.15, b + e + 0.3)), DARK, Mat.Metal).Shape = Enum.PartType.Cylinder
+			end
+		end
+		for _, b in ipairs({ 24, 34 }) do -- груши
+			B("BagRope", -2.1, -1.9, h + 9, h + 14, b - 0.1, b + 0.1, DARK, nil, true)
+			B("Bag", -3.4, -0.6, h + 3, h + 9, b - 1.4, b + 1.4, rgb(170, 40, 40), Mat.Fabric)
+		end
+		B("Ring", 6, 26, h, h + 0.5, 46, 62, rgb(40, 90, 170), Mat.Fabric)
+		bathroom(h, 8, 26, 8, 22)
+		lampAt(-22, h, 18, 42)
+		lampAt(-18, h, 46, 42)
+		lampAt(14, h, 40, 42)
+	end
+	ROOMS[5] = function(h) -- кинотеатр
+		B("Carpet", -37, 29, h, h + 0.06, 1, 63, rgb(90, 24, 34), Mat.Fabric, true)
+		local s = B("Screen", -32, 22, h + 1.5, h + 13, 62.6, 63.1, C_WHITE)
+		sign(s, Enum.NormalId.Right, "ПОСЛЕДНИЙ РЕЙС", C_YEL, rgb(16, 26, 52))
+		light(s, 40, 0.7, rgb(150, 190, 255))
+		for r = 0, 3 do
+			local b, up = 42 - r * 9, r * 1.2
+			if r > 0 then B("Riser", -33, 23, h, h + up, b - 4.5, b + 4.5, rgb(70, 22, 30), Mat.Fabric) end
+			for _, a in ipairs({ -22, -5, 12 }) do sofa(a, h + up, b, "back", 4, rgb(170, 40, 46)) end
+		end
+		lampAt(-5, h, 8, 30)
+	end
+	ROOMS[6] = function(h) -- кабинет и библиотека
+		for i = 0, 4 do
+			local b = 4 + i * 12
+			B("Bookcase", -37.2, -34.6, h, h + 11, b, b + 10, WOOD, Mat.Wood)
+			for k = 0, 3 do
+				B("Books", -34.7, -34.4, h + 1 + k * 2.5, h + 2.8 + k * 2.5, b + 0.5, b + 9.5, Color3.fromHSV(((i * 4 + k) * 0.17) % 1, 0.5, 0.6), nil, true)
+			end
+		end
+		B("Desk", -14, 0, h + 3, h + 3.5, 44, 50, WOOD, Mat.Wood)
+		B("Desk", -13.6, -12.8, h, h + 3, 44.4, 49.6, WOOD, Mat.Wood)
+		B("Desk", -1.2, -0.4, h, h + 3, 44.4, 49.6, WOOD, Mat.Wood)
+		chair(-7, h, 53, "front", DARK)
+		B("Monitor", -9.4, -4.6, h + 4, h + 7, 45, 45.3, DARK)
+		B("Globe", 20, 21, h, h + 3, 52, 53, WOOD, Mat.Wood)
+		deco(into, "Globe", Vector3.new(4, 4, 4), CFrame.new(at(20.5, h + 5, 52.5)), rgb(50, 120, 190), Mat.SmoothPlastic).Shape = Enum.PartType.Ball
+		sofa(-20, h, 14, "back", 3, rgb(90, 60, 40))
+		sofa(8, h, 14, "back", 3, rgb(90, 60, 40))
+		plant(24, h, 6)
+		lampAt(-18, h, 20, 42)
+		lampAt(-8, h, 46, 42)
+		lampAt(14, h, 24, 42)
+	end
+	ROOMS[7] = function(h) -- музыка и танцы
+		for i = 0, 5 do
+			for j = 0, 4 do
+				B("Dance", -26 + i * 6, -20 + i * 6, h, h + 0.12, 20 + j * 6, 26 + j * 6, Color3.fromHSV(((i * 2 + j * 3) % 10) / 10, 0.75, 0.95), Mat.Neon, true).Transparency = 0.25
+			end
+		end
+		B("Stage", -24, 14, h, h + 1.5, 53, 63, DARK, Mat.Wood)
+		B("Piano", -20, -12, h + 1.5, h + 5.6, 57, 61, rgb(20, 20, 22), Mat.SmoothPlastic)
+		B("PianoKeys", -19.6, -12.4, h + 4.6, h + 4.9, 56, 57, C_WHITE, nil, true)
+		for _, a in ipairs({ 0, 3.4, 7 }) do
+			local q = P(into, "Drum", Vector3.new(2.2, 3, 3), CFrame.new(at(a, h + 2.6, 58)) * CFrame.Angles(0, 0, math.pi / 2), accent, Mat.SmoothPlastic)
+			q.Shape = Enum.PartType.Cylinder
+		end
+		for _, a in ipairs({ -27, 15 }) do B("Speaker", a, a + 3, h, h + 8, 58, 62, rgb(24, 24, 28), Mat.SmoothPlastic) end
+		local ball = deco(into, "DiscoBall", Vector3.new(4, 4, 4), CFrame.new(at(-8, h + 11, 34)), rgb(220, 225, 235), Mat.Glass)
+		ball.Shape, ball.Reflectance = Enum.PartType.Ball, 0.5
+		light(ball, 46, 1, rgb(220, 150, 255))
+		sofa(-14, h, 8, "back", 4)
+		sofa(12, h, 8, "back", 4)
+		lampAt(-6, h, 10, 36)
+	end
+	ROOMS[8] = function(h) -- бассейн: борт по колено, внутри вода
+		local W = rgb(80, 170, 215)
+		B("PoolTile", -37, 29, h, h + 0.06, 1, 63, TILE, Mat.Marble, true)
+		for _, r in ipairs({ { -33, 13, 20, 21 }, { -33, 13, 55, 56 }, { -33, -32, 21, 55 }, { 12, 13, 21, 55 } }) do
+			B("PoolEdge", r[1], r[2], h, h + 2.4, r[3], r[4], C_WHITE, Mat.Marble)
+		end
+		B("PoolWater", -32, 12, h + 0.1, h + 1.9, 21, 55, W, Mat.Glass, true).Transparency = 0.35
+		for i = 0, 3 do
+			local a = -28 + i * 12
+			rel(a, h, 10, "back", "Lounger", Vector3.new(3, 1.2, 7), Vector3.new(0, 0.6, 0), C_WHITE, Mat.Wood)
+			seat(a, h + 1.5, 10, "back", accent)
+			rel(a, h, 10, "back", "Lounger", Vector3.new(3, 3, 0.5), Vector3.new(0, 2.6, 2.4), accent, Mat.Fabric)
+		end
+		plant(24, h, 8)
+		plant(20, h, 58)
+		lampAt(-10, h, 12, 42)
+		light(B("Lamp", -12, -8, h + 13.5, h + 14, 36, 40, rgb(200, 235, 255), Mat.Neon, true), 46, 1, rgb(170, 225, 255))
+	end
+	ROOMS[9] = function(h) -- зимний сад
+		B("Lawn", -37, 29, h, h + 0.1, 1, 63, rgb(96, 150, 70), Mat.Grass, true)
+		B("Path", -37, 29, h + 0.1, h + 0.14, 28, 34, rgb(205, 190, 150), Mat.Ground, true)
+		for _, p in ipairs({ { -30, 10 }, { -14, 16 }, { 2, 9 }, { 18, 15 }, { -32, 46 }, { -16, 54 }, { 4, 47 }, { 20, 56 } }) do
+			B("Trunk", p[1] - 0.6, p[1] + 0.6, h, h + 6, p[2] - 0.6, p[2] + 0.6, rgb(105, 74, 50), Mat.Wood)
+			deco(into, "Leaves", Vector3.new(7, 7, 7), CFrame.new(at(p[1], h + 9, p[2])), rgb(70, 135, 60), Mat.Grass).Shape = Enum.PartType.Ball
+		end
+		for i = 0, 9 do
+			local q = deco(into, "Flower", Vector3.new(1.2, 1.2, 1.2), CFrame.new(at(-34 + i * 6.4, h + 0.9, i % 2 == 0 and 25.5 or 36.5)), Color3.fromHSV(i / 10, 0.7, 1), Mat.SmoothPlastic)
+			q.Shape = Enum.PartType.Ball
+		end
+		sofa(-6, h, 39, "front", 3, WOOD)
+		sofa(-22, h, 23, "back", 2, WOOD)
+		lampAt(-20, h, 20, 44)
+		lampAt(6, h, 46, 44)
+	end
+	ROOMS[10] = function(h) -- пентхаус
+		B("Rug", -30, 0, h, h + 0.08, 14, 44, rgb(60, 50, 90), Mat.Fabric, true)
+		sofa(-15, h, 18, "back", 5, rgb(235, 230, 220))
+		sofa(-15, h, 40, "front", 5, rgb(235, 230, 220))
+		B("CoffeeTable", -20, -10, h + 1.6, h + 2, 27, 31, DARK, Mat.Marble)
+		bed(-28, h, 56, "left", 8.4, rgb(210, 170, 60))
+		bathroom(h, 6, 26, 47, 63.2)
+		-- телескоп у окна: смотрит на луну
+		B("Tripod", 13.6, 14.4, h, h + 4, 7.6, 8.4, DARK, Mat.Metal)
+		deco(into, "Telescope", Vector3.new(6, 1.4, 1.4), CFrame.new(at(14, h + 5, 7)) * CFrame.Angles(0, 0, math.rad(35)), C_WHITE, Mat.Metal).Shape = Enum.PartType.Cylinder
+		for _, p in ipairs({ { -34, 6 }, { 0, 6 }, { 24, 6 }, { -34, 34 } }) do plant(p[1], h, p[2]) end
+		lampAt(-15, h, 29, 46)
+		lampAt(14, h, 24, 42)
+	end
+
+	-- крыша: переезжает вверх вместе с последним этажом
+	local function roof(n)
+		if C.roof then C.roof:Destroy() end
+		C.roof = folder("RoofTop", model)
+		into = C.roof
+		local h = n * HF
+		B("Roof", -39, 39, h - 1, h, -1, 65, DARK, Mat.Concrete)
+		for _, r in ipairs({ { -39, 39, -1, -0.2 }, { -39, 39, 64.2, 65 }, { -39, -38.2, -0.2, 64.2 }, { 38.2, 39, -0.2, 64.2 } }) do
+			B("Parapet", r[1], r[2], h, h + 2, r[3], r[4], accent, Mat.SmoothPlastic)
+		end
+		into = model
+	end
+
+	function C.setLevel(n)
+		n = max(0, min(MF.HOUSE_MAX, n))
+		for i = C.level, n + 1, -1 do
+			C.floors[i].model:Destroy()
+			C.floors[i] = nil
+		end
+		for i = C.level + 1, n do
+			local m = folder("Floor" .. i, model)
+			C.floors[i] = { model = m }
+			into = m
+			shell(i)
+			ROOMS[i]((i - 1) * HF)
+			into = model
+		end
+		C.level = n
+		for i = 1, n do C.floors[i].up.Enabled = i < n end
+		roof(n)
+	end
+	function C.inGarage(pos)
+		local a, b = pos.Z - ZC, LOT_X - pos.X
+		return a > -37 and a < -1 and b > 3 and b < 40 and abs(pos.Y - LOT_TOP) < 8
+	end
+
+	-- табличка у дорожки: купить или достроить
+	local post = B("HousePost", 24, 24.6, -0.6, 5, -5.4, -4.8, DARK, Mat.Metal)
+	local desk = B("HouseSign", 19.6, 29, 3.6, 8, -5.3, -4.9, accent, Mat.SmoothPlastic)
+	local gui = Instance.new("SurfaceGui")
+	gui.Face, gui.SizingMode, gui.PixelsPerStud, gui.LightInfluence = Enum.NormalId.Right, Enum.SurfaceGuiSizingMode.PixelsPerStud, 40, 0.3
+	gui.Parent = desk
+	local text = Instance.new("TextLabel")
+	text.Size, text.BackgroundTransparency, text.TextScaled = UDim2.fromScale(1, 1), 1, true
+	text.Font, text.TextColor3 = Enum.Font.GothamBlack, C_WHITE
+	text.Parent = gui
+	C.prompt = prompt(desk, "Коттедж", "Купить", 11)
+	local far = tag(desk, "", C_YEL, 7)
+	far.Parent.MaxDistance, far.Parent.Size = 500, UDim2.fromOffset(200, 34)
+	function C.label(big, above, act)
+		text.Text, far.Text, C.prompt.ActionText = big, above, act
+	end
+	C.setLevel(2)
+	return C
+end
+
+function MF.cottages()
+	local root = workspace:FindFirstChild("Cottages")
+	if root then root:Destroy() end
+	root = folder("Cottages", workspace)
+	local list = {}
+	for i = 1, #LOTS do
+		list[i] = cottage(i, root)
+		task.wait()
+	end
+	print("MapFeatures: коттеджей " .. #list)
+	return list
+end
+
 ---------------------------------------------------------------- БРУНО БАР: два этажа, внизу стойка, наверху зал с длинным столом
 -- Стойка, дверь и очередь стоят там же, где в Макдоналдсе (те же координаты × 1.7 от MapO): смену и гостей ведёт OutbreakServer.
 local BAR_IMAGE = "" -- номер своей картинки вывески после загрузки в Roblox: "rbxassetid://123"
@@ -772,12 +1445,18 @@ local function buildCity(root)
 	local function house(blk, cx, cz, rot)
 		local w, d, h = 18, 16, 11
 		local cf = CFrame.new(cx, 0.9, cz) * CFrame.Angles(0, rot, 0)
-		P(blk, "House", Vector3.new(w, h, d), cf * CFrame.new(0, h / 2, 0), midCols[rng:NextInteger(1, #midCols)], Mat.Plaster)
+		local body = P(blk, "House", Vector3.new(w, h, d), cf * CFrame.new(0, h / 2, 0), midCols[rng:NextInteger(1, #midCols)], Mat.Plaster)
+		local all = { body }
 		local rc = roofCols[rng:NextInteger(1, #roofCols)]
 		for _, s in ipairs({ -1, 1 }) do
-			W(blk, "Roof", Vector3.new(w + 1, 5, d / 2 + 0.5), cf * CFrame.new(0, h + 2.5, s * d / 4) * CFrame.Angles(0, (s > 0) and math.pi or 0, 0), rc)
+			table.insert(all, W(blk, "Roof", Vector3.new(w + 1, 5, d / 2 + 0.5), cf * CFrame.new(0, h + 2.5, s * d / 4) * CFrame.Angles(0, (s > 0) and math.pi or 0, 0), rc))
+			for _, x in ipairs({ -5.6, 5.6 }) do
+				table.insert(all, deco(blk, "Window", Vector3.new(3, 3, 0.3), cf * CFrame.new(x, 5.4, s * d / 2), rgb(90, 160, 210), Mat.Glass))
+			end
 		end
-		deco(blk, "Door", Vector3.new(3, 6, 0.3), cf * CFrame.new(0, 3, -d / 2 - 0.1), rgb(90, 60, 40), Mat.Wood)
+		table.insert(all, deco(blk, "Door", Vector3.new(3, 6, 0.3), cf * CFrame.new(0, 3, -d / 2 - 0.1), rgb(90, 60, 40), Mat.Wood))
+		openHouse(all, blk, 1.5, 0.3)
+		body:Destroy()
 	end
 	local plazaDone = false
 	for i = 1, #xs - 1 do
@@ -791,6 +1470,8 @@ local function buildCity(root)
 			local blk = folder("Block", m)
 			local r = sqrt(((bx - CX) / ((X1 - X0) / 2)) ^ 2 + ((bz - CZ) / ((Z1 - Z0) / 2)) ^ 2)
 			local roll = rng:NextNumber()
+			-- газон рельефа поднимался выше тротуара и пола бара: внутри квартала срезаем, землёй служит сам тротуар
+			table.insert(tunnelCarve, { CFrame.new(bx, 4, bz), Vector3.new(bw, 16, bd) })
 			if not plazaDone and abs(bx - CX) < 100 and abs(bz - CZ) < 90 then
 				-- центральная площадь с фонтаном
 				plazaDone = true
@@ -815,7 +1496,8 @@ local function buildCity(root)
 				end
 				stats.parks = stats.parks + 1
 			else
-				P(blk, "Sidewalk", Vector3.new(bw, 0.9, bd), CFrame.new(bx, 0.45, bz), C_CONC, Mat.Pavement)
+				local yard = r >= 0.78 -- на окраине во дворах трава, в центре плитка
+				P(blk, "Sidewalk", Vector3.new(bw, 0.9, bd), CFrame.new(bx, 0.45, bz), yard and rgb(96, 150, 70) or C_CONC, yard and Mat.Grass or Mat.Pavement)
 				if r < 0.42 then
 					-- центр: небоскрёбы на подиуме
 					local n = (bw > 110) and 2 or 1
@@ -854,11 +1536,15 @@ local function buildCity(root)
 							local hx = bx + qx * bw / 3
 							local hz = bz + qz * bd / 4
 							house(blk, hx, hz, (qz > 0) and math.pi or 0)
-							tree(blk, Vector3.new(hx + 12, 0.9, hz + qz * 12), 0.8)
+							if qx < 1 then tree(blk, Vector3.new(hx + bw / 6, 0.9, hz + qz * 4), 0.8) end
 							stats.houses = stats.houses + 1
 						end
 					end
 				end
+			end
+			if i == #xs - 1 and (j == 3 or j == 4 or j == 6 or j == 7) then -- участки под коттеджи игроков (MF.cottages)
+				blk:ClearAllChildren()
+				P(blk, "Sidewalk", Vector3.new(bw, 0.9, bd), CFrame.new(bx, 0.45, bz), rgb(96, 150, 70), Mat.Grass)
 			end
 			if i == #xs - 1 and j == 5 then -- квартал у въезда от городского аэропорта: вместо домов бар
 				for _, q in ipairs(blk:GetChildren()) do

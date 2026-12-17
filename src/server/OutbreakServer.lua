@@ -1346,6 +1346,9 @@ cafeEvent.Parent = Net
 local cafeGuests = Instance.new("Folder")
 cafeGuests.Name = "Guests"
 cafeGuests.Parent = workspace
+local homeFood = ServerStorage:FindFirstChild("HomeFood") or Instance.new("BindableEvent") -- еда с домашней кухни (MapFeatures)
+homeFood.Name = "HomeFood"
+homeFood.Parent = ServerStorage
 -- одно и то же заведение в двух видах: Макдоналдс у аэродрома (с кухней) и Бруно Бар в городе
 local function runCafe(bar)
 	local FOOD = bar and {
@@ -2027,6 +2030,10 @@ local function runCafe(bar)
 		pcall(function() api:Invoke("cafeEarn", p.UserId, COOK_PAY[kind] + (hot and 4 or 0), "Повар") end)
 	end)
 
+	homeFood.Event:Connect(function(p, kind)
+		if FOOD[kind] and typeof(p) == "Instance" and p.Parent and not hold[p] and not eating[p] then setHold(p, kind) end
+	end)
+
 	-- подсказка повару: что делать и куда идти (панель и стрелку рисует BotRace)
 	local kitchen = P(-251, FLOOR, 89)
 	local function hint(p)
@@ -2074,7 +2081,7 @@ local function runCafe(bar)
 				local hum, r = ch and ch:FindFirstChildOfClass("Humanoid"), ch and ch:FindFirstChild("HumanoidRootPart")
 				local far = not r and 1e6 or (r.Position - kitchen).Magnitude
 				local h = hold[p]
-				if h and (h.ch ~= ch or not hum or hum.Health <= 0 or (hum.SeatPart and not hum.SeatPart:IsDescendantOf(shop))
+				if h and (h.ch ~= ch or not hum or hum.Health <= 0 or (hum.SeatPart and workspace:FindFirstChild("Flights") and hum.SeatPart:IsDescendantOf(workspace.Flights))
 					or (not FOOD[h.kind] and (far > 60 or not now))) then
 					setHold(p, nil)
 				end

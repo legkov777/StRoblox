@@ -2767,6 +2767,8 @@ end
 -- вся карта стоит: лобби выпускает игроков только после этого, чтобы она не строилась у них на глазах
 task.spawn(function()
 	pcall(function() require(game:GetService("ServerScriptService"):WaitForChild("NaturalTerrain")).waitDone() end)
+	local okV, errV = pcall(function() require(game:GetService("ServerScriptService"):WaitForChild("MapFeatures")).openVillages() end)
+	if not okV then warn("FlyCrash: дома в деревнях: " .. tostring(errV)) end
 	workspace:SetAttribute("MapDone", true)
 	print(("FlyCrash: карта готова целиком через %.0f с после старта сервера"):format(workspace.DistributedGameTime))
 end)

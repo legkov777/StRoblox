@@ -800,7 +800,7 @@ task.spawn(function()
 	local shops = workspace:WaitForChild("Buildings", 120)
 	if not ev or not shops then return end
 	local CAS = game:GetService("ContextActionService")
-	local FOOD = { burger = true, fries = true }
+	local FOOD = { burger = true, fries = true, cola = true }
 	local hintBox = box("TextLabel", UDim2.fromOffset(520, 46), UDim2.new(0.5, 0, 0, 150))
 	hintBox.AnchorPoint = Vector2.new(0.5, 0)
 	hintBox.Font, hintBox.TextSize, hintBox.TextColor3 = Enum.Font.GothamBlack, 20, YELLOW
