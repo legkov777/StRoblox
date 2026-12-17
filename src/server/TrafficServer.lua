@@ -375,6 +375,7 @@ end
 ---------------------------------------------------------------- МАШИНЫ
 local cars = {}
 local pool = {}
+local roomAt -- ниже: свободно ли место под новую машину
 local wrecks = 0
 local api = ServerStorage:WaitForChild("FlyCrashAPI", 60)
 local spawnCivs -- BindableEvent из OutbreakServer: пассажиры в аэропорту
@@ -635,16 +636,29 @@ local function dispatch(kind, count, pos, task_)
 			end
 		end
 	end
-	while sent < count and #cars < CFG.MAX_CARS + 4 do
-		local at = nearestNode(pos, 300, 900) or nodes[math.random(#nodes)]
-		local c = spawnCar(kind, at)
-		if not c then break end
-		if routeTo(c, target) then
-			c.state, c.event, c.task = "Respond", pos, task_
-			setSiren(c, true)
+	local need = count - sent
+	if need <= 0 then return end
+	task.spawn(function()
+		for _ = 1, 20 do -- выезжают из разных мест или по очереди, а не все из одной точки
+			if need <= 0 or #cars >= CFG.MAX_CARS + 4 then return end
+			local at, bd = nil, math.huge
+			for _, n in ipairs(nodes) do
+				local d = n.deep and math.huge or Vector3.new(n.pos.X - pos.X, 0, n.pos.Z - pos.Z).Magnitude
+				if d >= 300 and d < 1400 and d < bd and #n.links > 0 and roomAt(n) then at, bd = n, d end
+			end
+			local c = at and spawnCar(kind, at)
+			if c then
+				need -= 1
+				if routeTo(c, target) then
+					c.state, c.event, c.task = "Respond", pos, task_
+					setSiren(c, true)
+				end
+			elseif at then
+				return -- нет моделей этого типа
+			end
+			task.wait(1.2)
 		end
-		sent += 1
-	end
+	end)
 end
 
 local function onPlaneCrash(pos)
@@ -724,6 +738,62 @@ local function playerBlocks(c)
 	return false
 end
 
+-- МАШИНЫ НЕ НАКЛАДЫВАЮТСЯ: прямоугольники кузовов на земле, проверка по четырём осям
+local playerCars = {} -- техника игроков (обновляет hazardTick)
+local function rectsTouch(ap, al, aLen, aW, bp, bl, bLen, bW, gap)
+	local dx, dz = bp.X - ap.X, bp.Z - ap.Z
+	local reach = (aLen + aW + bLen + bW) / 2 + gap
+	if dx * dx + dz * dz > reach * reach then return false end
+	local co = math.abs(al.X * bl.X + al.Z * bl.Z)
+	local si = math.abs(al.X * bl.Z - al.Z * bl.X)
+	if math.abs(dx * al.X + dz * al.Z) > (aLen + bLen * co + bW * si) / 2 + gap then return false end
+	if math.abs(dx * al.Z - dz * al.X) > (aW + bLen * si + bW * co) / 2 + gap then return false end
+	if math.abs(dx * bl.X + dz * bl.Z) > (bLen + aLen * co + aW * si) / 2 + gap then return false end
+	if math.abs(dx * bl.Z - dz * bl.X) > (bW + aLen * si + aW * co) / 2 + gap then return false end
+	return true
+end
+local function flatLook(v)
+	local f = Vector3.new(v.X, 0, v.Z)
+	return f.Magnitude > 0.01 and f.Unit or Vector3.new(0, 0, -1)
+end
+-- кто мешает машине продвинуться на move вперёд. Тот, кто сзади, не мешает: так слипшиеся разъезжаются
+local function blockedBy(c, at, look, move, players, way)
+	way = way or look
+	local nose = at + way * (move + 0.8)
+	local wA = math.min(c.ghost.Size.X, 9)
+	for _, o in ipairs(cars) do
+		if o ~= c and o.state ~= "Wrecked" then
+			local g = o.ghost
+			local op = g.Position
+			if math.abs(op.Y - at.Y) < 8 and (op.X - at.X) * way.X + (op.Z - at.Z) * way.Z > 0.5
+				and rectsTouch(nose, look, c.len, wA, op, flatLook(g.CFrame.LookVector), o.len, math.min(g.Size.X, 9), 0.4) then
+				return o
+			end
+		end
+	end
+	if players then
+		for _, v in ipairs(playerCars) do
+			if math.abs(v.pos.Y - at.Y) < 8 and (v.pos.X - at.X) * way.X + (v.pos.Z - at.Z) * way.Z > 0.5
+				and rectsTouch(nose, look, c.len, wA, v.pos, flatLook(v.look), v.len, v.car and v.width or math.min(v.width, 10), 1) then
+				return v
+			end
+		end
+	end
+	return nil
+end
+-- свободно ли место под новую машину
+roomAt = function(n, len)
+	local y = n.deep or nil
+	for _, o in ipairs(cars) do
+		local d = o.ghost.Position - n.pos
+		if Vector3.new(d.X, 0, d.Z).Magnitude < (o.len + (len or 30)) / 2 + 14 and (not y or math.abs(o.ghost.Position.Y - y) < 14) then return false end
+	end
+	for _, v in ipairs(playerCars) do
+		if Vector3.new(v.pos.X - n.pos.X, 0, v.pos.Z - n.pos.Z).Magnitude < v.len / 2 + 30 then return false end
+	end
+	return true
+end
+
 -- дистанция и перекрёсток: не въезжать в чужой кузов, на повороте сбрасывать скорость
 local function trafficLimit(c, want)
 	local pos, dir = carPos(c)
@@ -754,8 +824,11 @@ local function trafficLimit(c, want)
 			local side = math.abs(d:Dot(right))
 			local same = odir:Dot(dir) > 0.65
 			if same and ahead > 0 and side < 7 then
-				local gap = (c.len + o.len) * 0.5 + CFG.GAP
-				if ahead < gap then want = math.min(want, ahead < c.len * 0.8 and 0 or o.speed * 0.75) end
+				-- тормозим заранее: чем быстрее едем, тем раньше (сирена — 96, раньше не успевала)
+				local room = ahead - (c.len + o.len) * 0.5 - 6
+				if room < CFG.GAP + c.speed * c.speed / 100 then
+					want = math.min(want, room <= 0 and 0 or o.speed * 0.9 + math.sqrt(room * 2 * 45))
+				end
 			elseif not same and ahead > -2 and ahead < 32 and side < 10 then
 				local oa, ob = o.path[o.idx], o.path[o.idx + 1]
 				local orem = math.huge
@@ -780,8 +853,13 @@ local function step(c, dt)
 			c.state = "Cruise"
 			setSiren(c, false)
 			c.ghost.Spray.Water.Enabled = false
-			c.speed = c.cruise
-			arrive(c)
+			c.speed = 0
+			if c.queued and c.path[c.idx + 1] then -- стоял в очереди, не доехав: едет дальше с этого же места
+				c.queued = nil
+			else
+				c.queued = nil
+				arrive(c)
+			end
 		end
 		return
 	end
@@ -790,6 +868,46 @@ local function step(c, dt)
 	if os.clock() < (c.brakeUntil or 0) or playerBlocks(c) then want = 0 end
 	want = trafficLimit(c, want)
 	c.speed += math.clamp(want - c.speed, -80 * dt, 28 * dt)
+	-- последний рубеж: если шаг вперёд упирается в чужой кузов, стоим
+	local g = c.ghost
+	local drawn = c.draw or g.Position
+	drawn = Vector3.new(drawn.X, g.Position.Y, drawn.Z)
+	local look = flatLook(g.CFrame.LookVector)
+	-- на повороте кузов смещается не туда, куда смотрит: проверяем и настоящее направление хода
+	local lane = carPos(c)
+	local slide = Vector3.new(lane.X - drawn.X, 0, lane.Z - drawn.Z)
+	slide = slide.Magnitude > 0.6 and slide.Unit or nil
+	local far = c.speed * dt + c.speed * c.speed / 160
+	local blocker = blockedBy(c, drawn, look, far, true) or (slide and blockedBy(c, drawn, look, math.min(far, 5), true, slide))
+	c.hold = false
+	if blocker then
+		c.speed = math.max(0, c.speed - 160 * dt)
+		if blockedBy(c, drawn, look, c.speed * dt, true) or (slide and blockedBy(c, drawn, look, c.speed * dt, true, slide)) then
+			c.speed = 0
+			c.hold = true -- и кузов не доползает до полосы
+		end
+		-- приехали на вызов, а место занято: встаём в очередь за своими
+		if c.state == "Respond" and c.speed < 1 and c.event
+			and (blocker.state == "Work" or Vector3.new(c.event.X - drawn.X, 0, c.event.Z - drawn.Z).Magnitude < 140) then
+			c.queued = true
+			arrive(c)
+			return
+		end
+	end
+	if c.speed < 1 then c.still = (c.still or 0) + dt else c.still = math.max(0, (c.still or 0) - dt * 3) end
+	if c.speed < 1 then c.jam = (c.jam or 0) + dt elseif c.speed > 15 then c.jam = 0 end
+	if c.still > 12 and not c.broken then -- пробка надолго
+		if c.jam > 45 or not seenBy(viewers(), g.Position, g.Position.Y) then
+			releaseCar(c)
+			return
+		end
+		local a, b = c.path[c.idx], c.path[c.idx + 1]
+		if c.still > 22 and a and b then -- на глазах не исчезает, а разворачивается
+			c.t = math.max(0, Vector3.new(b.pos.X - a.pos.X, 0, b.pos.Z - a.pos.Z).Magnitude - c.t)
+			c.path, c.idx, c.still = { b, a }, 1, 0
+			if c.state == "Respond" then c.state = "Cruise" setSiren(c, false) end
+		end
+	end
 	if c.speed < 0.8 and c.state ~= "Work" then
 		c.waitT = (c.waitT or 0) + dt
 		-- оба стоят друг напротив друга: этот получает приоритет и проезжает
@@ -877,10 +995,21 @@ local function place(c, dt)
 	local flat = Vector3.new(ahead.X - lane.X, 0, ahead.Z - lane.Z)
 	if flat.Magnitude < 1 then flat = Vector3.new(dir.X, 0, dir.Z) end
 	local desired = math.atan2(-flat.X, -flat.Z)
-	if c.state == "Work" and c.task == "block" then desired += math.pi / 2 end
+	if c.state == "Work" and c.task == "block" then
+		-- поперёк дороги полиция встаёт, только если рядом никого: иначе развернулась бы прямо в соседа
+		if c.across == nil then
+			c.across = true
+			for _, o in ipairs(cars) do
+				if o ~= c and (o.ghost.Position - c.ghost.Position).Magnitude < (c.len + o.len) / 2 + 8 then c.across = false break end
+			end
+		end
+		if c.across then desired += math.pi / 2 end
+	else
+		c.across = nil
+	end
 	if not c.yaw then c.yaw = desired end
 	local diff = math.atan2(math.sin(desired - c.yaw), math.cos(desired - c.yaw))
-	local rate = 3.6 / (1 + c.speed / 34)
+	local rate = c.hold and 0 or 3.6 / (1 + c.speed / 34)
 	c.yaw += math.clamp(diff, -rate * dt, rate * dt)
 	-- руль: чем больше ещё доворачивать, тем сильнее вывернуты передние колёса
 	local steer = math.clamp(diff / 0.55, -1, 1)
@@ -889,16 +1018,35 @@ local function place(c, dt)
 		c.ghost:SetAttribute("Steer", steer)
 	end
 	c.draw = c.draw or lane
+	local draw0 = c.draw
 	local to = Vector3.new(lane.X - c.draw.X, 0, lane.Z - c.draw.Z)
 	local dist = to.Magnitude
-	if dist > 30 then
+	if dist > 30 and not c.hold then
 		c.draw = lane
-	elseif dist > 0.05 then
+	elseif dist > 0.05 and not c.hold then
 		-- догоняем полосу не быстрее хода: на прямом это незаметно, на углу получается дуга
 		local follow = math.max(c.speed, 6) * dt + dist * math.min(0.2, dt * 2)
 		c.draw += to.Unit * math.min(dist, follow)
 	end
 	local look = CFrame.Angles(0, c.yaw, 0).LookVector
+	-- новое положение не должно задеть соседа, которого старое не задевало: иначе остаёмся как стояли
+	if c.yaw0 then
+		local look0 = CFrame.Angles(0, c.yaw0, 0).LookVector
+		local w = math.min(c.ghost.Size.X, 9)
+		local y = c.ghost.Position.Y
+		for _, o in ipairs(cars) do
+			if o ~= c and math.abs(o.ghost.Position.Y - y) < 8 then
+				local ol, ow = flatLook(o.ghost.CFrame.LookVector), math.min(o.ghost.Size.X, 9)
+				if rectsTouch(c.draw, look, c.len, w, o.ghost.Position, ol, o.len, ow, 0.1)
+					and not rectsTouch(draw0, look0, c.len, w, o.ghost.Position, ol, o.len, ow, 0.1) then
+					c.draw, c.yaw, look = draw0, c.yaw0, look0
+					c.speed = 0
+					break
+				end
+			end
+		end
+	end
+	c.yaw0 = c.yaw
 	local hl = c.len * 0.35
 	local deep = tunnelY(c)
 	local yf, yb = groundY(c.draw + look * hl, deep), groundY(c.draw - look * hl, deep)
@@ -982,13 +1130,7 @@ local function spawnTick()
 			if (c.ghost.Position - pp).Magnitude < CFG.DESPAWN then around += 1 end
 		end
 		if around < CFG.MAX_PER_PLAYER then
-			local function free(n)
-				for _, c in ipairs(cars) do
-					local d = c.ghost.Position - n.pos
-					if Vector3.new(d.X, 0, d.Z).Magnitude < 40 and (not n.deep or math.abs(c.ghost.Position.Y - n.deep) < 14) then return false end
-				end
-				return true
-			end
+			local free = roomAt
 			-- сначала тоннели/гаражи в округе
 			local hidden = {}
 			for _, n in ipairs(getHiddenNodes()) do
@@ -1080,6 +1222,7 @@ local function hazardTick()
 	if api then
 		local ok, list = pcall(function() return api:Invoke("vehicles") end)
 		if ok and type(list) == "table" then
+			playerCars = list
 			local okH, errH = pcall(huntTick, list, 0.15)
 			if not okH then warn("FlyCrash трафик: погоня: " .. tostring(errH)) end
 			for _, v in ipairs(list) do
@@ -1352,7 +1495,7 @@ local function freeDrive(car, goal, want, dt)
 	local look = CFrame.Angles(0, car.yaw, 0).LookVector
 	local nxt = pos + look * car.speed * dt
 	local wall = car.speed > 1 and workspace:Raycast(eye, look * (car.len / 2 + 2 + car.speed * dt), wallRay)
-	if wall and wall.Normal.Y < 0.5 then
+	if (wall and wall.Normal.Y < 0.5) or (car.speed > 0.5 and blockedBy(car, pos, look, car.speed * dt, false)) then
 		car.speed = 0
 		car.stuck = (car.stuck or 0) + dt
 		nxt = pos
@@ -1387,6 +1530,7 @@ local function huntDrive(car, dt)
 		if to and to.Magnitude < 20 and #node.links > 0 then
 			car.path, car.idx, car.t = { node, node.links[math.random(#node.links)] }, 1, 0
 			car.state, car.hunt, car.home = "Cruise", nil, nil
+			car.yaw0 = nil
 			return
 		end
 		if os.clock() > car.leaveAt + 40 or (os.clock() > car.leaveAt + 8 and not seenBy(viewers(), car.draw)) then

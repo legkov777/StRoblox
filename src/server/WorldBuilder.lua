@@ -1106,6 +1106,64 @@ do
 			end
 		end
 	end
+	-- перекрёстки: каждая дорога сглаживалась отдельно, и на пересечении одна ложилась мостом поперёк другой.
+	-- Поднимаем нижнюю до верхней и даём ровную площадку, подъём к ней пологий
+	do
+		local cross = {}
+		for i = 1, #segs do
+			for j = i + 1, #segs do
+				local a, b = segs[i], segs[j]
+				local ax, bx = a.dir.X ~= 0, b.dir.X ~= 0
+				local function near(sg, x, z)
+					local t = (x - sg.start.X) * sg.dir.X + (z - sg.start.Z) * sg.dir.Z
+					if t < -ROAD_W / 2 - 1 or t > sg.L + ROAD_W / 2 + 1 then return nil end
+					return t
+				end
+				if ax ~= bx then
+					local x, z = ax and b.start.X or a.start.X, ax and a.start.Z or b.start.Z
+					local ta, tb = near(a, x, z), near(b, x, z)
+					if ta and tb then table.insert(cross, { a, ta, b, tb }) end
+				elseif (ax and math.abs(a.start.Z - b.start.Z) < 1) or (not ax and math.abs(a.start.X - b.start.X) < 1) then
+					for _, e in ipairs({ b.start, b.start + b.dir * b.L }) do -- дороги в одну линию: общий конец
+						local ta = near(a, e.X, e.Z)
+						if ta then table.insert(cross, { a, ta, b, (e - b.start).Magnitude }) end
+					end
+				end
+			end
+		end
+		local FLAT = 52 -- полудлина ровной площадки: сглаживание ниже её не перекосит
+		local G = 0.04 * SAMPLE
+		for _ = 1, 40 do
+			local changed = false
+			for _, c in ipairs(cross) do
+				local hi = -math.huge
+				for s = 1, 3, 2 do
+					for k, t in ipairs(c[s].ts) do
+						if math.abs(t - c[s + 1]) <= FLAT then hi = math.max(hi, c[s].raw[k]) end
+					end
+				end
+				for s = 1, 3, 2 do
+					for k, t in ipairs(c[s].ts) do
+						if math.abs(t - c[s + 1]) <= FLAT and c[s].raw[k] < hi - 0.01 then
+							c[s].raw[k] = hi
+							changed = true
+						end
+					end
+				end
+			end
+			for _, sg in ipairs(segs) do -- только поднимаем: так всё сходится
+				local raw = sg.raw
+				for k = 2, #raw do
+					if raw[k] < raw[k - 1] - G - 0.001 then raw[k] = raw[k - 1] - G changed = true end
+				end
+				for k = #raw - 1, 1, -1 do
+					if raw[k] < raw[k + 1] - G - 0.001 then raw[k] = raw[k + 1] - G changed = true end
+				end
+			end
+			if not changed then break end
+		end
+		print(("FlyCrash: перекрёстков выровнено: %d"):format(#cross))
+	end
 	task.wait()
 
 	local function smooth(a)
@@ -1169,6 +1227,12 @@ do
 			part(roads, "Road", Vector3.new(ROAD_W, 1.6, len + 0.6), cf * CFrame.new(0, 0.5, 0), ASPHALT, { Material = Enum.Material.Asphalt })
 			local mid = (A + B) / 2
 			local under = workspace:Raycast(Vector3.new(mid.X, mid.Y + 2, mid.Z), Vector3.new(0, -120, 0), tparams)
+			-- дорога поднялась над землёй: насыпь, чтобы плита не висела в воздухе
+			if under and mid.Y - under.Position.Y > 5 and mid.Y - under.Position.Y <= 16
+				and require(game:GetService("ServerScriptService").NaturalTerrain).riverDeck(mid.X, mid.Z) == nil then
+				local gap = mid.Y - under.Position.Y
+				Terrain:FillBlock(cf * CFrame.new(0, -2.4 - gap / 2, 0), Vector3.new(ROAD_W + 22, gap, len + 6), Enum.Material.Grass)
+			end
 			if under and mid.Y - under.Position.Y > 14 then
 				local gap = mid.Y - under.Position.Y
 				part(roads, "Pier", Vector3.new(5, gap, 5), CFrame.new(mid.X, under.Position.Y + gap / 2, mid.Z),
