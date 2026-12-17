@@ -205,6 +205,59 @@ Net:GetAttributeChangedSignal("BotSay"):Connect(function()
 end)
 render()
 
+---------------------------------------------------------------- ОБЩЕЕ УПРАВЛЕНИЕ СПИСКАМИ (такси, карта, банк)
+-- Если кнопка на экране выделена («два квадрата»), Roblox сам забирает крестовину и A, и список их не получает.
+-- Поэтому на время списка выделение снимаем и навигацию выключаем, а нажатия геймпада слушаем ещё и напрямую.
+local padLast, padLists = {}, 0 -- когда кнопку последний раз получило действие; сколько списков открыто
+local function padBackup(when, fn) -- запасной путь: нажатие есть, а до действия не дошло
+	return UserInputService.InputBegan:Connect(function(input)
+		local key = input.KeyCode
+		if string.sub(input.UserInputType.Name, 1, 7) ~= "Gamepad" or not when(key) or game:GetService("GuiService").MenuIsOpen then return end
+		local at = os.clock()
+		task.delay(0.05, function()
+			if (padLast[key] or 0) < at - 0.05 and when(key) then
+				padLast[key] = os.clock()
+				fn(key)
+			end
+		end)
+	end)
+end
+local function padMenu(name, priority, binds) -- binds: { { что делать, клавиши… }, … }; возвращает «закрыть»
+	local CAS, gs = game:GetService("ContextActionService"), game:GetService("GuiService")
+	local does, keys, alive, born = {}, {}, true, os.clock()
+	for _, d in ipairs(binds) do
+		for i = 2, #d do
+			does[d[i]] = d[1]
+			table.insert(keys, d[i])
+		end
+	end
+	local function nav(on)
+		pcall(function()
+			if not on then gs.SelectedObject = nil end
+			gs.AutoSelectGuiEnabled = on
+			gs.GuiNavigationEnabled = on
+		end)
+	end
+	padLists += 1
+	nav(false)
+	CAS:BindActionAtPriority(name, function(_, state, input)
+		if state == Enum.UserInputState.Begin and alive then
+			padLast[input.KeyCode] = os.clock()
+			does[input.KeyCode]()
+		end
+		return Enum.ContextActionResult.Sink
+	end, false, priority, table.unpack(keys))
+	local con = padBackup(function(key) return alive and does[key] ~= nil and os.clock() - born > 0.15 end, function(key) does[key]() end)
+	return function()
+		if not alive then return end
+		alive = false
+		con:Disconnect()
+		CAS:UnbindAction(name)
+		padLists -= 1
+		if padLists == 0 then nav(true) end
+	end
+end
+
 ---------------------------------------------------------------- ЗВУК МОТОРОВ
 task.spawn(function()
 	local flights = workspace:WaitForChild("Flights", 120)
@@ -980,12 +1033,12 @@ task.spawn(function()
 		return q
 	end
 	local yes, no = button(10, Color3.fromRGB(30, 140, 80)), button(226, Color3.fromRGB(170, 60, 50))
-	local queue, cur = {}, nil
+	local queue, cur, stop = {}, nil, nil
 	local function close()
 		cur = nil
 		panel2.Visible = false
-		CAS:UnbindAction("HouseYes")
-		CAS:UnbindAction("HouseNo")
+		if stop then stop() end
+		stop = nil
 	end
 	local function answer(ok)
 		if cur then
@@ -998,12 +1051,6 @@ task.spawn(function()
 	ev.OnClientEvent:Connect(function(id, name)
 		table.insert(queue, { id = id, name = tostring(name), t = os.clock() })
 	end)
-	local function act(name, ok, ...)
-		CAS:BindActionAtPriority(name, function(_, state)
-			if state == Enum.UserInputState.Begin then answer(ok) end
-			return Enum.ContextActionResult.Sink
-		end, false, 9000, ...)
-	end
 	local prompts, scanAt = {}, 0
 	while true do
 		task.wait(0.2)
@@ -1017,8 +1064,10 @@ task.spawn(function()
 				yes.Text = (pad and "▲ · " or (touch and "" or "Y · ")) .. "ПУСТИТЬ"
 				no.Text = (pad and "▼ · " or (touch and "" or "N · ")) .. "НЕТ"
 				panel2.Visible = true
-				act("HouseYes", true, Enum.KeyCode.DPadUp, Enum.KeyCode.Y)
-				act("HouseNo", false, Enum.KeyCode.DPadDown, Enum.KeyCode.N)
+				stop = padMenu("HouseAsk", 9000, {
+					{ function() answer(true) end, Enum.KeyCode.DPadUp, Enum.KeyCode.Y },
+					{ function() answer(false) end, Enum.KeyCode.DPadDown, Enum.KeyCode.N },
+				})
 			end
 		end
 		if os.clock() > scanAt then
@@ -1066,15 +1115,17 @@ task.spawn(function()
 	title.Font, title.TextSize, title.TextColor3 = Enum.Font.GothamBlack, 18, YELLOW
 	title.Parent = phone
 	local rows2 = {}
+	local stop
 	local function close()
 		if not open then return end
 		open = false
 		phone.Visible = false
-		for _, n in ipairs({ "TaxiUp", "TaxiDown", "TaxiOk", "TaxiNo" }) do CAS:UnbindAction(n) end
+		if stop then stop() end
+		stop = nil
 	end
 	local function paint()
 		local pad = string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad"
-		title.Text = busy and "ТАКСИ УЖЕ ЕДЕТ" or (pad and "КУДА ЕДЕМ?  A — вызвать" or "КУДА ЕДЕМ?")
+		title.Text = busy and "ТАКСИ УЖЕ ЕДЕТ" or (pad and "КУДА ЕДЕМ?  LB/RB · A" or "КУДА ЕДЕМ?")
 		for i = 1, ROWS2 do
 			local r, d = rows2[i], list[i]
 			r.Visible = d ~= nil
@@ -1103,12 +1154,6 @@ task.spawn(function()
 		r.Activated:Connect(function() choose(i) end)
 		rows2[i] = r
 	end
-	local function act(name, fn, ...)
-		CAS:BindActionAtPriority(name, function(_, state)
-			if state == Enum.UserInputState.Begin then fn() end
-			return Enum.ContextActionResult.Sink
-		end, false, 9500, ...)
-	end
 	local function canCall()
 		local c = player.Character
 		local h = c and c:FindFirstChildOfClass("Humanoid")
@@ -1129,23 +1174,32 @@ task.spawn(function()
 		open = true
 		phone.Visible = true
 		paint()
-		act("TaxiUp", function() pick = (pick - 2) % #list + 1 paint() end, Enum.KeyCode.DPadUp, Enum.KeyCode.Up)
-		act("TaxiDown", function() pick = pick % #list + 1 paint() end, Enum.KeyCode.DPadDown, Enum.KeyCode.Down)
-		act("TaxiOk", function() choose() end, Enum.KeyCode.ButtonA, Enum.KeyCode.ButtonX, Enum.KeyCode.Return)
-		act("TaxiNo", close, Enum.KeyCode.ButtonB)
+		if stop then stop() end
+		stop = padMenu("TaxiList", 9500, {
+			{ function() pick = (pick - 2) % #list + 1 paint() end, Enum.KeyCode.DPadUp, Enum.KeyCode.ButtonL1, Enum.KeyCode.Up },
+			{ function() pick = pick % #list + 1 paint() end, Enum.KeyCode.DPadDown, Enum.KeyCode.ButtonR1, Enum.KeyCode.Down },
+			{ function() choose() end, Enum.KeyCode.ButtonA, Enum.KeyCode.ButtonX, Enum.KeyCode.Return },
+			{ close, Enum.KeyCode.ButtonB },
+		})
 	end)
-	CAS:BindActionAtPriority("TaxiCall", function(_, state)
+	CAS:BindActionAtPriority("TaxiCall", function(_, state, input)
 		if not open and not canCall() then return Enum.ContextActionResult.Pass end
-		if state == Enum.UserInputState.Begin then flip() end
+		if state == Enum.UserInputState.Begin then
+			padLast[input.KeyCode] = os.clock()
+			flip()
+		end
 		return Enum.ContextActionResult.Sink
-	end, false, 5500, Enum.KeyCode.DPadLeft, Enum.KeyCode.T)
+	end, false, 5500, Enum.KeyCode.DPadLeft, Enum.KeyCode.ButtonL1, Enum.KeyCode.T)
+	padBackup(function(key)
+		return (key == Enum.KeyCode.DPadLeft or key == Enum.KeyCode.ButtonL1) and padLists == 0 and canCall()
+	end, flip)
 	while true do
 		task.wait(0.25)
 		local ok = canCall()
 		if open and not ok then close() end
 		call.Visible = ok
 		local pad = string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad"
-		call.Text = (pad and "◀ " or (touch and "" or "T · ")) .. "ТАКСИ"
+		call.Text = (pad and "LB · " or (touch and "" or "T · ")) .. "ТАКСИ"
 	end
 end)
 
@@ -1380,22 +1434,17 @@ task.spawn(function()
 				end
 			end
 		end
-		help.Text = pad and ("▲▼ выбрать · A метка · Y крупнее" .. (seat and "" or " · X такси сюда") .. " · B закрыть")
+		help.Text = pad and ("LB/RB или ▲▼ · A метка · Y крупнее" .. (seat and "" or " · X такси сюда") .. " · B закрыть")
 			or (touch and "Нажми на место, чтобы поставить метку. Нажми на карту, чтобы закрыть" or ("↑↓ выбрать · Enter метка · Z крупнее" .. (seat and "" or " · T такси сюда") .. " · Tab закрыть"))
 		layout()
 	end
-	local ACTS = { "MapUp", "MapDown", "MapOk", "MapZoom", "MapTaxi", "MapNo" }
+	local stop
 	local function close()
 		if not open then return end
 		open = false
 		over.Enabled = false
-		for _, n in ipairs(ACTS) do CAS:UnbindAction(n) end
-	end
-	local function act(name, fn, ...)
-		CAS:BindActionAtPriority(name, function(_, state)
-			if state == Enum.UserInputState.Begin then fn() end
-			return Enum.ContextActionResult.Sink
-		end, false, 9400, ...)
+		if stop then stop() end
+		stop = nil
 	end
 	local function usable()
 		local r, seat, veh = me()
@@ -1410,20 +1459,22 @@ task.spawn(function()
 		open = true
 		over.Enabled = true
 		paint()
-		act("MapUp", function() pick = (pick - 2) % #list + 1 paint() end, Enum.KeyCode.DPadUp, Enum.KeyCode.Up)
-		act("MapDown", function() pick = pick % #list + 1 paint() end, Enum.KeyCode.DPadDown, Enum.KeyCode.Down)
-		act("MapOk", function() setGoal(list[pick]) paint() end, Enum.KeyCode.ButtonA, Enum.KeyCode.Return)
-		act("MapZoom", function() zoom = not zoom paint() end, Enum.KeyCode.ButtonY, Enum.KeyCode.Z)
-		act("MapTaxi", function()
-			local d = list[pick]
-			local _, seat = me()
-			local ev = Net:FindFirstChild("Taxi")
-			if d and ev and not seat and d.id ~= "isle" and d.id ~= "car" then
-				ev:FireServer("go", d.id)
-				close()
-			end
-		end, Enum.KeyCode.ButtonX, Enum.KeyCode.T)
-		act("MapNo", close, Enum.KeyCode.ButtonB, Enum.KeyCode.Tab)
+		stop = padMenu("MapList", 9400, {
+			{ function() pick = (pick - 2) % #list + 1 paint() end, Enum.KeyCode.DPadUp, Enum.KeyCode.ButtonL1, Enum.KeyCode.Up },
+			{ function() pick = pick % #list + 1 paint() end, Enum.KeyCode.DPadDown, Enum.KeyCode.ButtonR1, Enum.KeyCode.Down },
+			{ function() setGoal(list[pick]) paint() end, Enum.KeyCode.ButtonA, Enum.KeyCode.Return },
+			{ function() zoom = not zoom paint() end, Enum.KeyCode.ButtonY, Enum.KeyCode.Z },
+			{ function()
+				local d = list[pick]
+				local _, seat = me()
+				local ev = Net:FindFirstChild("Taxi")
+				if d and ev and not seat and d.id ~= "isle" and d.id ~= "car" then
+					ev:FireServer("go", d.id)
+					close()
+				end
+			end, Enum.KeyCode.ButtonX, Enum.KeyCode.T },
+			{ close, Enum.KeyCode.ButtonB, Enum.KeyCode.Tab },
+		})
 	end
 	for i = 1, ROWS3 do
 		local q = Instance.new("TextButton")
@@ -1448,15 +1499,23 @@ task.spawn(function()
 	btn.Font, btn.TextSize, btn.TextColor3 = Enum.Font.GothamBlack, 15, TEXT
 	btn.Selectable = false
 	btn.Activated:Connect(show)
-	CAS:BindActionAtPriority("MapOpen", function(_, state, input)
-		local ok, _, veh = usable()
+	local function mapKey(key)
+		local ok, seat, veh = usable()
+		if not ok then return false end
+		if key == Enum.KeyCode.ButtonR1 then return not seat end -- за рулём RB — это газ
 		-- в вооружённой технике крестовина вверх занята оружием
-		if not ok or (veh and input.KeyCode == Enum.KeyCode.DPadUp and (veh:GetAttribute("FCArmed") == true or veh:GetAttribute("FCTank") == true)) then
-			return Enum.ContextActionResult.Pass
+		if key == Enum.KeyCode.DPadUp then return not (veh and (veh:GetAttribute("FCArmed") == true or veh:GetAttribute("FCTank") == true)) end
+		return key == Enum.KeyCode.Tab
+	end
+	CAS:BindActionAtPriority("MapOpen", function(_, state, input)
+		if not mapKey(input.KeyCode) then return Enum.ContextActionResult.Pass end
+		if state == Enum.UserInputState.Begin then
+			padLast[input.KeyCode] = os.clock()
+			show()
 		end
-		if state == Enum.UserInputState.Begin then show() end
 		return Enum.ContextActionResult.Sink
-	end, false, 5400, Enum.KeyCode.DPadUp, Enum.KeyCode.Tab)
+	end, false, 5400, Enum.KeyCode.DPadUp, Enum.KeyCode.ButtonR1, Enum.KeyCode.Tab)
+	padBackup(function(key) return padLists == 0 and mapKey(key) end, show)
 
 	---------------- метка в мире: видна сквозь всё, с расстоянием
 	local post = Instance.new("Part")
@@ -1485,7 +1544,7 @@ task.spawn(function()
 				slowAt = os.clock() + 1
 				pts = points()
 				local pad = string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad"
-				btn.Text = (pad and "▲ " or (touch and "" or "Tab · ")) .. "КАРТА"
+				btn.Text = (pad and (seat and "▲ · " or "RB · ") or (touch and "" or "Tab · ")) .. "КАРТА"
 				for _, m in ipairs(mMarks) do m[1]:Destroy() end
 				mMarks = {}
 				for _, d in ipairs(pts) do
@@ -1496,7 +1555,7 @@ task.spawn(function()
 				for x, z in string.gmatch(Net:GetAttribute("PtAtm") or "", "(-?[%d%.]+),(-?[%d%.]+)") do -- банкоматы: только на мини-карте
 					table.insert(mMarks, { marker(mini, "$", rgb(24, 110, 76), 15), { id = "atm", x = tonumber(x), z = tonumber(z) }, false })
 				end
-				hintL.Text = goal and (goal.name .. "  " .. far(goal.x, goal.z, at)) or (pad and "▲ большая карта" or "Tab — большая карта")
+				hintL.Text = goal and (goal.name .. "  " .. far(goal.x, goal.z, at)) or (pad and (seat and "▲ большая карта" or "RB — большая карта") or "Tab — большая карта")
 				if open then
 					local id = list[pick] and list[pick].id
 					list = points()
@@ -1563,20 +1622,21 @@ task.spawn(function()
 	local cashL, bankL = text(42, 26, 18, TEXT), text(68, 28, 20, GREEN)
 	local help = text(360, 24, 13, TEXT)
 	local ITEMS = { { "Положить $100", 100 }, { "Положить $1000", 1000 }, { "Положить всё", 1e9 }, { "Снять $100", -100 }, { "Снять $1000", -1000 }, { "Снять всё", -1e9 } }
-	local rows4, pick, open, from = {}, 1, false, nil
+	local rows4, pick, open, from, stop = {}, 1, false, nil, nil
 	local function paint()
 		local pad = string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad"
 		for i, r in ipairs(rows4) do
 			r.BackgroundColor3 = i == pick and YELLOW or (ITEMS[i][2] > 0 and Color3.fromRGB(26, 70, 48) or Color3.fromRGB(30, 50, 84))
 			r.TextColor3 = i == pick and Color3.fromRGB(20, 20, 20) or TEXT
 		end
-		help.Text = pad and "▲▼ выбрать · A готово · B закрыть" or (touch and "Нажми кнопку. Отойди, чтобы закрыть" or "↑↓ выбрать · Enter готово · Q закрыть")
+		help.Text = pad and "LB/RB или ▲▼ · A готово · B закрыть" or (touch and "Нажми кнопку. Отойди, чтобы закрыть" or "↑↓ выбрать · Enter готово · Q закрыть")
 	end
 	local function close()
 		if not open then return end
 		open = false
 		win.Visible = false
-		for _, n in ipairs({ "BankUp", "BankDown", "BankOk", "BankNo" }) do CAS:UnbindAction(n) end
+		if stop then stop() end
+		stop = nil
 	end
 	local function go(i)
 		pick = i or pick
@@ -1592,12 +1652,6 @@ task.spawn(function()
 		r.Activated:Connect(function() go(i) end)
 		rows4[i] = r
 	end
-	local function act(name, fn, ...)
-		CAS:BindActionAtPriority(name, function(_, state)
-			if state == Enum.UserInputState.Begin then fn() end
-			return Enum.ContextActionResult.Sink
-		end, false, 9450, ...)
-	end
 	ev.OnClientEvent:Connect(function(cash, bank)
 		cashL.Text = "С собой: $" .. tostring(cash)
 		bankL.Text = "На счёте: $" .. tostring(bank)
@@ -1607,10 +1661,12 @@ task.spawn(function()
 		open, pick = true, 1
 		win.Visible = true
 		paint()
-		act("BankUp", function() pick = (pick - 2) % #ITEMS + 1 paint() end, Enum.KeyCode.DPadUp, Enum.KeyCode.Up)
-		act("BankDown", function() pick = pick % #ITEMS + 1 paint() end, Enum.KeyCode.DPadDown, Enum.KeyCode.Down)
-		act("BankOk", function() go() end, Enum.KeyCode.ButtonA, Enum.KeyCode.Return)
-		act("BankNo", close, Enum.KeyCode.ButtonB, Enum.KeyCode.Q)
+		stop = padMenu("BankList", 9450, {
+			{ function() pick = (pick - 2) % #ITEMS + 1 paint() end, Enum.KeyCode.DPadUp, Enum.KeyCode.ButtonL1, Enum.KeyCode.Up },
+			{ function() pick = pick % #ITEMS + 1 paint() end, Enum.KeyCode.DPadDown, Enum.KeyCode.ButtonR1, Enum.KeyCode.Down },
+			{ function() go() end, Enum.KeyCode.ButtonA, Enum.KeyCode.Return },
+			{ close, Enum.KeyCode.ButtonB, Enum.KeyCode.Q },
+		})
 	end)
 
 	local heist = box("TextLabel", UDim2.fromOffset(470, 50), UDim2.new(0.5, 0, 0, 108))
