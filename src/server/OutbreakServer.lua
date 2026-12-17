@@ -2135,6 +2135,23 @@ local function runCafe(bar)
 	end
 end
 task.spawn(runCafe, false)
+-- ставит фигуру подошвами на точку: у разных моделей «середина» в разных местах (у охраны — голова), меряем по ногам
+local function standOn(m, at, dir)
+	m:PivotTo(CFrame.lookAt(at, at + dir))
+	local low, any = math.huge, math.huge
+	for _, q in ipairs(m:GetDescendants()) do
+		if q:IsA("BasePart") then
+			local u = q.CFrame
+			local h = (math.abs(u.RightVector.Y) * q.Size.X + math.abs(u.UpVector.Y) * q.Size.Y + math.abs(u.LookVector.Y) * q.Size.Z) / 2
+			local n = string.lower(q.Name)
+			if string.find(n, "leg", 1, true) or string.find(n, "foot", 1, true) then low = math.min(low, q.Position.Y - h) end
+			if q.Transparency < 1 then any = math.min(any, q.Position.Y - h) end
+		end
+	end
+	if low == math.huge then low = any end
+	if low < math.huge then m:PivotTo(m:GetPivot() + Vector3.new(0, at.Y - low, 0)) end
+	return m:GetPivot()
+end
 local function clerkAt(building, title) -- чиновник в мэрии, кассир в банке
 	local root = workspace:WaitForChild("Cottages", 300)
 	local hall = root and root:WaitForChild(building, 120)
@@ -2147,8 +2164,7 @@ local function clerkAt(building, title) -- чиновник в мэрии, ка�
 	if not h or not r then return end
 	who.Name, h.DisplayName = title, title
 	r.Anchored = true
-	local at = spot.Position + Vector3.new(0, h.HipHeight + r.Size.Y / 2, 0)
-	who:PivotTo(CFrame.lookAt(at, at + Vector3.new(1, 0, 0)))
+	standOn(who, spot.Position, Vector3.new(1, 0, 0))
 	who.Parent = hall
 	setupAnimation(who, h)
 end
@@ -2177,8 +2193,8 @@ task.spawn(function()
 		if not hum or not r then m:Destroy() return end
 		m.Name, hum.DisplayName = "Охрана банка", "Охрана банка"
 		hum.MaxHealth, hum.Health, hum.WalkSpeed = 150, 150, 15
-		post.home = CFrame.lookAt(post.at + Vector3.new(0, hum.HipHeight + r.Size.Y / 2, 0), post.at + Vector3.new(1, hum.HipHeight + r.Size.Y / 2, 0))
-		m:PivotTo(post.home)
+		post.home = standOn(m, post.at, Vector3.new(1, 0, 0))
+		post.stand = r.Position
 		r.Anchored = true
 		m.Parent = bank -- в здании, а не среди зомби: их не бьют и не считают
 		pcall(setupAnimation, m, hum)
@@ -2207,8 +2223,12 @@ task.spawn(function()
 		end
 		local skip = { zombiesLive, civFolder, target and target.ch }
 		for _, post in ipairs(posts) do if post.m then table.insert(skip, post.m) end end
+		local night = workspace:GetAttribute("FCNight") == true
 		for _, post in ipairs(posts) do
-			if not post.m or not post.m.Parent or post.hum.Health <= 0 then
+			if night and not (target and post.m) then -- ночью охраны нет; если ограбление уже идёт, сначала закончат
+				if post.m then post.m:Destroy() end
+				post.m, post.back = nil, 0
+			elseif not post.m or not post.m.Parent or post.hum.Health <= 0 then
 				if post.m and post.back == 0 then post.back = now + 45 end -- смена придёт через 45 секунд
 				if not post.m or now > post.back then
 					if post.m and post.m.Parent then post.m:Destroy() end
@@ -2230,14 +2250,14 @@ task.spawn(function()
 					if hit then target.h:TakeDamage(3) end
 				end
 			elseif not post.r.Anchored then
-				local d = (post.home.Position - post.r.Position).Magnitude
+				local d = (post.stand - post.r.Position).Magnitude
 				post.walk = (post.walk or 0) + 0.3
 				if d < 4 or post.walk > 14 then
 					post.m:PivotTo(post.home)
 					post.r.Anchored = true
 					post.walk = 0
 				else
-					post.hum:MoveTo(post.home.Position)
+					post.hum:MoveTo(post.stand)
 				end
 			end
 		end

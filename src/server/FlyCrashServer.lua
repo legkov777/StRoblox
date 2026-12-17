@@ -3059,6 +3059,7 @@ local weatherToken = 0
 local atmo = Lighting:FindFirstChildOfClass("Atmosphere")
 local savedAtmo = atmo and { Density = atmo.Density, Haze = atmo.Haze, Color = atmo.Color } or nil
 local function restoreWeather()
+	workspace:SetAttribute("FCStorm", nil)
 	for k, v in pairs(savedLighting) do
 		Lighting[k] = v
 	end
@@ -3067,6 +3068,43 @@ local function restoreWeather()
 		for k, v in pairs(savedAtmo) do atmo[k] = v end
 	end
 end
+
+---------------------------------------------------------------- ДЕНЬ И НОЧЬ: день 12 минут, ночь 3
+-- Время лежит в savedLighting: гроза на время красит небо по-своему и потом возвращает отсюда.
+task.spawn(function()
+	local DAY, NIGHT = 12 * 60, 3 * 60 -- секунд от рассвета (6:00) до заката (18:00) и обратно
+	local function mix(a, b, k) return a:Lerp(b, k) end
+	local t = 13 -- игра начинается днём
+	while not savedAtmo and os.clock() < 20 do
+		atmo = atmo or Lighting:FindFirstChildOfClass("Atmosphere")
+		savedAtmo = atmo and { Density = atmo.Density, Haze = atmo.Haze, Color = atmo.Color } or nil
+		task.wait(0.5)
+	end
+	local dayColor, dayDecay = savedAtmo and savedAtmo.Color, atmo and atmo.Decay
+	local dayFog, dayBright, dayOut = savedLighting.FogColor, savedLighting.Brightness, Lighting.OutdoorAmbient
+	local last = os.clock()
+	while true do
+		task.wait(0.25)
+		local now = os.clock()
+		local light = t >= 6 and t < 18
+		t = (t + (now - last) * 12 / (light and DAY or NIGHT)) % 24
+		last = now
+		-- k: 0 — день, 1 — ночь, между ними сумерки
+		local k = t > 12 and math.clamp((t - 17.4) / 1.2, 0, 1) or math.clamp((6.6 - t) / 1.2, 0, 1)
+		savedLighting.ClockTime = t
+		savedLighting.Brightness = dayBright + (1.4 - dayBright) * k
+		savedLighting.FogColor = mix(dayFog, Color3.fromRGB(26, 34, 58), k)
+		savedLighting.OutdoorAmbient = mix(dayOut, Color3.fromRGB(84, 92, 126), k)
+		if savedAtmo then savedAtmo.Color = mix(dayColor, Color3.fromRGB(34, 42, 70), k) end
+		if atmo and dayDecay then atmo.Decay = mix(dayDecay, Color3.fromRGB(22, 28, 50), k) end
+		if workspace:GetAttribute("FCStorm") ~= true then
+			for _, n in ipairs({ "ClockTime", "Brightness", "FogColor", "OutdoorAmbient" }) do Lighting[n] = savedLighting[n] end
+			if atmo and savedAtmo then atmo.Color = savedAtmo.Color end
+		end
+		local night = k >= 0.5
+		if night ~= (workspace:GetAttribute("FCNight") == true) then workspace:SetAttribute("FCNight", night) end
+	end
+end)
 
 ---------------------------------------------------------------- ПОЛЁТЫ
 local flights = {} -- [player] = flight
@@ -4851,6 +4889,7 @@ local function startStorm(sec)
 	sec = sec or 15
 	weatherToken += 1
 	local tok = weatherToken
+	workspace:SetAttribute("FCStorm", true) -- смена дня и ночи ждёт конца грозы
 	Lighting.ClockTime = 19.2
 	Lighting.Brightness = 0.6
 	Lighting.FogColor = Color3.fromRGB(90, 95, 105)
@@ -7957,6 +7996,10 @@ CAR.bankStart = function(bank, atms)
 		end
 	end)
 	if not bank then return end
+	workspace:GetAttributeChangedSignal("FCNight"):Connect(function()
+		local night = workspace:GetAttribute("FCNight") == true
+		for _, p in ipairs(Players:GetPlayers()) do say(p, night and "Наступила ночь. Охрана банка ушла домой до утра" or "Утро! Охрана вернулась в банк") end
+	end)
 	bank.teller.Triggered:Connect(function(p)
 		if CAR.heist[p] then say(p, "Кассир прячется под столом!") return end
 		open(p, bank.teller.Parent)
@@ -8005,7 +8048,7 @@ CAR.bankStart = function(bank, atms)
 		alarmTill = os.clock() + RUN
 		p:SetAttribute("FCCrime", workspace:GetServerTimeNow() + 240)
 		p:SetAttribute("FCHeist", "crack")
-		say(p, "ТРЕВОГА! Охрана стреляет, полиция едет. Стой у сейфа, пока он не откроется!")
+		say(p, workspace:GetAttribute("FCNight") == true and "ТРЕВОГА! Полиция едет. Стой у сейфа, пока он не откроется!" or "ТРЕВОГА! Охрана стреляет, полиция едет. Стой у сейфа, пока он не откроется!")
 		for _, o in ipairs(Players:GetPlayers()) do
 			if o ~= p then say(o, o:GetAttribute("FCCop") and ("Ограбление банка! Задержи: " .. p.DisplayName) or "В городе грабят банк!") end
 		end
