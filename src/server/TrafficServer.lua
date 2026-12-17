@@ -11,8 +11,8 @@ local Debris = game:GetService("Debris")
 
 ---------------------------------------------------------------- НАСТРОЙКИ (TrafficConfig)
 local CFG = {
-	MAX_CARS = 14,             -- всего на сервере
-	MAX_PER_PLAYER = 8,        -- вокруг одного игрока
+	MAX_CARS = 18,             -- всего на сервере
+	MAX_PER_PLAYER = 10,       -- вокруг одного игрока
 	SPAWN_MIN = 150, SPAWN_MAX = 450, -- где появляются (от игрока)
 	DESPAWN = 750,             -- дальше — убираем
 	-- «никто не видит»: машины появляются и исчезают только вне поля зрения
@@ -20,6 +20,7 @@ local CFG = {
 	VIEW_DIST = 1400,          -- дальше — уже в тумане
 	VIEW_ANGLE = 75,           -- полуугол конуса взгляда, градусы
 	HIDDEN_SHARE = 0.6,        -- как часто брать скрытую точку (тоннель/гараж), если есть рядом
+	TUNNEL_CARS = 6,           -- сколько машин держим в тоннеле на базу, когда игрок рядом с ним
 	LANE = 6,                  -- правая полоса: смещение от оси дороги
 	ROAD_Y = 1.2,              -- верх асфальта, если луч не нашёл дорогу
 	SPEED = { Civilian = { 48, 68 }, Police = { 60, 72 }, Fire = { 52, 64 }, Rescue = { 56, 68 } },
@@ -48,6 +49,7 @@ wreckFolder.Parent = workspace
 ---------------------------------------------------------------- ДОРОЖНАЯ СЕТЬ (RoadGraph)
 -- узлы — концы участков и перекрёстки; участки только вдоль осей X/Z
 local nodes, nodeAt = {}, {}
+local onCityLinked -- улицы города добавлены: съезд в тоннель нужно врезать заново
 local function nodeFor(x, z)
 	local k = math.floor(x + 0.5) .. "," .. math.floor(z + 0.5)
 	local n = nodeAt[k]
@@ -143,14 +145,56 @@ do
 		end
 		for _, s in ipairs(extra) do linkSeg(s, extra) end
 		for _, s in ipairs(segs) do linkSeg(s, extra) end
+		task.defer(function() if onCityLinked then onCityLinked() end end)
 		print(("Traffic: улицы города в графе, участков %d"):format(#extra))
 	end)
 end
 
+---------------------------------------------------------------- ТОННЕЛЬ АЭРОДРОМ — БАЗА в графе
+-- узлы тоннеля помечены deep = высота дороги: наземные события и погоня их не выбирают
+local tunnelNodes = {}
+local tunnelJoint
+local function splitRoads() -- съезд в тоннель — узел посреди дороги x = −700: режем участки, которые идут мимо
+	local j = tunnelJoint
+	if not j then return end
+	for _, a in ipairs(nodes) do
+		for _, b in ipairs(table.clone(a.links)) do
+			if a ~= j and b ~= j and not a.deep and not b.deep and math.abs(a.pos.X - j.pos.X) < 1 and math.abs(b.pos.X - j.pos.X) < 1
+				and a.pos.Z < j.pos.Z and b.pos.Z > j.pos.Z then
+				table.remove(a.links, table.find(a.links, b))
+				local back = table.find(b.links, a)
+				if back then table.remove(b.links, back) end
+				link(a, j)
+				link(j, b)
+			end
+		end
+	end
+end
+onCityLinked = splitRoads
+task.spawn(function()
+	local tun = workspace:WaitForChild("BaseTunnel", 300)
+	if not tun then return end
+	while tun.Parent and not tun:GetAttribute("Way") do task.wait(1) end
+	local prev
+	for x, y, z in string.gmatch(tun:GetAttribute("Way") or "", "(-?[%d%.]+),(-?[%d%.]+),(-?[%d%.]+)") do
+		local n = { id = #nodes + 1, pos = Vector3.new(tonumber(x), CFG.ROAD_Y, tonumber(z)), links = {}, deep = tonumber(y) }
+		nodes[n.id] = n
+		table.insert(tunnelNodes, n)
+		if prev then link(prev, n) end
+		prev = n
+	end
+	if #tunnelNodes < 2 then return end
+	tunnelJoint = nodeFor(-700, 175)
+	link(tunnelJoint, tunnelNodes[1])
+	splitRoads()
+	link(tunnelNodes[#tunnelNodes], nodeFor(-1900, -1200))
+	print(("Traffic: тоннель на базу в графе, узлов %d"):format(#tunnelNodes))
+end)
+
 local function nearestNode(pos, minD, maxD)
 	local best, bd = nil, math.huge
 	for _, n in ipairs(nodes) do
-		local d = Vector3.new(n.pos.X - pos.X, 0, n.pos.Z - pos.Z).Magnitude
+		local d = n.deep and math.huge or Vector3.new(n.pos.X - pos.X, 0, n.pos.Z - pos.Z).Magnitude
 		if d < bd and d >= (minD or 0) and d <= (maxD or math.huge) then best, bd = n, d end
 	end
 	return best, bd
@@ -361,10 +405,11 @@ local function viewers()
 end
 
 local VIEW_COS = math.cos(math.rad(CFG.VIEW_ANGLE))
-local function seenBy(vlist, pos)
+local function seenBy(vlist, pos, deep)
 	for _, v in ipairs(vlist) do
 		local to = Vector3.new(pos.X - v.pos.X, 0, pos.Z - v.pos.Z)
 		local d = to.Magnitude
+		if deep and deep < -15 and v.pos.Y > -8 and d > 60 then continue end -- игрок наверху, под землю не заглянет
 		if d < CFG.HIDE_NEAR then return true end
 		if d < CFG.VIEW_DIST and (not v.look or v.look:Dot(to / d) > VIEW_COS) then return true end
 	end
@@ -435,6 +480,7 @@ local function spawnCar(kind, at, nextNode)
 	local sp = CFG.SPEED[kind] or CFG.SPEED.Civilian
 	local g = getGhost()
 	g.Size = Vector3.new(tmpl:GetAttribute("NPCWidth") or 6, 2, tmpl:GetAttribute("NPCLen") or 14)
+	g.CFrame = CFrame.new(at.pos.X, at.deep or CFG.ROAD_Y, at.pos.Z) -- призрак из запаса стоял на старом месте
 	g:SetAttribute("Model", tmpl.Name)
 	g:SetAttribute("Source", tmpl:GetAttribute("NPCSource") or tmpl.Name)
 	g:SetAttribute("Type", kind)
@@ -695,7 +741,8 @@ local function trafficLimit(c, want)
 		end
 	end
 	for _, o in ipairs(cars) do
-		if o ~= c and o.state ~= "Wrecked" and o.state ~= "Hunt" and o.state ~= "Leave" then
+		if o ~= c and o.state ~= "Wrecked" and o.state ~= "Hunt" and o.state ~= "Leave"
+			and math.abs(o.ghost.Position.Y - c.ghost.Position.Y) < 14 then -- тоннель проходит под дорогами
 			local op, odir = carPos(o)
 			local d = Vector3.new(op.X - pos.X, 0, op.Z - pos.Z)
 			local ahead = d:Dot(dir)
@@ -768,8 +815,35 @@ groundParams.FilterType = Enum.RaycastFilterType.Include
 local roadParams = RaycastParams.new()
 roadParams.FilterType = Enum.RaycastFilterType.Include
 local groundRoads, groundCity, groundAp
-local function groundY(p)
+local deepParams = RaycastParams.new()
+deepParams.FilterType = Enum.RaycastFilterType.Include
+local deepReady = false
+-- высота дороги тоннеля под машиной; nil — машина на обычной дороге
+local function tunnelY(c)
+	local a, b = c.path[c.idx], c.path[c.idx + 1]
+	local ya, yb = a and a.deep, b and b.deep
+	if ya or yb then
+		ya, yb = ya or yb, yb or ya
+		local seg = b and Vector3.new(b.pos.X - a.pos.X, 0, b.pos.Z - a.pos.Z).Magnitude or 0
+		c.deepY = seg > 1 and ya + (yb - ya) * math.clamp(c.t / seg, 0, 1) or ya
+		c.deepAt = os.clock()
+	elseif os.clock() - (c.deepAt or -9) > 1.5 then -- кузов чуть отстаёт от точки: на выезде ещё миг держим съезд
+		return nil
+	end
+	return c.deepY
+end
+local function groundY(p, deep)
 	local roads = workspace:FindFirstChild("Roads")
+	if deep then -- луч из-под свода вниз: сверху он упёрся бы в холм
+		if not deepReady then
+			local list = { workspace:FindFirstChild("BaseTunnel") }
+			if roads then table.insert(list, roads) end
+			deepParams.FilterDescendantsInstances = list
+			deepReady = true
+		end
+		local hit = workspace:Raycast(Vector3.new(p.X, deep + 10, p.Z), Vector3.new(0, -26, 0), deepParams)
+		return hit and hit.Position.Y or deep
+	end
 	local city = workspace:FindFirstChild("City")
 	local ap = workspace:FindFirstChild("CityAirport")
 	if roads ~= groundRoads or city ~= groundCity or ap ~= groundAp then
@@ -821,8 +895,9 @@ local function place(c, dt)
 	end
 	local look = CFrame.Angles(0, c.yaw, 0).LookVector
 	local hl = c.len * 0.35
-	local yf, yb = groundY(c.draw + look * hl), groundY(c.draw - look * hl)
-	local y = math.max((yf + yb) / 2, groundY(c.draw)) + 0.05
+	local deep = tunnelY(c)
+	local yf, yb = groundY(c.draw + look * hl, deep), groundY(c.draw - look * hl, deep)
+	local y = math.max((yf + yb) / 2, groundY(c.draw, deep)) + 0.05
 	local pos = Vector3.new(c.draw.X, y, c.draw.Z)
 	local cf = CFrame.lookAt(pos, pos + Vector3.new(look.X * hl * 2, yf - yb, look.Z * hl * 2))
 	c.ghost.CFrame = cf
@@ -889,7 +964,7 @@ local function spawnTick()
 			for _, pp in ipairs(plist) do
 				nearest = math.min(nearest, (pp - p).Magnitude)
 			end
-			if nearest > CFG.DESPAWN * 2 or (nearest > CFG.DESPAWN and not seenBy(vlist, p)) then
+			if nearest > CFG.DESPAWN * 2 or (nearest > CFG.DESPAWN and not seenBy(vlist, p, p.Y)) then
 				releaseCar(c)
 			end
 		end
@@ -904,7 +979,8 @@ local function spawnTick()
 		if around < CFG.MAX_PER_PLAYER then
 			local function free(n)
 				for _, c in ipairs(cars) do
-					if (c.ghost.Position - n.pos).Magnitude < 40 then return false end
+					local d = c.ghost.Position - n.pos
+					if Vector3.new(d.X, 0, d.Z).Magnitude < 40 and (not n.deep or math.abs(c.ghost.Position.Y - n.deep) < 14) then return false end
 				end
 				return true
 			end
@@ -920,7 +996,7 @@ local function spawnTick()
 			else
 				-- обычные узлы дороги, которых сейчас никто не видит
 				for _, n in ipairs(nodes) do
-					local d = Vector3.new(n.pos.X - pp.X, 0, n.pos.Z - pp.Z).Magnitude
+					local d = n.deep and math.huge or Vector3.new(n.pos.X - pp.X, 0, n.pos.Z - pp.Z).Magnitude
 					if d >= CFG.SPAWN_MIN and d <= CFG.SPAWN_MAX and #n.links > 0
 						and not seenBy(vlist, n.pos) and free(n) then
 						table.insert(cands, n)
@@ -928,6 +1004,20 @@ local function spawnTick()
 				end
 				if #cands == 0 then cands = hidden end
 			end
+			-- тоннель на базу: пока игрок рядом, держим в нём встречные и попутные машины
+			local inside, spots = 0, {}
+			for _, c in ipairs(cars) do
+				if os.clock() - (c.deepAt or -9) < 2 then inside += 1 end
+			end
+			if inside < CFG.TUNNEL_CARS then
+				for _, n in ipairs(tunnelNodes) do
+					local d = Vector3.new(n.pos.X - pp.X, 0, n.pos.Z - pp.Z).Magnitude
+					if d >= CFG.SPAWN_MIN and d <= CFG.DESPAWN - 100 and not seenBy(vlist, n.pos, n.deep) and free(n) then
+						table.insert(spots, n)
+					end
+				end
+			end
+			if #spots > 0 and (#cands == 0 or math.random() < 0.6) then cands = spots end
 			if #cands > 0 then
 				local r = math.random()
 				local kind = r < CFG.SHARE_POLICE and "Police" or (r < CFG.SHARE_POLICE + CFG.SHARE_FIRE and "Fire" or "Civilian")
@@ -1194,7 +1284,7 @@ local function huntSpot(h)
 	local best, bs = nil, math.huge
 	for _, n in ipairs(nodes) do
 		local d = Vector3.new(n.pos.X - h.pos.X, 0, n.pos.Z - h.pos.Z)
-		local m = d.Magnitude
+		local m = n.deep and 0 or d.Magnitude
 		if m > 110 and m < 300 and #n.links > 0 then
 			local s = m + (d.Unit:Dot(h.look) > 0.2 and 400 or 0)
 			if s < bs then best, bs = n, s end

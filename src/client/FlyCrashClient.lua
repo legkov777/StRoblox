@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v164"
+	vl.Text = "v165"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -2332,7 +2332,7 @@ do
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	local seenAt, nextAt, goal, hot, wasHot = 0, 0, nil, false, nil
-	local FOE = { ZombiesLive = true, MilitaryPark = true, Flights = true, Traffic = true }
+	local FOE = { ZombiesLive = true, MilitaryPark = true, Flights = true, Traffic = true, Buildings = true }
 	Wg.showAim = function(pl, pivot, yaw, pitch)
 		local now = os.clock()
 		if now >= nextAt then -- пересчитываем 25 раз в секунду, между ними точка плавно догоняет
@@ -2351,7 +2351,7 @@ do
 				hot = part.Name == "FuelTank" or part.Name == "Fuel"
 				local top = part
 				while top.Parent and top.Parent ~= workspace do top = top.Parent end
-				if FOE[top.Name] then hot = true end
+				if FOE[top.Name] or part:GetAttribute("FCBreak") then hot = true end
 			end
 		end
 		local jump = not bb.Enabled or (spot.Position - goal).Magnitude > 260

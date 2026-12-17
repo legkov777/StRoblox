@@ -2646,6 +2646,16 @@ local function buildBaseTunnel()
 			end
 		end
 	end
+	-- трасса для машин трафика: точки оси дороги через ~36 studs
+	local way, nextS = {}, 36
+	for i = 1, n do
+		local p = pts[i]
+		if i == n or (p.s >= nextS and total - p.s > 20) then
+			table.insert(way, ("%.1f,%.2f,%.1f"):format(p.x, p.y, p.z))
+			nextS = p.s + 36
+		end
+	end
+	root:SetAttribute("Way", table.concat(way, ";"))
 	print(("FlyCrash: тоннель аэродром — база готов: длина %.0f, закрыто %.0f, деталей %d"):format(
 		total, pts[last].s - pts[first].s, #root:GetChildren()))
 end

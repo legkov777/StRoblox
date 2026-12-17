@@ -4568,6 +4568,7 @@ HangarEvent.OnServerEvent:Connect(function(p, action, name, livery)
 				playSoundAt("Explosion", pos)
 				pcall(CAR.blastProps, pos, kind == "nuke" and 120 or 28)
 				pcall(CAR.blastFuel, pos, kind == "nuke" and 120 or 20)
+				pcall(CAR.blastSites, pos, kind == "nuke" and 120 or 16, kind == "nuke" and 1000 or 100)
 				if kind == "nuke" then
 					task.spawn(function()
 						local TS = game:GetService("TweenService")
@@ -5514,6 +5515,16 @@ local function stepCar(f, dt, now)
 				fwd *= (prop.wall and not tank) and 0.6 or 0.9
 				hit = nil
 			end
+			-- терминал, вышка, Макдоналдс: танк проламывает, машина мнётся и рушит с нескольких ударов
+			local site = hit and CAR.siteOf and CAR.siteOf[hit.Instance]
+			if site and math.abs(fwd) > 8 then
+				local tank = f.plane:GetAttribute("FCTank") == true
+				if (tank or math.abs(fwd) > 22) and CAR.hitSite(site, tank and 100 or 40, hit.Position, dirW) then
+					if not tank then carDent(f, hit.Position, math.abs(fwd)) end
+					fwd *= tank and 0.8 or 0.5
+					hit = nil
+				end
+			end
 			if hit and math.abs(fwd) > 6 then -- самолёт: живого игрока или стоящий на базе
 				local rammed = CAR.blowParked(hit.Instance, look * fwd * 0.5)
 				for _, other in pairs(flights) do
@@ -6218,6 +6229,7 @@ felledHouses.Parent = workspace
 local houseSmashed = {}
 
 local function buildingFolder(part)
+	if CAR.siteOf and CAR.siteOf[part] then return nil end -- крупные здания рушатся по-своему (CAR.hitSite)
 	local a = part
 	while a and a ~= workspace do
 		if BUILD_FOLDER[a.Name] then return a end
@@ -6363,7 +6375,7 @@ do
 		local cur
 		for _, q in ipairs(box:GetChildren()) do
 			if q:IsA("BasePart") and (q.Name == "FuelTank" or q.Name == "Fuel") then
-				cur = { parts = { q }, home = box, pos = q.Position, r = math.min(q.Size.Y, q.Size.Z) / 2, big = q.Name == "FuelTank" }
+				cur = { parts = { q }, home = box, pos = q.Position, r = math.min(q.Size.Y, q.Size.Z) / 2, big = q.Size.Y > 20 }
 				table.insert(tanks, cur)
 			elseif cur and EXTRA[q.Name] then
 				table.insert(cur.parts, q) -- пояс, крыша и лестница стоят в папке сразу за своим баком
@@ -6376,7 +6388,7 @@ do
 	task.spawn(function()
 		while not workspace:GetAttribute("MapDone") do task.wait(1) end
 		for _, o in ipairs(workspace:GetChildren()) do
-			if o.Name == "MapFeatures" or o.Name == "MilitaryBase" then scan(o) end
+			if o.Name == "MapFeatures" or o.Name == "MilitaryBase" or o.Name == "SafeAirport" then scan(o) end
 		end
 		print("FlyCrash: баков с топливом, которые взрываются: " .. #tanks)
 	end)
@@ -6495,6 +6507,314 @@ do
 	end
 	gameEvents.Event:Connect(function(name, pos)
 		if name == "PlaneCrash" and typeof(pos) == "Vector3" then CAR.blastFuel(pos, 18) end
+	end)
+end
+
+---------------------------------------------------------------- ЗДАНИЯ АЭРОДРОМА: терминал, вышка, ангары напротив, Макдоналдс, пожарная часть
+do
+	local sites = {}
+	local REBUILD = 120
+	CAR.siteOf = {}
+
+	-- hp 50 — хватает одного снаряда, 100 — двух; fall — не рассыпается, а падает целиком
+	local function addSite(name, parts, hp, opt)
+		if #parts == 0 then return nil end
+		local lo, hi = Vector3.new(math.huge, math.huge, math.huge), Vector3.new(-math.huge, -math.huge, -math.huge)
+		local s = { name = name, parts = {}, hp = hp, full = hp, fall = opt and opt.fall, model = opt and opt.model, tints = {} }
+		for _, q in ipairs(parts) do
+			local cf, z = q.CFrame, q.Size / 2
+			local r, u, l = cf.RightVector, cf.UpVector, cf.LookVector
+			local e = Vector3.new(
+				math.abs(r.X) * z.X + math.abs(u.X) * z.Y + math.abs(l.X) * z.Z,
+				math.abs(r.Y) * z.X + math.abs(u.Y) * z.Y + math.abs(l.Y) * z.Z,
+				math.abs(r.Z) * z.X + math.abs(u.Z) * z.Y + math.abs(l.Z) * z.Z)
+			lo = Vector3.new(math.min(lo.X, cf.X - e.X), math.min(lo.Y, cf.Y - e.Y), math.min(lo.Z, cf.Z - e.Z))
+			hi = Vector3.new(math.max(hi.X, cf.X + e.X), math.max(hi.Y, cf.Y + e.Y), math.max(hi.Z, cf.Z + e.Z))
+			table.insert(s.parts, { q, q.Parent })
+			if #s.tints < 12 and q.Transparency < 0.3 and q.Size.Magnitude > 4 then table.insert(s.tints, { q.Color, q.Material }) end
+			CAR.siteOf[q] = s
+			if not s.model then q:SetAttribute("FCBreak", true) end -- прицел на нём краснеет
+		end
+		if #s.tints == 0 then s.tints[1] = { Color3.fromRGB(150, 148, 144), Enum.Material.Concrete } end
+		s.lo, s.hi, s.mid = lo, hi, (lo + hi) / 2
+		table.insert(sites, s)
+		return s
+	end
+	local function gap(s, p) -- от точки до коробки здания
+		local q = Vector3.new(math.clamp(p.X, s.lo.X, s.hi.X), math.clamp(p.Y, s.lo.Y, s.hi.Y), math.clamp(p.Z, s.lo.Z, s.hi.Z))
+		return (q - p).Magnitude
+	end
+
+	local function chunks(s, at, n, size, spread)
+		for _ = 1, n do
+			local tint = s.tints[math.random(#s.tints)]
+			local q = Instance.new("Part")
+			q.Name = "BuildingChunk"
+			q.Size = Vector3.new(math.random(4, 10), math.random(2, 7), math.random(1, 3)) * size
+			q.Color, q.Material = tint[1], tint[2]
+			q.CFrame = CFrame.new(at + Vector3.new((math.random() - 0.5) * spread.X, (math.random() - 0.3) * spread.Y, (math.random() - 0.5) * spread.Z))
+				* CFrame.Angles(math.random() * 6, math.random() * 6, 0)
+			q.Parent = felledFolder
+			local out = q.Position - at
+			out = Vector3.new(out.X, 0, out.Z)
+			out = out.Magnitude > 1 and out.Unit or Vector3.new(1, 0, 0)
+			q.AssemblyLinearVelocity = out * math.random(15, 45) + Vector3.new(0, math.random(20, 55), 0)
+			q.AssemblyAngularVelocity = Vector3.new(math.random(-6, 6), math.random(-6, 6), math.random(-6, 6))
+			Debris:AddItem(q, math.random(6, 9))
+		end
+	end
+	local function cloud(at, size, life, burn)
+		local q = Instance.new("Part")
+		q.Name, q.Size, q.Transparency = "BuildingDust", Vector3.new(6, 1, 6), 1
+		q.Anchored, q.CanCollide, q.CanQuery = true, false, false
+		q.Position = at
+		q.Parent = debrisFolder
+		local sm = Instance.new("Smoke")
+		sm.Size, sm.Opacity, sm.RiseVelocity, sm.Color = size, 0.5, 8, Color3.fromRGB(150, 142, 130)
+		sm.Parent = q
+		if burn then
+			local fire = Instance.new("Fire")
+			fire.Size, fire.Heat = 22, 14
+			fire.Parent = q
+		end
+		task.delay(life * 0.7, function() sm.Enabled = false end)
+		Debris:AddItem(q, life + 4)
+	end
+
+	local hitAround
+	-- вышка падает целиком: основание скользит мало, верх описывает дугу
+	local function topple(s, dir)
+		local base, all = nil, {}
+		for _, e in ipairs(s.parts) do
+			local q = e[1]:Clone()
+			q:SetAttribute("FCBreak", nil)
+			q.Parent = felledFolder
+			table.insert(all, q)
+			if not base or q.Size.Y > base.Size.Y then base = q end
+		end
+		for _, q in ipairs(all) do
+			if q ~= base then
+				local weld = Instance.new("WeldConstraint")
+				weld.Part0, weld.Part1 = base, q
+				weld.Parent = base
+			end
+		end
+		for _, q in ipairs(all) do q.Anchored = false end
+		pcall(function() base:SetNetworkOwner(nil) end)
+		local h = s.hi.Y - s.lo.Y
+		base.AssemblyAngularVelocity = Vector3.yAxis:Cross(dir) * 0.45
+		base.AssemblyLinearVelocity = dir * 0.45 * h / 2
+		task.delay(3.2, function()
+			local foot = Vector3.new(s.mid.X, s.lo.Y + 3, s.mid.Z)
+			for _, q in ipairs(all) do q:Destroy() end
+			playSoundAt("Crash", foot + dir * h * 0.6)
+			for _, k in ipairs({ 0.35, 0.65, 0.95 }) do
+				local at = foot + dir * h * k
+				cloud(at, 30, 5, k > 0.9)
+				chunks(s, at, 5, 1, Vector3.new(14, 4, 14))
+				hitAround(at, 8, 100, dir, s)
+			end
+			for _, f in pairs(flights) do -- кого накрыло
+				if f.plane.Parent and not f.state.crashed and f.plane:GetAttribute("FCTank") ~= true then
+					local d = f.plane:GetPivot().Position - foot
+					local along = d:Dot(dir)
+					if along > 4 and along < h + 8 and d.Y < 16 and (Vector3.new(d.X, 0, d.Z) - dir * along).Magnitude < 14 then
+						crash(f, "Накрыло упавшей вышкой")
+					end
+				end
+			end
+		end)
+	end
+
+	local function rebuildLater(s)
+		s.again = os.clock() + REBUILD
+		if s.waiting then return end
+		s.waiting = true
+		task.spawn(function()
+			while true do
+				task.wait(3)
+				local free = os.clock() >= s.again
+				if free then -- не строим на голове у игрока
+					for _, p in ipairs(Players:GetPlayers()) do
+						local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+						if r and gap(s, r.Position) < 12 then free = false end
+					end
+					for _, f in pairs(flights) do
+						if f.plane.Parent and gap(s, f.plane:GetPivot().Position) < (f.length or 20) / 2 + 4 then free = false end
+					end
+				end
+				if free then break end
+			end
+			for _, q in ipairs(s.rubble or {}) do q:Destroy() end
+			s.rubble = nil
+			for _, e in ipairs(s.parts) do
+				if e[1].Parent == nil then e[1].Parent = e[2] end
+			end
+			if s.model then s.model[1].Parent = s.model[2] end
+			s.hp, s.down, s.waiting = s.full, false, false
+		end)
+	end
+
+	local function raze(s, at, dir)
+		s.down = true
+		local size = s.hi - s.lo
+		local ground = s.lo.Y
+		playSoundAt("Explosion", at)
+		boom(at, 26)
+		if s.fall then topple(s, dir) end
+		if s.model then
+			s.model[1].Parent = nil -- весь дом одной операцией
+		else
+			for _, e in ipairs(s.parts) do e[1].Parent = nil end
+		end
+		if not s.fall then
+			chunks(s, s.mid, 16, 1.2, size * 0.8)
+			for k = 0, 2 do
+				cloud(Vector3.new(s.lo.X + size.X * (0.2 + 0.3 * k), ground + 2, s.lo.Z + size.Z * (0.8 - 0.3 * k)), 40, 7, k ~= 1)
+			end
+		end
+		-- груда обломков остаётся до восстановления; сквозь неё можно проехать
+		s.rubble = {}
+		for _ = 1, s.fall and 5 or 14 do
+			local tint = s.tints[math.random(#s.tints)]
+			local q = Instance.new("Part")
+			q.Name = "Rubble"
+			q.Size = Vector3.new(math.random(7, 15), math.random(2, 4), math.random(5, 11))
+			q.Color, q.Material = tint[1]:Lerp(Color3.fromRGB(70, 66, 62), 0.45), Enum.Material.Concrete
+			q.Anchored, q.CanCollide, q.CanQuery, q.CanTouch = true, false, false, false
+			q.CFrame = CFrame.new(s.lo.X + size.X * (0.1 + 0.8 * math.random()), ground + 0.6, s.lo.Z + size.Z * (0.1 + 0.8 * math.random()))
+				* CFrame.Angles((math.random() - 0.5) * 0.7, math.random() * 6, (math.random() - 0.5) * 0.7)
+			q.Parent = debrisFolder
+			table.insert(s.rubble, q)
+		end
+		-- люди внутри
+		for _, n in ipairs({ "ZombiesLive", "Civilians" }) do
+			local box = workspace:FindFirstChild(n)
+			for _, z in ipairs(box and box:GetChildren() or {}) do
+				local h = z:FindFirstChildWhichIsA("Humanoid", true)
+				local r = z:FindFirstChild("HumanoidRootPart", true)
+				if h and r and gap(s, r.Position) < 3 then h:TakeDamage(500) end
+			end
+		end
+		for _, p in ipairs(Players:GetPlayers()) do
+			local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+			local h = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+			if r and h and not h.SeatPart and gap(s, r.Position) < 3 then h:TakeDamage(60) end
+		end
+		gameEvents:Fire("FuelFire", Vector3.new(s.mid.X, ground, s.mid.Z)) -- пожарные и полиция
+	end
+
+	-- удар по зданию; true — оно рухнуло
+	CAR.hitSite = function(s, damage, at, dir)
+		if s.down then return false end
+		local now = os.clock()
+		if damage < 50 and now - (s.hitAt or 0) < 0.7 then return false end
+		s.hitAt = now
+		s.hp -= damage
+		rebuildLater(s)
+		dir = dir and Vector3.new(dir.X, 0, dir.Z) or Vector3.zero
+		if dir.Magnitude < 0.1 then dir = Vector3.new(s.mid.X - at.X, 0, s.mid.Z - at.Z) end
+		dir = dir.Magnitude > 0.1 and dir.Unit or Vector3.new(1, 0, 0)
+		if s.hp <= 0 then
+			raze(s, at, dir)
+			return true
+		end
+		-- пролом: ближние детали вылетают
+		if s.model then
+			for _, e in ipairs(s.parts) do
+				local q = e[1]
+				if q.Parent and q.Size.Magnitude < 60 then
+					local d = q.CFrame:PointToObjectSpace(at)
+					local z = q.Size / 2
+					local dx, dy, dz = math.max(0, math.abs(d.X) - z.X), math.max(0, math.abs(d.Y) - z.Y), math.max(0, math.abs(d.Z) - z.Z)
+					if dx * dx + dy * dy + dz * dz < 100 then q.Parent = nil end
+				end
+			end
+		end
+		chunks(s, at, 6, 0.6, Vector3.new(6, 6, 6))
+		cloud(at, 14, 4, false)
+		return false
+	end
+	hitAround = function(pos, reach, damage, dir, skip)
+		for _, s in ipairs(sites) do
+			if s ~= skip and not s.down and gap(s, pos) < reach then CAR.hitSite(s, damage, pos, dir) end
+		end
+	end
+	CAR.blastSites = function(pos, reach, damage, dir) hitAround(pos, reach, damage, dir, nil) end
+
+	task.spawn(function()
+		while not workspace:GetAttribute("MapDone") do task.wait(1) end
+		local ap = workspace:FindFirstChild("Airport")
+		if ap then
+			-- терминал длиной 300 режем на шесть секций: рушится та, в которую попали
+			local N = 6
+			local wing = {}
+			for k = 1, N do wing[k] = {} end
+			local function cut(name)
+				local q = ap:FindFirstChild(name)
+				if not q then return end
+				for k = 1, N do
+					local p = q:Clone()
+					p.Size = Vector3.new(q.Size.X, q.Size.Y, q.Size.Z / N)
+					p.CFrame = q.CFrame * CFrame.new(0, 0, (k - 0.5 - N / 2) * q.Size.Z / N)
+					p.Parent = ap
+					table.insert(wing[k], p)
+				end
+				q:Destroy()
+			end
+			cut("Terminal")
+			cut("TerminalGlass")
+			cut("TerminalRoof")
+			local tower, hangars = {}, {}
+			for _, q in ipairs(ap:GetChildren()) do
+				if q:IsA("BasePart") then
+					if q.Name == "Tower" or q.Name == "TowerCab" or q.Name == "TowerRoof" then
+						table.insert(tower, q)
+					elseif q.Name == "Jetway" then -- трап падает вместе со своей секцией
+						local best, bd = nil, math.huge
+						for k = 1, N do
+							local d = wing[k][1] and math.abs(wing[k][1].Position.Z - q.Position.Z) or math.huge
+							if d < bd then best, bd = k, d end
+						end
+						if best then table.insert(wing[best], q) end
+					elseif q.Name == "MaintHangar" or q.Name == "MaintDoor" then
+						local key = math.floor(q.Position.Z + 0.5)
+						hangars[key] = hangars[key] or {}
+						table.insert(hangars[key], q)
+					end
+				end
+			end
+			for k = 1, N do addSite("Терминал", wing[k], 50) end
+			addSite("Вышка", tower, 50, { fall = true })
+			for _, parts in pairs(hangars) do addSite("Ангар", parts, 50) end
+		end
+		local shops = workspace:FindFirstChild("Buildings")
+		for _, m in ipairs(shops and shops:GetChildren() or {}) do
+			local ln = string.lower(m.Name)
+			if m:IsA("Model") and (string.find(ln, "mcdonald", 1, true) or string.find(ln, "макдон", 1, true)) then
+				local parts = {}
+				for _, q in ipairs(m:GetDescendants()) do
+					if q:IsA("BasePart") then table.insert(parts, q) end
+				end
+				addSite("Макдоналдс", parts, 100, { model = { m, shops } })
+			end
+		end
+		local mf = workspace:FindFirstChild("MapFeatures")
+		local svc = mf and mf:FindFirstChild("AirportServices")
+		local station, fireTower = {}, {}
+		for _, q in ipairs(svc and svc:GetChildren() or {}) do
+			if q.Name == "FireTower" or q.Name == "FireTowerTop" or q.Name == "FireTowerWindow" then
+				table.insert(fireTower, q)
+			elseif q.Name == "FireStation" or q.Name == "FireStationRoof" or q.Name == "GarageDoor" or q.Name == "DoorWindows" or q.Name == "FireSign" then
+				table.insert(station, q)
+			end
+		end
+		addSite("Пожарная часть", station, 50)
+		addSite("Вышка пожарных", fireTower, 50, { fall = true })
+		print("FlyCrash: зданий аэродрома, которые рушатся: " .. #sites)
+	end)
+	gameEvents.Event:Connect(function(name, pos)
+		if name == "PlaneCrash" and typeof(pos) == "Vector3" then CAR.blastSites(pos, 14, 100) end
 	end)
 end
 
@@ -6931,6 +7251,7 @@ RunService.Heartbeat:Connect(function(dt)
 		end
 		pcall(CAR.blastProps, posB, 20)
 		pcall(CAR.blastFuel, posB, 8)
+		pcall(CAR.blastSites, posB, 4, 55, dirB)
 		blastHumans(workspace:FindFirstChild("ZombiesLive"), "Танк", true)
 		blastHumans(workspace:FindFirstChild("Civilians"), "Житель", false)
 		-- танки и машины в радиусе взрыва
