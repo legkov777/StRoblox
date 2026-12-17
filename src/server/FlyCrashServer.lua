@@ -4409,73 +4409,10 @@ HangarEvent.OnServerEvent:Connect(function(p, action, name, livery)
 			local yawS = f.input.turretYaw or 0
 			local pitchS = f.input.turretPitch or 0
 			local pivotS = f.plane:GetPivot()
-			local mzA = f.plane:GetAttribute("Muzzle")
-			local brA = f.plane:GetAttribute("GunBreech")
-			local tpA = f.plane:GetAttribute("TurretPivot")
-			local dirS, muzzle
-			if typeof(mzA) == "Vector3" and typeof(brA) == "Vector3" and typeof(tpA) == "Vector3" then
-				local yawCF = CFrame.new(tpA) * CFrame.Angles(0, yawS, 0) * CFrame.new(-tpA)
-				local fwdA = Vector3.new(mzA.X - brA.X, 0, mzA.Z - brA.Z)
-				local axis = Vector3.xAxis
-				if fwdA.Magnitude > 0.2 then
-					local ax = fwdA.Unit:Cross(Vector3.yAxis)
-					if ax.Magnitude > 0.1 then axis = ax.Unit end
-				end
-				local gunCF = yawCF * CFrame.new(brA) * CFrame.fromAxisAngle(axis, pitchS) * CFrame.new(-brA)
-				muzzle = pivotS:PointToWorldSpace((gunCF * CFrame.new(mzA)).Position)
-				local breechW = pivotS:PointToWorldSpace((gunCF * CFrame.new(brA)).Position)
-				dirS = muzzle - breechW
-				if dirS.Magnitude < 0.4 then dirS = pivotS.LookVector else dirS = dirS.Unit end
-				muzzle = muzzle + dirS * 2
-			else
-				local aimCF = pivotS * CFrame.Angles(0, yawS, 0) * CFrame.Angles(pitchS, 0, 0)
-				dirS = aimCF.LookVector
-				muzzle = pivotS.Position + pivotS.UpVector * ((f.height or 8) * 0.62) + dirS * ((f.length or 24) * 0.55)
-			end
 			local paramsS = RaycastParams.new()
 			paramsS.FilterType = Enum.RaycastFilterType.Exclude
 			paramsS.FilterDescendantsInstances = { f.plane, p.Character }
-			-- Ствол БТР на высоте ~6, у Танка 6 и Брэдли больше 10: их снаряды уходили над головами.
-			-- Сначала ищем врага почти на линии ствола, иначе опускаем линию огня до высоты БТР.
-			do
-				local flatS = Vector3.new(dirS.X, 0, dirS.Z)
-				flatS = flatS.Magnitude > 0.1 and flatS.Unit or pivotS.LookVector
-				local bestS, bestScore = nil, math.huge
-				local function consider(pt)
-					local to = pt - muzzle
-					local far = Vector3.new(to.X, 0, to.Z)
-					local dist = far.Magnitude
-					if dist < 8 or dist > 380 then return end
-					local side = math.acos(math.clamp(far.Unit:Dot(flatS), -1, 1))
-					local lift = math.abs(math.atan2(to.Y, dist) - math.asin(math.clamp(dirS.Y, -1, 1)))
-					if side > 0.09 + 4 / dist or lift > 0.16 + 4 / dist then return end
-					local score = side * 200 + dist * 0.15
-					if score < bestScore then
-						local wall = workspace:Raycast(muzzle, to * 0.92, paramsS)
-						if not wall or (wall.Position - pt).Magnitude < 12 then bestS, bestScore = pt, score end
-					end
-				end
-				local zfS = workspace:FindFirstChild("ZombiesLive")
-				for _, z in ipairs(zfS and zfS:GetChildren() or {}) do
-					local hz = z:FindFirstChildWhichIsA("Humanoid", true)
-					local rz = z:FindFirstChild("HumanoidRootPart", true) or z.PrimaryPart
-					if hz and rz and hz.Health > 0 then consider(rz.Position) end
-				end
-				local parkS = workspace:FindFirstChild("MilitaryPark")
-				for _, m in ipairs(parkS and parkS:GetChildren() or {}) do
-					if m:IsA("Model") and m:GetAttribute("FCWrecked") ~= true and m:GetAttribute("FCBlown") ~= true then
-						consider(m:GetBoundingBox().Position)
-					end
-				end
-				if bestS then
-					local to = bestS - muzzle
-					local t = to.Magnitude / 320
-					dirS = (to + Vector3.new(0, 14 * t * t, 0)).Unit -- поправка на падение снаряда
-				elseif math.abs(pitchS) < 0.12 then
-					local over = muzzle.Y - pivotS.Position.Y - 6.4
-					if over > 0 then dirS = (dirS * 110 - Vector3.new(0, over, 0)).Unit end
-				end
-			end
+			local muzzle, dirS = Shared.tankShot(f.plane, pivotS, yawS, pitchS, paramsS) -- тот же расчёт рисует прицел
 			-- вспышка у дула: видно, что выстрел был
 			do
 				local flash = Instance.new("Part")
@@ -4490,8 +4427,6 @@ HangarEvent.OnServerEvent:Connect(function(p, action, name, livery)
 				game:GetService("TweenService"):Create(flash, TweenInfo.new(0.18), { Size = Vector3.new(9, 9, 9), Transparency = 1 }):Play()
 				Debris:AddItem(flash, 0.25)
 			end
-			local hitS = workspace:Raycast(muzzle, dirS * 520, paramsS)
-			local aimS = hitS and hitS.Position or (muzzle + dirS * 420)
 			local shell = Instance.new("Part")
 			shell.Name = "TankShell"
 			shell.Shape = Enum.PartType.Ball
@@ -4508,11 +4443,11 @@ HangarEvent.OnServerEvent:Connect(function(p, action, name, livery)
 			local flyDir = dirS
 			task.spawn(function()
 				local pos = muzzle
-				local vel = flyDir * 320
+				local vel = flyDir * Shared.SHELL_SPEED
 				local t0 = os.clock()
-				while shell.Parent and os.clock() - t0 < 1.6 do
+				while shell.Parent and os.clock() - t0 < Shared.SHELL_LIFE do
 					local dt = task.wait()
-					vel = vel + Vector3.new(0, -28, 0) * dt
+					vel = vel + Vector3.new(0, -Shared.SHELL_DROP, 0) * dt
 					local nxt = pos + vel * dt
 					local step = nxt - pos
 					local hit = workspace:Raycast(pos, step, paramsS)
@@ -4632,6 +4567,7 @@ HangarEvent.OnServerEvent:Connect(function(p, action, name, livery)
 				ex.Parent = workspace
 				playSoundAt("Explosion", pos)
 				pcall(CAR.blastProps, pos, kind == "nuke" and 120 or 28)
+				pcall(CAR.blastFuel, pos, kind == "nuke" and 120 or 20)
 				if kind == "nuke" then
 					task.spawn(function()
 						local TS = game:GetService("TweenService")
@@ -6419,6 +6355,149 @@ local function smashTrees()
 	end
 end
 
+---------------------------------------------------------------- НЕФТЕХРАНИЛИЩЕ: баки взрываются от снаряда, бомбы и упавшего самолёта
+do
+	local tanks = {}
+	local EXTRA = { TankBand = true, TankRoof = true, TankLadder = true }
+	local function scan(box)
+		local cur
+		for _, q in ipairs(box:GetChildren()) do
+			if q:IsA("BasePart") and (q.Name == "FuelTank" or q.Name == "Fuel") then
+				cur = { parts = { q }, home = box, pos = q.Position, r = math.min(q.Size.Y, q.Size.Z) / 2, big = q.Name == "FuelTank" }
+				table.insert(tanks, cur)
+			elseif cur and EXTRA[q.Name] then
+				table.insert(cur.parts, q) -- пояс, крыша и лестница стоят в папке сразу за своим баком
+			else
+				cur = nil
+				if q:IsA("Folder") or q:IsA("Model") then scan(q) end
+			end
+		end
+	end
+	task.spawn(function()
+		while not workspace:GetAttribute("MapDone") do task.wait(1) end
+		for _, o in ipairs(workspace:GetChildren()) do
+			if o.Name == "MapFeatures" or o.Name == "MilitaryBase" then scan(o) end
+		end
+		print("FlyCrash: баков с топливом, которые взрываются: " .. #tanks)
+	end)
+
+	local function explode(t)
+		if t.down then return end
+		t.down = true
+		local at, size = t.pos, t.big and 1 or 0.65
+		local TS = game:GetService("TweenService")
+		playSoundAt("Explosion", at)
+		local ex = Instance.new("Explosion")
+		ex.ExplosionType = Enum.ExplosionType.NoCraters -- землю не рвём
+		ex.Position, ex.BlastRadius, ex.BlastPressure, ex.DestroyJointRadiusPercent = at, 50 * size, 0, 0
+		ex.Parent = workspace
+		for k, w in ipairs({ { 110, Color3.fromRGB(255, 130, 30), 0.9 }, { 64, Color3.fromRGB(255, 235, 150), 0.55 } }) do
+			local ball = Instance.new("Part")
+			ball.Name, ball.Shape, ball.Size = "FuelBoom", Enum.PartType.Ball, Vector3.new(12, 12, 12)
+			ball.Material, ball.Color, ball.Transparency = Enum.Material.Neon, w[2], 0.1 * k
+			ball.Anchored, ball.CanCollide, ball.CanQuery, ball.CanTouch, ball.CastShadow = true, false, false, false, false
+			ball.Position = at
+			ball.Parent = debrisFolder
+			TS:Create(ball, TweenInfo.new(w[3], Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+				{ Size = Vector3.new(w[1], w[1], w[1]) * size, Position = at + Vector3.new(0, 18 * size, 0), Transparency = 1 }):Play()
+			Debris:AddItem(ball, w[3] + 0.2)
+		end
+		-- стенки разлетаются, крышу подбрасывает
+		for k = 1, 10 do
+			local a = k / 10 * math.pi * 2
+			local out = Vector3.new(math.cos(a), 0, math.sin(a))
+			local q = Instance.new("Part")
+			q.Name = "FuelChunk"
+			q.Size = Vector3.new(7, 9, 0.6) * size
+			q.Color = k % 3 == 0 and Color3.fromRGB(60, 56, 54) or t.parts[1].Color
+			q.Material = Enum.Material.Metal
+			q.CFrame = CFrame.lookAt(at + out * t.r, at + out * (t.r + 5))
+			q.CanQuery = false
+			q.Parent = felledFolder
+			q.AssemblyLinearVelocity = out * math.random(35, 70) + Vector3.new(0, math.random(40, 85), 0)
+			q.AssemblyAngularVelocity = Vector3.new(math.random(-8, 8), math.random(-8, 8), math.random(-8, 8))
+			Debris:AddItem(q, 9)
+		end
+		for _, q in ipairs(t.parts) do q.Parent = nil end
+		-- пожар на месте бака
+		local burn = Instance.new("Part")
+		burn.Name, burn.Size, burn.Transparency = "FuelFire", Vector3.new(12, 1, 12), 1
+		burn.Anchored, burn.CanCollide, burn.CanQuery = true, false, false
+		burn.Position = Vector3.new(at.X, at.Y - t.parts[1].Size.X / 2 + 2, at.Z)
+		if not t.big then burn.Position = at - Vector3.new(0, 5, 0) end
+		burn.Parent = debrisFolder
+		local fire = Instance.new("Fire")
+		fire.Size, fire.Heat = 30, 25
+		fire.Parent = burn
+		local smoke = Instance.new("Smoke")
+		smoke.Size, smoke.Opacity, smoke.RiseVelocity, smoke.Color = 45, 0.45, 18, Color3.fromRGB(35, 33, 32)
+		smoke.Parent = burn
+		local glow = Instance.new("PointLight")
+		glow.Range, glow.Brightness, glow.Color = 60, 6, Color3.fromRGB(255, 140, 50)
+		glow.Parent = burn
+		Debris:AddItem(burn, 40)
+		-- кто рядом
+		pcall(CAR.blastProps, at, 45 * size)
+		local near = 55 * size
+		for _, n in ipairs({ "ZombiesLive", "Civilians" }) do
+			local box = workspace:FindFirstChild(n)
+			for _, z in ipairs(box and box:GetChildren() or {}) do
+				local h = z:FindFirstChildWhichIsA("Humanoid", true)
+				local r = z:FindFirstChild("HumanoidRootPart", true)
+				if h and r and (r.Position - at).Magnitude < near then h:TakeDamage(500) end
+			end
+		end
+		for _, p in ipairs(Players:GetPlayers()) do
+			local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+			local h = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+			if r and h and not h.SeatPart and (r.Position - at).Magnitude < near then h:TakeDamage(60) end
+		end
+		for _, f in pairs(flights) do
+			if not f.state.crashed and f.plane.Parent and (f.plane:GetPivot().Position - at).Magnitude < near then
+				if f.plane:GetAttribute("FCTank") == true then -- танк выдержит, но не бесконечно
+					f.hull = math.max(0, (f.hull or 100) - 20)
+					f.plane:SetAttribute("Hull", math.floor(f.hull + 0.5))
+					if f.hull <= 0 then crash(f, "Взорвался бак с топливом") end
+				else
+					crash(f, "Взорвался бак с топливом")
+				end
+			end
+		end
+		-- соседние баки рвутся следом
+		for _, o in ipairs(tanks) do
+			if o ~= t and not o.down and (o.pos - at).Magnitude - t.r - o.r < 30 then
+				task.delay(0.5 + math.random() * 0.5, function() explode(o) end)
+			end
+		end
+		task.delay(90, function() -- через полторы минуты хранилище отстроят
+			for _, q in ipairs(t.parts) do
+				if t.home.Parent then q.Parent = t.home end
+			end
+			t.down = false
+		end)
+	end
+
+	-- взрыв в точке pos: все баки, до стенки которых ближе reach
+	CAR.blastFuel = function(pos, reach)
+		local any = false
+		for _, t in ipairs(tanks) do
+			if not t.down then
+				local d = t.parts[1].CFrame:PointToObjectSpace(pos) -- ось цилиндра — X
+				local along = math.max(0, math.abs(d.X) - t.parts[1].Size.X / 2)
+				local across = math.max(0, math.sqrt(d.Y * d.Y + d.Z * d.Z) - t.r)
+				if math.max(along, across) < reach then
+					explode(t)
+					any = true
+				end
+			end
+		end
+		if any then gameEvents:Fire("FuelFire", pos) end
+	end
+	gameEvents.Event:Connect(function(name, pos)
+		if name == "PlaneCrash" and typeof(pos) == "Vector3" then CAR.blastFuel(pos, 18) end
+	end)
+end
+
 ---------------------------------------------------------------- ГАРАЖ БАРЫГИ: сюда сдают угнанные машины
 do
 	local pad -- площадка перед воротами
@@ -6851,6 +6930,7 @@ RunService.Heartbeat:Connect(function(dt)
 			end
 		end
 		pcall(CAR.blastProps, posB, 20)
+		pcall(CAR.blastFuel, posB, 8)
 		blastHumans(workspace:FindFirstChild("ZombiesLive"), "Танк", true)
 		blastHumans(workspace:FindFirstChild("Civilians"), "Житель", false)
 		-- танки и машины в радиусе взрыва

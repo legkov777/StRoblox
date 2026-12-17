@@ -1425,7 +1425,7 @@ task.spawn(function()
 	local events = ServerStorage:WaitForChild("GameEvents", 30)
 	if events then
 		events.Event:Connect(function(name, pos)
-			if name == "PlaneCrash" and typeof(pos) == "Vector3" then onPlaneCrash(pos) end
+			if (name == "PlaneCrash" or name == "FuelFire") and typeof(pos) == "Vector3" then onPlaneCrash(pos) end
 		end)
 	end
 	local horde = ServerStorage:WaitForChild("FlyCrashHorde", 30)

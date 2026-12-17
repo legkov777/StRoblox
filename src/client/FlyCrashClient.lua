@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v163"
+	vl.Text = "v164"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -2298,6 +2298,79 @@ HangarEvent.OnClientEvent:Connect(function(action, text, extra)
 	end
 end)
 
+---------------------------------------------------------------- ПРИЦЕЛ ТАНКА: крестик там, куда прилетит снаряд
+do
+	local spot = Instance.new("Part")
+	spot.Name = "TankAim"
+	spot.Size, spot.Transparency = Vector3.new(0.2, 0.2, 0.2), 1
+	spot.Anchored, spot.CanCollide, spot.CanQuery, spot.CanTouch = true, false, false, false
+	spot.Parent = workspace
+	local bb = Instance.new("BillboardGui")
+	bb.Name = "TankAimGui"
+	bb.Adornee, bb.Size, bb.AlwaysOnTop, bb.Enabled = spot, UDim2.fromOffset(72, 72), true, false
+	bb.LightInfluence = 0
+	bb.ResetOnSpawn = false
+	bb.Parent = player:WaitForChild("PlayerGui")
+	local bits = {}
+	local function bar(x, y, w, h)
+		local shade = Instance.new("Frame") -- тёмная кайма, чтобы было видно и на небе, и на траве
+		shade.AnchorPoint, shade.Position = Vector2.new(0.5, 0.5), UDim2.new(0.5, x, 0.5, y)
+		shade.Size, shade.BorderSizePixel = UDim2.fromOffset(w + 4, h + 4), 0
+		shade.BackgroundColor3, shade.BackgroundTransparency = Color3.new(0, 0, 0), 0.35
+		shade.Parent = bb
+		local q = Instance.new("Frame")
+		q.AnchorPoint, q.Position = Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5)
+		q.Size, q.BorderSizePixel = UDim2.fromOffset(w, h), 0
+		q.Parent = shade
+		table.insert(bits, q)
+	end
+	bar(-22, 0, 18, 4)
+	bar(22, 0, 18, 4)
+	bar(0, -22, 4, 18)
+	bar(0, 22, 4, 18)
+	bar(0, 0, 5, 5)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local seenAt, nextAt, goal, hot, wasHot = 0, 0, nil, false, nil
+	local FOE = { ZombiesLive = true, MilitaryPark = true, Flights = true, Traffic = true }
+	Wg.showAim = function(pl, pivot, yaw, pitch)
+		local now = os.clock()
+		if now >= nextAt then -- пересчитываем 25 раз в секунду, между ними точка плавно догоняет
+			nextAt = now + 0.04
+			local skip = { pl }
+			if player.Character then table.insert(skip, player.Character) end
+			for _, n in ipairs({ "FlyCrashVisuals", "NPCVisuals" }) do -- картинки поверх серверных моделей: для снаряда их нет
+				local v = workspace:FindFirstChild(n)
+				if v then table.insert(skip, v) end
+			end
+			params.FilterDescendantsInstances = skip
+			local muzzle, dir, locked = Shared.tankShot(pl, pivot, yaw, pitch, params)
+			local pos, part = Shared.shellHit(muzzle, dir, params)
+			goal, hot = pos, locked
+			if part and not hot then
+				hot = part.Name == "FuelTank" or part.Name == "Fuel"
+				local top = part
+				while top.Parent and top.Parent ~= workspace do top = top.Parent end
+				if FOE[top.Name] then hot = true end
+			end
+		end
+		local jump = not bb.Enabled or (spot.Position - goal).Magnitude > 260
+		spot.Position = jump and goal or spot.Position:Lerp(goal, 0.35)
+		if hot ~= wasHot then
+			wasHot = hot
+			for _, q in ipairs(bits) do q.BackgroundColor3 = hot and Color3.fromRGB(255, 50, 40) or Color3.fromRGB(120, 255, 120) end
+		end
+		bb.Enabled = not hangarOpen
+		seenAt = now
+	end
+	task.spawn(function()
+		while true do
+			task.wait(0.15)
+			if bb.Enabled and os.clock() - seenAt > 0.25 then bb.Enabled = false end
+		end
+	end)
+end
+
 ---------------------------------------------------------------- БАРЫГА: продать угнанную или оставить себе
 do
 	local CAS = game:GetService("ContextActionService")
@@ -3367,6 +3440,7 @@ local function smoothPlanes(dt, integrate)
 				if #mp > 0 then
 					workspace:BulkMoveTo(mp, mc, Enum.BulkMoveMode.FireCFrameChanged)
 				end
+				if pl.Name == player.Name and Wg.tankAim and Wg.showAim then Wg.showAim(pl, cache.shown, yawT, pitchT) end
 			end
 			hideServerPlane(pl, cache)
 			syncSeatedToVisual(pl, cache, cache.shown)
@@ -4228,7 +4302,7 @@ RunService.RenderStepped:Connect(function(dt)
 			if Wg.touchLookHeld then
 				tx, ty = Wg.touchLookX or 0, -(Wg.touchLookY or 0)
 			end
-			Wg.tankYaw = (Wg.tankYaw or 0) + tx * 1.8 * dt
+			Wg.tankYaw = (Wg.tankYaw or 0) - tx * 1.8 * dt -- стик влево — башня влево
 			Wg.tankPitch = math.clamp((Wg.tankPitch or 0) + (-ty) * 0.7 * dt, -0.35, 0.55)
 		end
 		-- Xbox: RT / RB = выстрел (GetGamepadState — InputChanged на консоли молчит)
