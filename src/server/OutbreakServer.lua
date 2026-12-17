@@ -1036,6 +1036,414 @@ do
 	end)
 end
 
+---------------------------------------------------------------- КАФЕ: купить еду или встать за кассу
+-- Координаты P(x, y, z) — в исходном размере модели, FlyCrashServer увеличил её и записал MapO и MapS.
+LINES.thanks = { "Спасибо!", "Ням, вкуснятина!", "О, горяченькое!", "Лучшее кафе в городе!", "Сдачи не надо!" }
+LINES.wrong = { "Я это не заказывал!", "Это что вообще?", "Вы меня слушали?", "Не то!" }
+LINES.late = { "Сколько можно ждать?!", "Я уже состарился тут!", "Всё, пойду в другое место!", "Жалобную книгу!" }
+LINES.boom = { "Спасайся кто может!", "Мой бургер!", "Бежим!" }
+task.spawn(function()
+	local FOOD = {
+		burger = { name = "Бургер", icon = "🍔", price = 15, heal = 45, pay = 6, z = 78.2 },
+		fries = { name = "Картошка", icon = "🍟", price = 10, heal = 30, pay = 5, z = 80.9 },
+		cola = { name = "Кола", icon = "🥤", price = 6, heal = 20, pay = 4, z = 86.6 },
+	}
+	local KINDS = { "burger", "fries", "cola" }
+	local shops = workspace:WaitForChild("Buildings", 120)
+	if not shops then return end
+	local shop
+	repeat
+		task.wait(1)
+		for _, m in ipairs(shops:GetChildren()) do
+			if m:GetAttribute("MapS") then shop = m end
+		end
+	until shop
+	local O, S = shop:GetAttribute("MapO"), shop:GetAttribute("MapS")
+	local function P(x, y, z) return O + Vector3.new(x, y, z) * S end
+	local FLOOR, STAFF, GUEST = 0.5, 1.5, 1 -- пол; высота подставок у кассы: прилавок после увеличения человеку по шею
+	local shift = nil -- { player, root, … }
+	local event = Instance.new("RemoteEvent")
+	event.Name = "CafeShift"
+	event.Parent = Net
+	local folderG = Instance.new("Folder")
+	folderG.Name = "Guests"
+	folderG.Parent = workspace
+	pcall(function()
+		local PS = game:GetService("PhysicsService")
+		PS:RegisterCollisionGroup("Guests")
+		PS:CollisionGroupSetCollidable("Guests", "Guests", false) -- в очереди не толкаются
+	end)
+	local function open() return shop.Parent ~= nil end
+
+	-- еда из деталей; held — приварена к руке, иначе стоит на месте
+	local RED, WHITE, BUN = Color3.fromRGB(200, 30, 35), Color3.fromRGB(245, 245, 245), Color3.fromRGB(214, 150, 80)
+	local CYL = Enum.PartType.Cylinder
+	local SHAPES = {
+		burger = {
+			{ CYL, Vector3.new(0.35, 1.7, 1.7), BUN, 0.18 }, { CYL, Vector3.new(0.14, 1.85, 1.85), Color3.fromRGB(90, 170, 60), 0.42 },
+			{ CYL, Vector3.new(0.3, 1.75, 1.75), Color3.fromRGB(95, 55, 35), 0.63 }, { nil, Vector3.new(1.5, 0.1, 1.5), Color3.fromRGB(255, 200, 50), 0.83 },
+			{ CYL, Vector3.new(0.3, 1.75, 1.75), BUN, 1.02 }, { CYL, Vector3.new(0.2, 1.35, 1.35), BUN, 1.26 },
+		},
+		fries = {
+			{ nil, Vector3.new(1.2, 1.1, 0.7), RED, 0.55 }, { nil, Vector3.new(0.18, 1.3, 0.18), Color3.fromRGB(255, 215, 80), 1.1, -0.42 },
+			{ nil, Vector3.new(0.18, 1.5, 0.18), Color3.fromRGB(255, 205, 70), 1.15, -0.2 }, { nil, Vector3.new(0.18, 1.35, 0.18), Color3.fromRGB(255, 220, 95), 1.15, 0.02 },
+			{ nil, Vector3.new(0.18, 1.55, 0.18), Color3.fromRGB(255, 205, 70), 1.1, 0.23 }, { nil, Vector3.new(0.18, 1.25, 0.18), Color3.fromRGB(255, 215, 80), 1.1, 0.44 },
+		},
+		cola = {
+			{ CYL, Vector3.new(1.5, 0.95, 0.95), RED, 0.75 }, { CYL, Vector3.new(0.14, 1.08, 1.08), WHITE, 1.55 },
+			{ CYL, Vector3.new(0.9, 0.14, 0.14), WHITE, 1.95, 0.15 },
+		},
+	}
+	local function food(kind, cf, hand)
+		local m = Instance.new("Model")
+		m.Name = "CafeFood"
+		local first
+		for _, d in ipairs(SHAPES[kind]) do
+			local q = Instance.new("Part")
+			q.Size, q.Color, q.Material = d[2], d[3], Enum.Material.SmoothPlastic
+			q.CFrame = cf * CFrame.new(d[5] or 0, d[4], 0)
+			if d[1] then
+				q.Shape = d[1]
+				q.CFrame = q.CFrame * CFrame.Angles(0, 0, math.rad(90))
+			end
+			q.CanCollide, q.CanQuery, q.CanTouch, q.Massless = false, false, false, true
+			q.Anchored = hand == nil
+			q.Parent = m
+			first = first or q
+			if hand then
+				local w = Instance.new("WeldConstraint")
+				w.Part0, w.Part1 = hand, q
+				w.Parent = q
+			end
+		end
+		m.PrimaryPart = first
+		return m
+	end
+	local function handOf(ch) return ch and (ch:FindFirstChild("RightHand") or ch:FindFirstChild("Right Arm")) end
+	local function give(ch, kind)
+		local hand = handOf(ch)
+		if not hand then return nil end
+		local f = food(kind, hand.CFrame * CFrame.new(0, -0.5, -0.5) * CFrame.Angles(math.rad(-90), 0, 0), hand)
+		f.Parent = ch
+		return f
+	end
+	local function board(adornee, text, color, size, dist)
+		local bb = Instance.new("BillboardGui")
+		bb.Name = "Board"
+		bb.Size, bb.StudsOffset, bb.MaxDistance = size or UDim2.fromOffset(170, 40), Vector3.new(0, 2.6, 0), dist or 45
+		bb.AlwaysOnTop = true
+		bb.Parent = adornee
+		local l = Instance.new("TextLabel")
+		l.Size, l.BackgroundTransparency = UDim2.fromScale(1, 1), 1
+		l.Font, l.TextScaled, l.TextColor3, l.TextStrokeTransparency = Enum.Font.GothamBlack, true, color, 0.2
+		l.Text = text
+		l.Parent = bb
+		return l
+	end
+	local function block(name, size, cf, color)
+		local q = Instance.new("Part")
+		q.Name, q.Size, q.CFrame, q.Color = name, size, cf, color
+		q.Material, q.Anchored = Enum.Material.WoodPlanks, true
+		q.Parent = shop
+		return q
+	end
+	local base = P(0, FLOOR, 0).Y
+	block("StaffStep", Vector3.new(3 * S, STAFF, 17 * S), CFrame.new(P(-241.1, FLOOR, 84.5) + Vector3.new(0, STAFF / 2, 0)), Color3.fromRGB(120, 90, 60))
+	block("GuestStep", Vector3.new(3.4 * S, GUEST, 17 * S), CFrame.new(P(-234.2, FLOOR, 84.5) + Vector3.new(0, GUEST / 2, 0)), Color3.fromRGB(96, 98, 104))
+
+	---------------- купить
+	local eating = {}
+	Players.PlayerRemoving:Connect(function(p) eating[p] = nil end)
+	local function eat(p, kind)
+		local ch = p.Character
+		local h = ch and ch:FindFirstChildOfClass("Humanoid")
+		if not h or h.Health <= 0 then return end
+		local it = FOOD[kind]
+		local f = give(ch, kind)
+		local track
+		pcall(function()
+			local a = Instance.new("Animation")
+			a.AnimationId = "rbxassetid://507768375" -- рука с предметом
+			track = (h:FindFirstChildOfClass("Animator") or h):LoadAnimation(a)
+			track:Play(0.2)
+		end)
+		for k = 1, 3 do
+			task.wait(1)
+			if not ch.Parent or h.Health <= 0 then break end
+			h.Health = math.min(h.MaxHealth, h.Health + it.heal / 3)
+			if f and f.Parent and k < 3 then -- откусил: сверху вниз
+				local kids = f:GetChildren()
+				for i = 1, math.ceil(#kids / 3) do
+					if kids[#kids - i + 1] then kids[#kids - i + 1]:Destroy() end
+				end
+			end
+		end
+		if f then f:Destroy() end
+		if track then track:Stop(0.2) end
+	end
+	for _, kind in ipairs(KINDS) do
+		local it = FOOD[kind]
+		local f = food(kind, CFrame.new(P(-236.8, 3.35, it.z)) * CFrame.Angles(0, math.rad(90), 0))
+		f.Name = "Menu_" .. kind
+		f.Parent = shop
+		board(f.PrimaryPart, it.name .. "  $" .. it.price, Color3.fromRGB(255, 220, 90))
+		local pr = Instance.new("ProximityPrompt")
+		pr.ObjectText, pr.ActionText = it.name .. " · +" .. it.heal .. " здоровья", "Купить за $" .. it.price
+		pr.MaxActivationDistance, pr.RequiresLineOfSight = 8, false
+		pr.Parent = f.PrimaryPart
+		pr.Triggered:Connect(function(p)
+			if eating[p] or (shift and shift.player == p) then return end
+			eating[p] = true
+			local ok, paid = pcall(function() return api:Invoke("cafePay", p.UserId, it.price) end)
+			if ok and paid then eat(p, kind) end
+			eating[p] = nil
+		end)
+	end
+
+	---------------- посетители
+	local function register(z) return { z = z, line = {} } end
+	local mine, auto = register(83.9), register(89.9) -- касса игрока и касса сотрудника
+	local function slot(reg, i) return P(-234.4 + (i - 1) * 2.2, FLOOR, reg.z) end
+	local function go(gst, goal, limit)
+		local t0 = os.clock()
+		while gst.m.Parent and open() do
+			local d = Vector3.new(goal.X - gst.root.Position.X, 0, goal.Z - gst.root.Position.Z).Magnitude
+			if d < 1.8 then return true end
+			if os.clock() - t0 > (limit or 12) then -- застрял за столом: переставляем, чтобы очередь не встала
+				gst.m:PivotTo(CFrame.new(goal + Vector3.new(0, 4, 0)))
+				return true
+			end
+			gst.hum:MoveTo(Vector3.new(goal.X, gst.root.Position.Y, goal.Z))
+			task.wait(0.25)
+		end
+		return false
+	end
+	local function guest(reg)
+		if #civTemplates == 0 then return end
+		local m = civTemplates[math.random(#civTemplates)]:Clone()
+		local hum, root = m:FindFirstChildOfClass("Humanoid"), rootOf(m)
+		if not hum or not root then m:Destroy() return end
+		for _, q in ipairs(m:GetDescendants()) do
+			if q:IsA("BasePart") then pcall(function() q.CollisionGroup = "Guests" end) end
+		end
+		hum.DisplayName = NAMES[math.random(#NAMES)]
+		hum.NameDisplayDistance = 25
+		local out = P(-216, 0, 76.2 + math.random(-4, 4))
+		m:PivotTo(CFrame.new(groundPos(out.X, out.Z)))
+		hum.WalkSpeed = 13
+		m.Parent = folderG
+		pcall(function() root:SetNetworkOwner(nil) end)
+		setupAnimation(m, hum)
+		local gst = { m = m, hum = hum, root = root, reg = reg }
+		table.insert(reg.line, gst)
+		local ok = go(gst, P(-223, FLOOR, 76.2)) and go(gst, P(-230, FLOOR, 76.4))
+		local at = 0
+		while ok and not gst.result do
+			local i = table.find(reg.line, gst) or 1
+			if i ~= at then
+				ok = go(gst, slot(reg, i))
+				at = i
+				if i == 1 then
+					gst.ready = true
+					gst.hum:MoveTo(P(-235, FLOOR, reg.z)) -- лицом к кассе
+				end
+			end
+			task.wait(0.15)
+			ok = ok and open() and m.Parent ~= nil
+			if ok and reg == auto and gst.ready then -- обслуживает сотрудник
+				local kind = KINDS[math.random(3)]
+				local l = board(m:FindFirstChild("Head") or root, FOOD[kind].icon, Color3.new(1, 1, 1), UDim2.fromOffset(60, 60), 60)
+				task.wait(math.random(25, 45) / 10)
+				l.Parent:Destroy()
+				gst.take = { kind }
+				gst.result = "thanks"
+			end
+			if ok and reg == mine and not shift and not gst.result then gst.result = "gone" end
+		end
+		local i = table.find(reg.line, gst)
+		if i then table.remove(reg.line, i) end
+		if not m.Parent then return end
+		if not open() then -- кафе рушится
+			say(m, "boom")
+			hum.WalkSpeed = 22
+			hum:MoveTo(root.Position + Vector3.new(80, 0, math.random(-40, 40)))
+			task.wait(5)
+			m:Destroy()
+			return
+		end
+		if gst.result ~= "gone" then say(m, gst.result) end
+		if gst.take and gst.take[1] then give(m, gst.take[1]) end
+		if go(gst, P(-230, FLOOR, 76.4), 10) and go(gst, P(-222, FLOOR, 76.2), 8) then go(gst, P(-212, 0, 70 + math.random(0, 14)), 8) end
+		m:Destroy()
+	end
+
+	---------------- смена игрока
+	local function tell(text) pcall(function() api:Invoke("cafeToast", shift.player.UserId, text) end) end
+	local function publish()
+		local s = shift
+		if not s then return end
+		local left = s.order and math.max(0, math.ceil(s.till - os.clock())) or 0
+		local str = table.concat({ s.order and table.concat(s.order, ",") or "", left, s.earned, s.served, s.streak }, "|")
+		if str ~= s.sent then
+			s.sent = str
+			s.player:SetAttribute("FCShift", str)
+		end
+	end
+	local function clearCounter()
+		for _, f in ipairs(shift.tray) do f:Destroy() end
+		shift.tray = {}
+	end
+	local function showOrder()
+		local front = shift.front
+		if not front or not front.m.Parent then return end
+		local icons = {}
+		for _, k in ipairs(shift.order) do table.insert(icons, FOOD[k].icon) end
+		if not front.label or not front.label.Parent then
+			front.label = board(front.m:FindFirstChild("Head") or front.root, "", Color3.new(1, 1, 1), UDim2.fromOffset(150, 58), 60)
+		end
+		front.label.Text = table.concat(icons, " ")
+	end
+	local function closeOrder(result)
+		local s, front = shift, shift.front
+		s.order, s.front = nil, nil
+		if front then
+			if front.label and front.label.Parent then front.label.Parent:Destroy() end
+			if result == "thanks" then front.take = s.given end
+			front.result = result
+		end
+		task.delay(0.6, function()
+			if shift == s then clearCounter() else for _, f in ipairs(s.tray) do f:Destroy() end end
+		end)
+	end
+	local function endShift()
+		local s = shift
+		if not s then return end
+		if s.front then closeOrder("gone") end
+		for _, f in ipairs(s.tray) do f:Destroy() end
+		shift = nil
+		if s.root.Parent then s.root.Anchored = false end
+		if s.player.Parent then
+			s.player:SetAttribute("FCShift", nil)
+			pcall(function()
+				api:Invoke("cafeToast", s.player.UserId, ("Смена окончена: гостей %d, заработано $%d"):format(s.served, s.earned))
+			end)
+		end
+	end
+	event.OnServerEvent:Connect(function(p, what)
+		local s = shift
+		if not s or s.player ~= p or type(what) ~= "string" then return end
+		if what == "quit" then endShift() return end
+		if not FOOD[what] or not s.order or os.clock() - s.last < 0.2 then return end
+		s.last = os.clock()
+		local i = table.find(s.order, what)
+		if not i then -- не то: время тает, серия сбивается
+			s.streak = 0
+			s.till -= 3
+			if s.front and s.front.m.Parent then say(s.front.m, "wrong") end
+			publish()
+			return
+		end
+		table.remove(s.order, i)
+		table.insert(s.given, what)
+		local f = food(what, CFrame.new(P(-236.6, 3.35, 82.9 + #s.given * 0.75)) * CFrame.Angles(0, math.rad(90), 0))
+		f.Parent = folderG
+		table.insert(s.tray, f)
+		if #s.order == 0 then
+			local sum = 0
+			for _, k in ipairs(s.given) do sum += FOOD[k].pay end
+			s.streak += 1
+			local fast = math.clamp((s.till - os.clock()) / s.time, 0, 1)
+			sum += math.floor(sum * fast * 0.6 + math.min(s.streak, 10) * 0.5 + 0.5) -- чаевые за скорость и серию
+			s.earned += sum
+			s.served += 1
+			pcall(function() api:Invoke("cafeEarn", p.UserId, sum) end)
+			closeOrder("thanks")
+		else
+			showOrder()
+		end
+		publish()
+	end)
+
+	local job = Instance.new("Part")
+	job.Name, job.Size, job.Transparency = "CafeJob", Vector3.new(1, 1, 1), 1
+	job.Anchored, job.CanCollide, job.CanQuery = true, false, false
+	job.CFrame = CFrame.new(P(-241, 2.6, 83.9))
+	job.Parent = shop
+	board(job, "КАССА: ПОРАБОТАТЬ", Color3.fromRGB(120, 255, 150), UDim2.fromOffset(210, 34), 70)
+	local pr = Instance.new("ProximityPrompt")
+	pr.ObjectText, pr.ActionText = "Касса", "Встать на смену"
+	pr.MaxActivationDistance, pr.RequiresLineOfSight = 9, false
+	pr.Parent = job
+	pr.Triggered:Connect(function(p)
+		local ch = p.Character
+		local h, r = ch and ch:FindFirstChildOfClass("Humanoid"), ch and ch:FindFirstChild("HumanoidRootPart")
+		if not h or not r or h.Health <= 0 or h.SeatPart or eating[p] then return end
+		if shift then
+			pcall(function() api:Invoke("cafeToast", p.UserId, "Касса занята: " .. shift.player.DisplayName) end)
+			return
+		end
+		local s = { player = p, root = r, hum = h, earned = 0, served = 0, streak = 0, tray = {}, given = {}, last = 0, nextGuest = 0 }
+		shift = s
+		pr.Enabled = false
+		r.Anchored = true
+		local spot = P(-240.9, FLOOR, 83.9) + Vector3.new(0, STAFF + h.HipHeight + r.Size.Y / 2 + (h.RigType == Enum.HumanoidRigType.R6 and 2 or 0), 0)
+		ch:PivotTo(CFrame.lookAt(spot, spot + Vector3.new(1, 0, 0)))
+		tell("Смена началась! Отдавай гостям то, что у них над головой")
+		publish()
+		while shift == s do
+			if not p.Parent or not r.Parent or h.Health <= 0 or h.SeatPart or not open() or p:GetAttribute("FCInLobby") == true
+				or (r.Position - spot).Magnitude > 12 then -- ушёл, сел в самолёт, вернулся в лобби
+				endShift()
+				break
+			end
+			local now = os.clock()
+			if #mine.line < 3 and now > s.nextGuest then
+				s.nextGuest = now + 2.5
+				task.spawn(guest, mine)
+			end
+			local front = mine.line[1]
+			if not s.order and front and front.ready and not front.result then
+				s.front, s.order, s.given = front, {}, {}
+				local n = s.served < 3 and 1 or s.served < 8 and math.random(1, 2) or math.random(1, 3)
+				for _ = 1, n do table.insert(s.order, KINDS[math.random(3)]) end
+				s.time = 11 + n * 3
+				s.till = now + s.time
+				showOrder()
+			elseif s.order and now > s.till then
+				s.streak = 0
+				closeOrder("late")
+			end
+			publish()
+			task.wait(0.15)
+		end
+		pr.Enabled = true
+	end)
+
+	---------------- обычная жизнь: сотрудник за второй кассой и гости, пока рядом есть игроки
+	while #civTemplates == 0 or not richLooks and os.clock() < 60 do task.wait(0.5) end
+	local staff = civTemplates[math.random(#civTemplates)]:Clone()
+	local sh, sr = staff:FindFirstChildOfClass("Humanoid"), rootOf(staff)
+	staff.Name, sh.DisplayName = "Кассир", "Кассир"
+	sr.Anchored = true
+	local ss = P(-240.9, FLOOR, 89.9) + Vector3.new(0, STAFF + sh.HipHeight + sr.Size.Y / 2, 0)
+	staff:PivotTo(CFrame.lookAt(ss, ss + Vector3.new(1, 0, 0)))
+	staff.Parent = shop
+	setupAnimation(staff, sh)
+	local middle = P(-248, FLOOR, 85)
+	while true do
+		task.wait(math.random(4, 9))
+		if open() and #auto.line < 3 then
+			for _, p in ipairs(Players:GetPlayers()) do
+				local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+				if r and (r.Position - middle).Magnitude < 260 then
+					task.spawn(guest, auto)
+					break
+				end
+			end
+		end
+	end
+end)
+
 ---------------------------------------------------------------- ВЫСАДКА В УБЕЖИЩЕ
 -- спасённые выходят из самолёта и идут к терминалу; зомби и посадка их не трогают
 local rescuedFolder = Instance.new("Folder")

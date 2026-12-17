@@ -5889,6 +5889,26 @@ api.OnInvoke = function(action, id, a, b)
 		end
 		msg(f, "Самолёт твой! Газ на полную, пока хозяин не опомнился!")
 		return true
+	elseif action == "cafePay" then -- покупка еды: a — цена
+		local p = Players:GetPlayerByUserId(id)
+		local m = p and moneyValue(p)
+		local price = math.clamp(math.floor(tonumber(a) or 0), 1, 1000)
+		if not m then return false end
+		if m.Value < price then
+			HangarEvent:FireClient(p, "toast", "Не хватает денег: нужно $" .. price)
+			return false
+		end
+		m.Value -= price
+		return true
+	elseif action == "cafeEarn" then -- смена кассира
+		local p = Players:GetPlayerByUserId(id)
+		local sum = math.clamp(math.floor(tonumber(a) or 0), 0, 100)
+		if p and sum > 0 then addMoney(p, sum, "Смена на кассе") end
+		return true
+	elseif action == "cafeToast" then
+		local p = Players:GetPlayerByUserId(id)
+		if p then HangarEvent:FireClient(p, "toast", tostring(a)) end
+		return true
 	elseif action == "coins" then -- подобрал монеты, выпавшие из прохожего
 		local p = Players:GetPlayerByUserId(id)
 		local sum = math.clamp(math.floor(tonumber(a) or 0), 0, 100)
@@ -6799,6 +6819,8 @@ do
 		for _, q in ipairs(m:GetDescendants()) do
 			if q:IsA("LuaSourceContainer") then q:Destroy() end
 		end
+		local mark = m:FindFirstChildWhichIsA("BasePart", true)
+		local was = mark.Position
 		m:ScaleTo(m:GetScale() * MC_SCALE)
 		for _, q in ipairs(m:GetDescendants()) do
 			if q:IsA("BasePart") then
@@ -6824,6 +6846,9 @@ do
 		end
 		-- край у x = −256 (перрон начинается с −252), между двумя остановками; пол вровень с землёй
 		m:PivotTo(m:GetPivot() + Vector3.new(-256 - hi.X, 0.3 - lo.Y, 40 - (lo.Z + hi.Z) / 2))
+		-- для кассы и покупателей (OutbreakServer): как из старых координат модели получить новые
+		m:SetAttribute("MapO", mark.Position - was * MC_SCALE)
+		m:SetAttribute("MapS", MC_SCALE)
 		print(("FlyCrash: Макдоналдс увеличен: %.0f × %.0f, высота %.0f"):format(hi.X - lo.X, hi.Z - lo.Z, hi.Y - lo.Y))
 	end
 	-- остановки у ангара: навес выше, чтобы под ним ходили и проезжали

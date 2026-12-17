@@ -677,3 +677,106 @@ task.spawn(function()
 		end)
 	end
 end)
+
+---------------------------------------------------------------- СМЕНА НА КАССЕ: заказ гостя и три кнопки
+-- Сервер (OutbreakServer) пишет в атрибут FCShift: что осталось отдать | секунд | заработано | гостей | серия
+task.spawn(function()
+	local ev = Net:WaitForChild("CafeShift", 300)
+	if not ev then return end
+	local CAS = game:GetService("ContextActionService")
+	local GOODS = {
+		{ "burger", "🍔", "БУРГЕР", "X", Enum.KeyCode.ButtonX, Enum.KeyCode.One, Color3.fromRGB(60, 120, 220) },
+		{ "fries", "🍟", "КАРТОШКА", "Y", Enum.KeyCode.ButtonY, Enum.KeyCode.Two, Color3.fromRGB(215, 165, 30) },
+		{ "cola", "🥤", "КОЛА", "B", Enum.KeyCode.ButtonB, Enum.KeyCode.Three, Color3.fromRGB(200, 50, 50) },
+	}
+	local ICON = {}
+	for _, d in ipairs(GOODS) do ICON[d[1]] = d[2] end
+	local root = box("Frame", UDim2.fromOffset(540, 208), UDim2.new(0.5, 0, 1, -28))
+	root.AnchorPoint = Vector2.new(0.5, 1)
+	root.BackgroundTransparency = 0.1
+	root.Visible = false
+	local fit = Instance.new("UIScale") -- на телефоне панель меньше
+	fit.Parent = root
+	local function text(size, pos, ts, color, str)
+		local l = Instance.new("TextLabel")
+		l.BackgroundTransparency, l.Size, l.Position = 1, size, pos
+		l.Font, l.TextSize, l.TextColor3, l.Text = Enum.Font.GothamBlack, ts, color, str
+		l.Parent = root
+		return l
+	end
+	local order = text(UDim2.new(1, -20, 0, 48), UDim2.fromOffset(10, 8), 38, TEXT, "")
+	local info = text(UDim2.new(1, -20, 0, 20), UDim2.fromOffset(10, 176), 15, YELLOW, "")
+	local track = box("Frame", UDim2.new(1, -40, 0, 8), UDim2.fromOffset(20, 60))
+	track.Parent = root
+	local fill = box("Frame", UDim2.fromScale(1, 1), UDim2.new())
+	fill.BackgroundColor3, fill.BackgroundTransparency = GREEN, 0
+	fill.Parent = track
+	local btns = {}
+	for i, d in ipairs(GOODS) do
+		local q = box("TextButton", UDim2.fromOffset(160, 92), UDim2.fromOffset(20 + (i - 1) * 170, 78))
+		q.BackgroundColor3, q.BackgroundTransparency = d[7], 0.05
+		q.Font, q.TextSize, q.TextColor3 = Enum.Font.GothamBlack, 18, Color3.new(1, 1, 1)
+		q.Parent = root
+		q.Activated:Connect(function() ev:FireServer(d[1]) end)
+		btns[i] = q
+	end
+	local quit = box("TextButton", UDim2.fromOffset(190, 34), UDim2.new(1, 0, 0, -42))
+	quit.AnchorPoint = Vector2.new(1, 0)
+	quit.Font, quit.TextSize, quit.TextColor3 = Enum.Font.GothamBold, 15, TEXT
+	quit.Parent = root
+	quit.Activated:Connect(function() ev:FireServer("quit") end)
+
+	local on, maxLeft, lastLeft = false, 1, 0
+	local function act(name, fn, ...)
+		CAS:BindActionAtPriority(name, function(_, state)
+			if state == Enum.UserInputState.Begin then fn() end
+			return Enum.ContextActionResult.Sink
+		end, false, 8000, ...)
+	end
+	local function paint()
+		local raw = player:GetAttribute("FCShift")
+		local now = raw ~= nil
+		root.Visible = now
+		if now ~= on then
+			on = now
+			if on then
+				for _, d in ipairs(GOODS) do act("Cafe_" .. d[1], function() ev:FireServer(d[1]) end, d[5], d[6]) end
+				act("Cafe_quit", function() ev:FireServer("quit") end, Enum.KeyCode.DPadDown, Enum.KeyCode.Q)
+				local cam = workspace.CurrentCamera -- один раз смотрим на гостей
+				fit.Scale = math.clamp(cam.ViewportSize.Y / 620, 0.62, 1.25)
+				local r = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+				if r then
+					local eye = r.Position + Vector3.new(-9, 5.5, 0)
+					pcall(function() cam.CFrame = CFrame.lookAt(eye, r.Position + Vector3.new(10, 0, 0)) end)
+				end
+			else
+				for _, d in ipairs(GOODS) do CAS:UnbindAction("Cafe_" .. d[1]) end
+				CAS:UnbindAction("Cafe_quit")
+			end
+		end
+		if not now then return end
+		local pad = string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad"
+		for i, d in ipairs(GOODS) do
+			btns[i].Text = d[2] .. "\n" .. (pad and (d[4] .. " · ") or (touch and "" or (i .. " · "))) .. d[3]
+		end
+		quit.Text = pad and "▼ крестовина · ХВАТИТ" or (touch and "ХВАТИТ" or "Q · ХВАТИТ")
+		local f = string.split(raw, "|")
+		local left = tonumber(f[2]) or 0
+		if f[1] == "" then
+			order.Text = "Ждём гостя…"
+			maxLeft, lastLeft = 1, 0
+			fill.Size = UDim2.fromScale(0, 1)
+		else
+			local t = {}
+			for k in string.gmatch(f[1], "%a+") do table.insert(t, ICON[k] or "?") end
+			order.Text = "Отдай:  " .. table.concat(t, "  ")
+			if left > lastLeft + 1 then maxLeft = left end -- новый гость — полоска снова полная
+			lastLeft = left
+			maxLeft = math.max(maxLeft, left, 1)
+			fill.Size = UDim2.fromScale(math.clamp(left / maxLeft, 0, 1), 1)
+			fill.BackgroundColor3 = left <= 4 and RED or GREEN
+		end
+		info.Text = ("Заработано: $%s     Гостей: %s     Подряд без ошибок: %s"):format(f[3] or "0", f[4] or "0", f[5] or "0")
+	end
+	player:GetAttributeChangedSignal("FCShift"):Connect(paint)
+end)
