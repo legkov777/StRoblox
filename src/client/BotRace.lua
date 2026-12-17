@@ -689,8 +689,18 @@ task.spawn(function()
 		{ "fries", "🍟", "КАРТОШКА", "Y", Enum.KeyCode.ButtonY, Enum.KeyCode.Two, Color3.fromRGB(215, 165, 30) },
 		{ "cola", "🥤", "КОЛА", "B", Enum.KeyCode.ButtonB, Enum.KeyCode.Three, Color3.fromRGB(200, 50, 50) },
 	}
+	local BAR = { -- те же кнопки в Бруно Баре
+		{ "lemonade", "🍋", "ЛИМОНАД", "X", nil, nil, Color3.fromRGB(150, 160, 30) },
+		{ "fries", "🍟", "КАРТОШКА", "Y", nil, nil, Color3.fromRGB(215, 165, 30) },
+		{ "kvass", "🥤", "КВАС", "B", nil, nil, Color3.fromRGB(130, 70, 30) },
+	}
 	local ICON = {}
 	for _, d in ipairs(GOODS) do ICON[d[1]] = d[2] end
+	for _, d in ipairs(BAR) do ICON[d[1]] = d[2] end
+	local function goods(i) -- что сейчас под кнопкой i
+		local f = string.split(player:GetAttribute("FCShift") or "", "|")
+		return (f[6] == "bar" and BAR or GOODS)[i]
+	end
 	local root = box("Frame", UDim2.fromOffset(540, 208), UDim2.new(0.5, 0, 1, -28))
 	root.AnchorPoint = Vector2.new(0.5, 1)
 	root.BackgroundTransparency = 0.1
@@ -717,7 +727,7 @@ task.spawn(function()
 		q.BackgroundColor3, q.BackgroundTransparency = d[7], 0.05
 		q.Font, q.TextSize, q.TextColor3 = Enum.Font.GothamBlack, 18, Color3.new(1, 1, 1)
 		q.Parent = root
-		q.Activated:Connect(function() ev:FireServer(d[1]) end)
+		q.Activated:Connect(function() ev:FireServer(goods(i)[1]) end)
 		btns[i] = q
 	end
 	local quit = box("TextButton", UDim2.fromOffset(190, 34), UDim2.new(1, 0, 0, -42))
@@ -740,7 +750,7 @@ task.spawn(function()
 		if now ~= on then
 			on = now
 			if on then
-				for _, d in ipairs(GOODS) do act("Cafe_" .. d[1], function() ev:FireServer(d[1]) end, d[5], d[6]) end
+				for i, d in ipairs(GOODS) do act("Cafe_" .. d[1], function() ev:FireServer(goods(i)[1]) end, d[5], d[6]) end
 				act("Cafe_quit", function() ev:FireServer("quit") end, Enum.KeyCode.DPadDown, Enum.KeyCode.Q)
 				local cam = workspace.CurrentCamera -- один раз смотрим на гостей
 				fit.Scale = math.clamp(cam.ViewportSize.Y / 620, 0.62, 1.25)
@@ -756,7 +766,9 @@ task.spawn(function()
 		end
 		if not now then return end
 		local pad = string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad"
-		for i, d in ipairs(GOODS) do
+		for i = 1, #GOODS do
+			local d = goods(i)
+			btns[i].BackgroundColor3 = d[7]
 			btns[i].Text = d[2] .. "\n" .. (pad and (d[4] .. " · ") or (touch and "" or (i .. " · "))) .. d[3]
 		end
 		quit.Text = pad and "▼ крестовина · ХВАТИТ" or (touch and "ХВАТИТ" or "Q · ХВАТИТ")
@@ -826,7 +838,11 @@ task.spawn(function()
 		if os.clock() > scanAt then
 			scanAt = os.clock() + 3
 			prompts = {}
-			for _, shop in ipairs(shops:GetChildren()) do
+			local places = shops:GetChildren()
+			local city = workspace:FindFirstChild("City")
+			local pub = city and city:FindFirstChild("BrunoBar", true)
+			if pub then table.insert(places, pub) end
+			for _, shop in ipairs(places) do
 				if shop:GetAttribute("MapS") then
 					for _, q in ipairs(shop:GetDescendants()) do
 						if q:IsA("ProximityPrompt") and q:GetAttribute("Hold") then table.insert(prompts, q) end

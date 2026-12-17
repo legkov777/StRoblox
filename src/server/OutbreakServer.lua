@@ -1340,32 +1340,44 @@ LINES.thanks = { "Спасибо!", "Ням, вкуснятина!", "О, гор
 LINES.wrong = { "Я это не заказывал!", "Это что вообще?", "Вы меня слушали?", "Не то!" }
 LINES.late = { "Сколько можно ждать?!", "Я уже состарился тут!", "Всё, пойду в другое место!", "Жалобную книгу!" }
 LINES.boom = { "Спасайся кто может!", "Мой бургер!", "Бежим!" }
-task.spawn(function()
-	local FOOD = {
+local cafeEvent = Instance.new("RemoteEvent")
+cafeEvent.Name = "CafeShift"
+cafeEvent.Parent = Net
+local cafeGuests = Instance.new("Folder")
+cafeGuests.Name = "Guests"
+cafeGuests.Parent = workspace
+-- одно и то же заведение в двух видах: Макдоналдс у аэродрома (с кухней) и Бруно Бар в городе
+local function runCafe(bar)
+	local FOOD = bar and {
+		lemonade = { name = "Лимонад", icon = "🍋", price = 12, heal = 35, pay = 6, z = 78.2 + 2.2 },
+		fries = { name = "Картошка", icon = "🍟", price = 10, heal = 30, pay = 5, z = 81.8 },
+		kvass = { name = "Квас", icon = "🥤", price = 8, heal = 25, pay = 5, z = 86.6 },
+	} or {
 		burger = { name = "Бургер", icon = "🍔", price = 15, heal = 45, pay = 6, z = 78.2 },
 		fries = { name = "Картошка", icon = "🍟", price = 10, heal = 30, pay = 5, z = 80.9 },
 		cola = { name = "Кола", icon = "🥤", price = 6, heal = 20, pay = 4, z = 86.6 },
 	}
-	local KINDS = { "burger", "fries", "cola" }
-	local shops = workspace:WaitForChild("Buildings", 120)
+	local KINDS = bar and { "lemonade", "fries", "kvass" } or { "burger", "fries", "cola" }
+	local shops = workspace:WaitForChild(bar and "City" or "Buildings", 180)
 	if not shops then return end
 	local shop
 	repeat
 		task.wait(1)
-		for _, m in ipairs(shops:GetChildren()) do
-			if m:GetAttribute("MapS") then shop = m end
+		if bar then
+			local city = workspace:FindFirstChild("City") -- город строится заново при запуске
+			local m = city and city:FindFirstChild("BrunoBar", true)
+			if m and m:GetAttribute("MapS") then shop = m end
+		else
+			for _, m in ipairs(shops:GetChildren()) do
+				if m:GetAttribute("MapS") then shop = m end
+			end
 		end
 	until shop
 	local O, S = shop:GetAttribute("MapO"), shop:GetAttribute("MapS")
 	local function P(x, y, z) return O + Vector3.new(x, y, z) * S end
 	local FLOOR, STAFF, GUEST = 0.5, 1.5, 1 -- пол; высота подставок у кассы: прилавок после увеличения человеку по шею
 	local shift = nil -- { player, root, … }
-	local event = Instance.new("RemoteEvent")
-	event.Name = "CafeShift"
-	event.Parent = Net
-	local folderG = Instance.new("Folder")
-	folderG.Name = "Guests"
-	folderG.Parent = workspace
+	local event, folderG = cafeEvent, cafeGuests
 	pcall(function()
 		local PS = game:GetService("PhysicsService")
 		PS:RegisterCollisionGroup("Guests")
@@ -1391,6 +1403,14 @@ task.spawn(function()
 			{ CYL, Vector3.new(1.5, 0.95, 0.95), RED, 0.75 }, { CYL, Vector3.new(0.14, 1.08, 1.08), WHITE, 1.55 },
 			{ CYL, Vector3.new(0.9, 0.14, 0.14), WHITE, 1.95, 0.15 },
 		},
+	}
+	SHAPES.kvass = { -- кружка с пеной
+		{ CYL, Vector3.new(1.2, 1.1, 1.1), Color3.fromRGB(120, 62, 24), 0.6 }, { CYL, Vector3.new(0.35, 1.2, 1.2), Color3.fromRGB(250, 244, 228), 1.35 },
+		{ nil, Vector3.new(0.15, 0.8, 0.2), Color3.fromRGB(230, 225, 215), 0.65, 0.75 },
+	}
+	SHAPES.lemonade = { -- бутылка лимонада с трубочкой
+		{ CYL, Vector3.new(1.2, 0.8, 0.8), Color3.fromRGB(250, 215, 70), 0.6 }, { CYL, Vector3.new(0.6, 0.35, 0.35), Color3.fromRGB(250, 225, 110), 1.45 },
+		{ CYL, Vector3.new(0.4, 0.82, 0.82), Color3.fromRGB(90, 170, 60), 0.65 }, { CYL, Vector3.new(0.7, 0.12, 0.12), RED, 2, 0.05 },
 	}
 	SHAPES.patty = {
 		{ CYL, Vector3.new(0.22, 1.6, 1.6), Color3.fromRGB(95, 55, 35), 0.12 }, { CYL, Vector3.new(0.22, 1.6, 1.6), Color3.fromRGB(105, 62, 40), 0.38 },
@@ -1625,7 +1645,7 @@ task.spawn(function()
 		local s = shift
 		if not s then return end
 		local left = s.order and math.max(0, math.ceil(s.till - os.clock())) or 0
-		local str = table.concat({ s.order and table.concat(s.order, ",") or "", left, s.earned, s.served, s.streak }, "|")
+		local str = table.concat({ s.order and table.concat(s.order, ",") or "", left, s.earned, s.served, s.streak, bar and "bar" or "" }, "|")
 		if str ~= s.sent then
 			s.sent = str
 			s.player:SetAttribute("FCShift", str)
@@ -1724,9 +1744,9 @@ task.spawn(function()
 	job.Anchored, job.CanCollide, job.CanQuery = true, false, false
 	job.CFrame = CFrame.new(P(-241, 2.6, 83.9))
 	job.Parent = shop
-	board(job, "КАССА: ПОРАБОТАТЬ", Color3.fromRGB(120, 255, 150), UDim2.fromOffset(210, 34), 70)
+	board(job, bar and "СТОЙКА: ПОРАБОТАТЬ" or "КАССА: ПОРАБОТАТЬ", Color3.fromRGB(120, 255, 150), UDim2.fromOffset(210, 34), 70)
 	local pr = Instance.new("ProximityPrompt")
-	pr.ObjectText, pr.ActionText = "Касса", "Встать на смену"
+	pr.ObjectText, pr.ActionText = bar and "Стойка" or "Касса", "Встать на смену"
 	pr.MaxActivationDistance, pr.RequiresLineOfSight = 9, false
 	mark(pr, "none")
 	pr.Parent = job
@@ -1735,7 +1755,7 @@ task.spawn(function()
 		local h, r = ch and ch:FindFirstChildOfClass("Humanoid"), ch and ch:FindFirstChild("HumanoidRootPart")
 		if not h or not r or h.Health <= 0 or h.SeatPart or eating[p] or hold[p] then return end
 		if shift then
-			pcall(function() api:Invoke("cafeToast", p.UserId, "Касса занята: " .. shift.player.DisplayName) end)
+			pcall(function() api:Invoke("cafeToast", p.UserId, (bar and "Стойка занята: " or "Касса занята: ") .. shift.player.DisplayName) end)
 			return
 		end
 		local s = { player = p, root = r, hum = h, earned = 0, served = 0, streak = 0, tray = {}, given = {}, last = 0, nextGuest = 0 }
@@ -1778,6 +1798,7 @@ task.spawn(function()
 	end)
 
 	---------------- кухня: котлеты на плите, бургер по слоям, картошка во фритюре
+	if not bar then
 	local COOK, KEEP = 6, 16 -- жарится; сколько готовое ждёт, пока не подгорит
 	local RAW = { grill = Color3.fromRGB(225, 120, 120), fryer = Color3.fromRGB(250, 240, 195) }
 	local DONE = { grill = Color3.fromRGB(95, 55, 35), fryer = Color3.fromRGB(255, 200, 60) }
@@ -2072,11 +2093,13 @@ task.spawn(function()
 		end
 	end)
 
+	end
+
 	---------------- обычная жизнь: сотрудник за второй кассой и гости, пока рядом есть игроки
 	while #civTemplates == 0 or not richLooks and os.clock() < 60 do task.wait(0.5) end
 	local staff = civTemplates[math.random(#civTemplates)]:Clone()
 	local sh, sr = staff:FindFirstChildOfClass("Humanoid"), rootOf(staff)
-	staff.Name, sh.DisplayName = "Кассир", "Кассир"
+	staff.Name, sh.DisplayName = bar and "Бармен" or "Кассир", bar and "Бармен" or "Кассир"
 	sr.Anchored = true
 	local ss = P(-240.9, FLOOR, 89.9) + Vector3.new(0, STAFF + sh.HipHeight + sr.Size.Y / 2, 0)
 	staff:PivotTo(CFrame.lookAt(ss, ss + Vector3.new(1, 0, 0)))
@@ -2103,7 +2126,9 @@ task.spawn(function()
 			end
 		end
 	end
-end)
+end
+task.spawn(runCafe, false)
+task.spawn(runCafe, true)
 
 ---------------------------------------------------------------- ВЫСАДКА В УБЕЖИЩЕ
 -- спасённые выходят из самолёта и идут к терминалу; зомби и посадка их не трогают

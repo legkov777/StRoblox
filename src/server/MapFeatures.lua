@@ -465,6 +465,210 @@ local function buildGridBridges(NT, root, roadsStr)
 	return n
 end
 
+---------------------------------------------------------------- БРУНО БАР: два этажа, внизу стойка, наверху зал с длинным столом
+-- Стойка, дверь и очередь стоят там же, где в Макдоналдсе (те же координаты × 1.7 от MapO): смену и гостей ведёт OutbreakServer.
+local BAR_IMAGE = "" -- номер своей картинки вывески после загрузки в Roblox: "rbxassetid://123"
+local function buildBar(parent)
+	local b = folder("BrunoBar", parent)
+	local S = 1.7
+	local O = Vector3.new(-1801.05, 0.65, 2633.8)
+	local TOP = O.Y + 0.5 * S -- верх пола
+	local YEL, DARK, TEAL, WOOD = rgb(244, 188, 4), rgb(27, 24, 36), rgb(15, 111, 136), rgb(120, 78, 46)
+	local BRICK, FLOORC = rgb(150, 84, 62), rgb(96, 66, 44)
+	local function X(x) return O.X + x * S end
+	local function Z(z) return O.Z + z * S end
+	-- коробка: границы по x и z в координатах плана, по высоте — студы от пола первого этажа
+	local function B(name, x0, x1, h0, h1, z0, z1, col, mat, soft)
+		local f = soft and deco or P
+		return f(b, name, Vector3.new((x1 - x0) * S, h1 - h0, (z1 - z0) * S),
+			CFrame.new(X((x0 + x1) / 2), TOP + (h0 + h1) / 2, Z((z0 + z1) / 2)), col, mat)
+	end
+	local X0, X1, Z0, Z1 = -268, -223.5, 64, 108
+	local F2, ROOF = 17, 33 -- пол второго этажа, потолок
+	local T = 0.5 -- толщина стен
+
+	B("Floor", X0, X1, -1.6, 0, Z0, Z1, FLOORC, Mat.WoodPlanks)
+	-- лестница вдоль стены z1: снизу от x -240 вверх к x -254; над ней проём
+	local SX0, SX1, SZ = -254, -240, 103.6
+	B("Floor2", X0, X1, F2 - 1, F2, Z0, SZ, FLOORC, Mat.WoodPlanks)
+	B("Floor2", X0, SX0, F2 - 1, F2, SZ, Z1, FLOORC, Mat.WoodPlanks)
+	B("Floor2", SX1, X1, F2 - 1, F2, SZ, Z1, FLOORC, Mat.WoodPlanks)
+	local N = 17
+	for i = 1, N do
+		local w = (SX1 - SX0) / N
+		B("Step", SX1 - i * w, SX1 - (i - 1) * w, i - 1.6, i, SZ + 0.2, Z1 - T, WOOD, Mat.Wood)
+	end
+	for _, r in ipairs({ { SX0, SX1, SZ - 0.15, SZ + 0.05 }, { SX1 - 0.1, SX1 + 0.1, SZ, Z1 - T } }) do
+		B("Rail", r[1], r[2], F2, F2 + 3.2, r[3], r[4], DARK, Mat.Metal).Transparency = 0.35
+		B("RailTop", r[1], r[2], F2 + 3.2, F2 + 3.6, r[3] - 0.05, r[4] + 0.05, YEL, Mat.Metal)
+	end
+	B("Roof", X0 - 0.6, X1 + 0.6, ROOF, ROOF + 1.2, Z0 - 0.6, Z1 + 0.6, DARK, Mat.Concrete)
+
+	-- стены: кирпич снизу, стекло, жёлтый пояс
+	local function wall(x0, x1, z0, z1, base)
+		B("Wall", x0, x1, base, base + 3, z0, z1, BRICK, Mat.Brick)
+		local g = B("Window", x0, x1, base + 3, base + 12.5, z0, z1, rgb(150, 200, 215), Mat.Glass)
+		g.Transparency = 0.6
+		B("Band", x0, x1, base + 12.5, base + 16, z0, z1, base > 1 and DARK or YEL, Mat.SmoothPlastic)
+	end
+	for _, base in ipairs({ 0, F2 }) do
+		wall(X0, X0 + T, Z0, Z1, base)
+		wall(X0 + T, X1 - T, Z0, Z0 + T, base)
+		wall(X0 + T, X1 - T, Z1 - T, Z1, base)
+	end
+	wall(X1 - T, X1, Z0, 72.7, 0)
+	wall(X1 - T, X1, 79.7, Z1, 0)
+	B("Band", X1 - T, X1, 12.5, 16, 72.7, 79.7, YEL, Mat.SmoothPlastic)
+	wall(X1 - T, X1, Z0, Z1, F2)
+	B("Band", X0, X1, 16, F2 - 1 + 0.02, Z0, Z0 + T, DARK)
+	for _, x in ipairs({ X0, -253, -238.5, X1 }) do
+		for _, z in ipairs({ Z0, Z1 }) do B("Pillar", x - 0.5, x + 0.5, -1.6, ROOF, z - 0.5, z + 0.5, DARK, Mat.Concrete) end
+	end
+	for _, z in ipairs({ 72.4, 80, 94 }) do B("Pillar", X1 - 0.6, X1 + 0.3, -1.6, ROOF, z - 0.35, z + 0.35, DARK, Mat.Concrete) end
+	B("Awning", X1, X1 + 4, 12.6, 13.2, 71.5, 81, TEAL, Mat.Fabric)
+	B("Mat", X1, X1 + 3, -0.6, -0.15, 72.7, 79.7, DARK, Mat.Fabric)
+
+	-- вывеска: жёлтый щит на фасаде и такой же в зале
+	local function signBoard(x0, x1, h0, h1, z0, z1, face)
+		local q = B("BarSign", x0, x1, h0, h1, z0, z1, YEL, Mat.SmoothPlastic)
+		local g = Instance.new("SurfaceGui")
+		g.Face = face
+		g.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+		g.CanvasSize = Vector2.new(1000, 300)
+		g.LightInfluence = 0.3
+		g.Parent = q
+		if BAR_IMAGE ~= "" then
+			local im = Instance.new("ImageLabel")
+			im.Size, im.BackgroundTransparency, im.Image, im.ScaleType = UDim2.fromScale(1, 1), 1, BAR_IMAGE, Enum.ScaleType.Fit
+			im.Parent = g
+			return q
+		end
+		local function box(px, py, w, h, col, round, par)
+			local f = Instance.new("Frame")
+			f.Position, f.Size, f.BackgroundColor3, f.BorderSizePixel = UDim2.fromOffset(px, py), UDim2.fromOffset(w, h), col, 0
+			if round then
+				local c = Instance.new("UICorner")
+				c.CornerRadius = UDim.new(0, round)
+				c.Parent = f
+			end
+			f.Parent = par or g
+			return f
+		end
+		local ring = box(55, 40, 220, 220, DARK, 110)
+		local disc = box(14, 14, 192, 192, rgb(235, 225, 205), 96, ring)
+		box(72, 70, 48, 104, TEAL, 12, disc) -- бутылка
+		box(86, 24, 20, 56, TEAL, 5, disc)
+		for i, t in ipairs({ { "BRUNO", DARK }, { "BAR", TEAL } }) do
+			local l = Instance.new("TextLabel")
+			l.Position, l.Size, l.BackgroundTransparency = UDim2.fromOffset(320, 22 + (i - 1) * 128), UDim2.fromOffset(640, 128), 1
+			l.Font, l.TextScaled, l.TextColor3, l.Text = Enum.Font.Merriweather, true, t[2], t[1]
+			pcall(function() l.FontFace = Font.new("rbxasset://fonts/families/Merriweather.json", Enum.FontWeight.Heavy) end)
+			l.TextXAlignment = Enum.TextXAlignment.Left
+			l.Parent = g
+		end
+		return q
+	end
+	local s1 = signBoard(X1, X1 + 0.5, F2 + 3.4, F2 + 13.4, 76.2, 95.8, Enum.NormalId.Right)
+	light(s1, 40, 1)
+	signBoard(X0 + T, X0 + T + 0.2, F2 + 4, F2 + 12, 76, 92, Enum.NormalId.Right)
+	signBoard(-246.1, -245.9, 10.6, 14.6, 81.7, 90.3, Enum.NormalId.Right)
+
+	-- стойка и полки за ней
+	B("Counter", -239.4, -236.4, 0, 4.4, 79.4, 93.4, WOOD, Mat.Wood)
+	B("CounterTop", -239.6, -236.2, 4.4, 4.75, 79.2, 93.6, DARK, Mat.Marble)
+	B("BackWall", -246.4, -246, 0, 16, 78, 94, DARK, Mat.Wood)
+	local tints = { rgb(250, 210, 60), rgb(120, 200, 90), rgb(255, 140, 60), rgb(230, 90, 110), rgb(110, 60, 30) }
+	for k = 0, 2 do
+		local h = 3.4 + k * 2.4
+		B("Shelf", -246, -245, h, h + 0.25, 79, 93, WOOD, Mat.Wood)
+		for i = 0, 11 do
+			local z = 79.8 + i * 1.12
+			local c = tints[(i + k * 2) % #tints + 1]
+			B("Bottle", -245.75, -245.25, h + 0.25, h + 1.35, z, z + 0.5, c, Mat.Glass, true)
+			B("Bottle", -245.6, -245.4, h + 1.35, h + 1.85, z + 0.15, z + 0.35, c, Mat.Glass, true)
+		end
+	end
+	for _, z in ipairs({ 82.6, 88.4 }) do -- краны с квасом
+		B("Tap", -238.4, -238.1, 4.75, 6.4, z, z + 0.3, YEL, Mat.Metal)
+		B("Tap", -238.9, -238.1, 6.2, 6.6, z, z + 0.3, YEL, Mat.Metal)
+	end
+
+	-- мебель
+	local function chair(x, z, base, rot, col) -- сиденье смотрит по −Z своей рамки
+		local cf = CFrame.new(X(x), TOP + base, Z(z)) * CFrame.Angles(0, rot, 0)
+		local st = Instance.new("Seat")
+		st.Name, st.Anchored, st.Size, st.CFrame = "Seat", true, Vector3.new(2.4, 0.5, 2.4), cf * CFrame.new(0, 1.9, 0)
+		st.Color, st.Material = col or TEAL, Mat.Fabric
+		st.Parent = b
+		P(b, "ChairBack", Vector3.new(2.4, 3, 0.35), cf * CFrame.new(0, 3.6, 1.2), WOOD, Mat.Wood)
+		P(b, "ChairLeg", Vector3.new(1.4, 1.65, 1.4), cf * CFrame.new(0, 0.82, 0), DARK, Mat.Metal)
+	end
+	local function mug(x, z, base)
+		B("Mug", x - 0.25, x + 0.25, base, base + 0.95, z - 0.25, z + 0.25, rgb(120, 62, 24), Mat.Glass, true)
+		B("Foam", x - 0.28, x + 0.28, base + 0.95, base + 1.2, z - 0.28, z + 0.28, rgb(250, 244, 228), nil, true)
+	end
+	local function table4(x, z, along) -- столик на двоих–четверых
+		B("TableTop", x - 1.3, x + 1.3, 3, 3.35, z - 1.3, z + 1.3, WOOD, Mat.Wood)
+		B("TableLeg", x - 0.25, x + 0.25, 0, 3, z - 0.25, z + 0.25, DARK, Mat.Metal)
+		mug(x - 0.4, z + 0.5, 3.35)
+		if along then
+			chair(x, z - 2.4, 0, math.pi)
+			chair(x, z + 2.4, 0, 0)
+		else
+			chair(x - 2.4, z, 0, -math.pi / 2)
+			chair(x + 2.4, z, 0, math.pi / 2)
+		end
+	end
+	for _, z in ipairs({ 86.5, 94.5, 101.5 }) do table4(-226, z, true) end
+	table4(-226, 67.8, true)
+	for _, p in ipairs({ { -263, 69 }, { -254, 69 }, { -263, 78 }, { -253, 78 }, { -263, 87 }, { -253, 87 }, { -263, 96 }, { -253, 96 } }) do table4(p[1], p[2]) end
+
+	-- второй этаж: стол на 16 человек — по семь с боков и по одному с торцов
+	local CXt, CZt = -246, 84
+	local half = 10.2
+	B("BigTable", CXt - 2, CXt + 2, F2 + 2.9, F2 + 3.35, CZt - half, CZt + half, WOOD, Mat.Wood)
+	B("Runner", CXt - 0.7, CXt + 0.7, F2 + 3.35, F2 + 3.4, CZt - half, CZt + half, YEL, Mat.Fabric, true)
+	for _, z in ipairs({ -8, 0, 8 }) do B("TableLeg", CXt - 1.4, CXt + 1.4, F2, F2 + 2.9, CZt + z - 0.3, CZt + z + 0.3, DARK, Mat.Wood) end
+	B("Carpet", CXt - 6.5, CXt + 6.5, F2, F2 + 0.06, CZt - 14, CZt + 14, rgb(130, 34, 40), Mat.Fabric, true)
+	for i = -3, 3 do
+		local z = CZt + i * 2.8
+		chair(CXt - 3, z, F2, -math.pi / 2)
+		chair(CXt + 3, z, F2, math.pi / 2)
+		for _, s in ipairs({ -1, 1 }) do
+			B("Plate", CXt + s * 1.35 - 0.45, CXt + s * 1.35 + 0.45, F2 + 3.35, F2 + 3.45, z - 0.45, z + 0.45, C_WHITE, nil, true)
+			mug(CXt + s * 1.1, z + 0.85, F2 + 3.35)
+		end
+	end
+	chair(CXt, CZt - half - 1.2, F2, math.pi, YEL)
+	chair(CXt, CZt + half + 1.2, F2, 0, YEL)
+	for _, s in ipairs({ -1, 0, 1 }) do -- люстры
+		local z = CZt + s * 8
+		B("LampRod", CXt - 0.1, CXt + 0.1, F2 + 12, ROOF, z - 0.1, z + 0.1, DARK, Mat.Metal, true)
+		light(B("Lamp", CXt - 1, CXt + 1, F2 + 11.4, F2 + 12, z - 1, z + 1, rgb(255, 232, 180), Mat.Neon, true), 34, 1.1)
+	end
+	for _, p in ipairs({ { -230, 70 }, { -230, 98 }, { -262, 70 }, { -262, 99 } }) do -- пальмы в кадках по углам зала
+		B("Pot", p[1] - 0.9, p[1] + 0.9, F2, F2 + 2, p[2] - 0.9, p[2] + 0.9, TEAL, Mat.SmoothPlastic)
+		deco(b, "Plant", Vector3.new(4.4, 4.4, 4.4), CFrame.new(X(p[1]), TOP + F2 + 4, Z(p[2])), rgb(62, 120, 54), Mat.Grass).Shape = Enum.PartType.Ball
+	end
+	for _, p in ipairs({ { -231, 70 }, { -231, 99 }, { -242.5, 86 }, { -258, 74 }, { -258, 92 }, { -247, 101 } }) do
+		light(B("Lamp", p[1] - 0.8, p[1] + 0.8, 15.5, 16, p[2] - 0.8, p[2] + 0.8, rgb(255, 236, 200), Mat.Neon, true), 34, 0.9)
+	end
+	local up = B("UpSign", -239.9, -239.7, 5.5, 8, 103.9, 107.2, TEAL)
+	up.CanCollide = false
+	sign(up, Enum.NormalId.Right, "ЗАЛ ▲", C_WHITE, TEAL)
+	local far = Instance.new("BillboardGui") -- видно издалека, вблизи пропадает само: есть вывеска
+	far.Size, far.StudsOffsetWorldSpace, far.MaxDistance = UDim2.fromOffset(170, 34), Vector3.new(0, 24, 0), 900
+	far.Parent = s1
+	local fl = Instance.new("TextLabel")
+	fl.Size, fl.BackgroundTransparency = UDim2.fromScale(1, 1), 1
+	fl.Font, fl.TextScaled, fl.TextColor3, fl.TextStrokeTransparency, fl.Text = Enum.Font.GothamBlack, true, YEL, 0.2, "BRUNO BAR"
+	fl.Parent = far
+	b:SetAttribute("MapO", O)
+	b:SetAttribute("MapS", S)
+	print("MapFeatures: Бруно Бар построен, мест за большим столом 16")
+	return b
+end
+
 ---------------------------------------------------------------- ГОРОД
 local function buildCity(root)
 	local old = workspace:FindFirstChild("City")
@@ -655,6 +859,16 @@ local function buildCity(root)
 						end
 					end
 				end
+			end
+			if i == #xs - 1 and j == 5 then -- квартал у въезда от городского аэропорта: вместо домов бар
+				for _, q in ipairs(blk:GetChildren()) do
+					if q.Name ~= "Sidewalk" then q:Destroy() end
+				end
+				if not blk:FindFirstChild("Sidewalk") then
+					P(blk, "Sidewalk", Vector3.new(bw, 0.9, bd), CFrame.new(bx, 0.45, bz), C_CONC, Mat.Pavement)
+				end
+				local okB, errB = pcall(buildBar, blk)
+				if not okB then warn("MapFeatures: бар не построился: " .. tostring(errB)) end
 			end
 		end
 	end

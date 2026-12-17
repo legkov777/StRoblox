@@ -7088,6 +7088,15 @@ do
 				addSite("Макдоналдс", parts, 100, { model = { m, shops } })
 			end
 		end
+		local city = workspace:FindFirstChild("City")
+		local pub = city and city:FindFirstChild("BrunoBar", true)
+		if pub then
+			local parts = {}
+			for _, q in ipairs(pub:GetDescendants()) do
+				if q:IsA("BasePart") then table.insert(parts, q) end
+			end
+			addSite("Бруно Бар", parts, 100, { model = { pub, pub.Parent } })
+		end
 		local mf = workspace:FindFirstChild("MapFeatures")
 		local svc = mf and mf:FindFirstChild("AirportServices")
 		local station, fireTower = {}, {}
