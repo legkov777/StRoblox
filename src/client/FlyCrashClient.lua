@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v191"
+	vl.Text = "v192"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -4533,7 +4533,7 @@ end)
 
 ---------------------------------------------------------------- ЗАСТАВКА «WELCOME TO SERBIA»
 -- TitleImage в ReplicatedStorage, если задан, перекрывает вшитую обложку.
-local TITLE_ART = "rbxassetid://99955682198370"
+local TITLE_ART = "rbxassetid://124224968215092" -- Loading.png: самолёт летит из грозы к Сербии
 local function showSplash()
 	local splashGui = make("ScreenGui", {
 		Name = "FlyCrashSplash", ResetOnSpawn = false, IgnoreGuiInset = true,
