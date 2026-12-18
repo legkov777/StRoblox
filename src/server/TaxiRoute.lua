@@ -300,7 +300,7 @@ local function policeCar(at, look)
 					siren = tmpl:Clone()
 				else
 					siren = Instance.new("Sound")
-					siren.SoundId = "rbxassetid://135013485691479"
+					siren.SoundId = "rbxassetid://101412813528600"
 				end
 				siren.Name = "FCSiren"
 				siren.Parent = host
@@ -310,7 +310,7 @@ local function policeCar(at, look)
 			siren.Looped = true
 			siren.Volume = 0.75
 			siren.RollOffMaxDistance = 320
-			if siren.SoundId == "" then siren.SoundId = siren:GetAttribute("SndId") or "rbxassetid://135013485691479" end
+			if siren.SoundId == "" then siren.SoundId = siren:GetAttribute("SndId") or "rbxassetid://101412813528600" end
 			siren:Play()
 		end
 	else
@@ -345,7 +345,7 @@ local function policeCar(at, look)
 			table.insert(lights, lamp)
 		end
 		local snd = Instance.new("Sound")
-		snd.SoundId = "rbxassetid://135013485691479"
+		snd.SoundId = "rbxassetid://101412813528600"
 		snd.Looped = true
 		snd.Volume = 0.7
 		snd.RollOffMaxDistance = 320

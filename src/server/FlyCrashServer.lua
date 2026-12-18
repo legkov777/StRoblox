@@ -3008,8 +3008,8 @@ local SOUND_IDS = {
 	CarSport = "rbxassetid://108779976442469", -- supra
 	CarTruck = "rbxassetid://139563651855275", -- грузовик
 	CarPickup = "rbxassetid://126633963863237", -- пикап
-	SirenPolice = "rbxassetid://135013485691479", -- flasher-on-a-police-car, полиция
-	SirenMedic = "rbxassetid://133296021659626", -- Skoraya-sirena, скорая
+	SirenPolice = "rbxassetid://101412813528600", -- своя сирена WTS_police_siren (старая заблокирована модерацией)
+	SirenMedic = "rbxassetid://75312158102717", -- своя двухтонка WTS_ambulance_siren (старая заблокирована модерацией)
 }
 
 local SoundLib = ReplicatedStorage:FindFirstChild("FlyCrashSounds")
