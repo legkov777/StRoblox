@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v206"
+	vl.Text = "v207"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -2639,6 +2639,8 @@ UserInputService.InputBegan:Connect(function(io, processed)
 		openHangar()
 	elseif k == Enum.KeyCode.R then
 		HangarEvent:FireServer("respawn")
+	elseif k == Enum.KeyCode.L then -- фары в машине
+		HangarEvent:FireServer("headlights")
 	elseif k == Enum.KeyCode.G then
 		local humG = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
 		local seatG = humG and humG.SeatPart
@@ -2703,6 +2705,11 @@ player.CharacterAdded:Connect(function() task.delay(0.5, Wg.setFootZoom) end)
 if player.Character then task.defer(Wg.setFootZoom) end
 UserInputService.InputBegan:Connect(function(io)
 	if io.KeyCode ~= Enum.KeyCode.ButtonL3 or hangarUI.Visible then return end
+	local humL = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	if humL and humL.SeatPart and seatVehicleFlags(humL.SeatPart) and HangarEvent then -- в машине нажатие левого стика — фары
+		HangarEvent:FireServer("headlights")
+		return
+	end
 	if inPlaneCam then
 		camMode = camMode == 5 and 1 or 5
 		orbitYaw, orbitPitch, zoom = 0, 0, 0
@@ -3546,6 +3553,43 @@ local function smoothPlanes(dt, integrate)
 			end
 			hideServerPlane(pl, cache)
 			syncSeatedToVisual(pl, cache, cache.shown)
+			-- фары: сервер ставит атрибут FCHeadlights, два прожектора рисуем на копии спереди
+			if cache.visual and (pl:GetAttribute("FCHeadlights") == true or cache.lamps) then
+				if not cache.lamps then
+					cache.lamps = {}
+					local piv = cache.visual:GetPivot()
+					local bcf, bsz = cache.visual:GetBoundingBox()
+					local minZ, maxX, minY, maxY = math.huge, 0, math.huge, -math.huge
+					for _, cx in ipairs({ -1, 1 }) do
+						for _, cy in ipairs({ -1, 1 }) do
+							for _, cz in ipairs({ -1, 1 }) do
+								local lp = piv:PointToObjectSpace((bcf * CFrame.new(cx * bsz.X / 2, cy * bsz.Y / 2, cz * bsz.Z / 2)).Position)
+								minZ, maxX = math.min(minZ, lp.Z), math.max(maxX, math.abs(lp.X))
+								minY, maxY = math.min(minY, lp.Y), math.max(maxY, lp.Y)
+							end
+						end
+					end
+					for _, sx in ipairs({ -1, 1 }) do
+						local q = Instance.new("Part")
+						q.Name = "Headlamp"
+						q.Size = Vector3.new(0.9, 0.5, 0.2)
+						q.Material, q.Color = Enum.Material.Neon, Color3.fromRGB(255, 248, 220)
+						q.Anchored, q.CanCollide, q.CanQuery, q.CanTouch, q.CastShadow = true, false, false, false, false
+						q.CFrame = piv * CFrame.new(sx * maxX * 0.62, minY + (maxY - minY) * 0.33, minZ - 0.05)
+						local spot = Instance.new("SpotLight")
+						spot.Face, spot.Range, spot.Angle, spot.Brightness, spot.Shadows = Enum.NormalId.Front, 70, 55, 5, false
+						spot.Color = Color3.fromRGB(255, 244, 214)
+						spot.Parent = q
+						q.Parent = cache.visual
+						table.insert(cache.lamps, { q, spot })
+					end
+				end
+				local lit = pl:GetAttribute("FCHeadlights") == true
+				for _, l in ipairs(cache.lamps) do
+					l[1].Transparency = lit and 0 or 1
+					l[2].Enabled = lit
+				end
+			end
 			local on = pl:GetAttribute("Siren") == true
 			local drivingVis = pl:GetAttribute("FCCar") == true
 			local wantBars = drivingVis or pl:GetAttribute("FCHasLights") == true

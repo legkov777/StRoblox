@@ -4691,6 +4691,12 @@ HangarEvent.OnServerEvent:Connect(function(p, action, name, livery)
 		f.plane:SetAttribute("Siren", on)
 		f.plane:SetAttribute("FCHasLights", true)
 		msg(f, on and "Мигалка включена." or "Мигалка выключена.")
+	elseif action == "headlights" then -- фары: левый стик на геймпаде, L на клавиатуре
+		local f = flightOfPlayer(p) or flights[p]
+		if not f or getPilot(f) ~= p or not f.isCar then return end
+		local on = f.plane:GetAttribute("FCHeadlights") ~= true
+		f.plane:SetAttribute("FCHeadlights", on)
+		msg(f, on and "Фары включены." or "Фары выключены.")
 	elseif action == "nitro" then
 		local f = flightOfPlayer(p) or flights[p]
 		if not f or getPilot(f) ~= p or not f.isCar or f.state.crashed then return end
