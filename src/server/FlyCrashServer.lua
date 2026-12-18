@@ -8572,7 +8572,6 @@ task.spawn(function()
 		end
 	end)
 
-	local RESERVE_SEC = 20 * 60 -- сколько дом ждёт вышедшего хозяина на этом сервере
 	local function settle(c, p, rec)
 		c.reserved = nil
 		c.owner, c.rec = p, rec
@@ -8582,7 +8581,7 @@ task.spawn(function()
 		paint(c)
 		showCars(c)
 	end
-	-- хозяин вышел: дом остаётся за ним (имя на табличке, этажи, машины), двери закрыты, купить нельзя
+	-- хозяин вышел: дом остаётся за ним навсегда (пока жив сервер) — имя на табличке, этажи, машины, двери закрыты, купить нельзя
 	local function reserve(c)
 		local p = c.owner
 		c.reserved = { uid = p.UserId, name = p.DisplayName, rec = c.rec, t = os.clock() }
@@ -8698,7 +8697,6 @@ task.spawn(function()
 		task.wait(0.4)
 		for _, c in ipairs(houses) do
 			if c.owner and not c.owner.Parent then reserve(c) end
-			if not c.owner and c.reserved and os.clock() - c.reserved.t > RESERVE_SEC then vacate(c) end
 		end
 		for _, p in ipairs(Players:GetPlayers()) do
 			local d = pdata[p]
