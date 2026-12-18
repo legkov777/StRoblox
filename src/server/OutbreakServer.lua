@@ -40,6 +40,9 @@ local CFG = {
 }
 
 local Net = ReplicatedStorage:WaitForChild("FlyCrash", 60)
+-- сумка, цены и прилавок продавца — общие для всех магазинов (ShopService + ShopCatalog)
+local Shop = require(game:GetService("ServerScriptService"):WaitForChild("ShopService", 60))
+local Catalog = Shop.Catalog
 local function zombiesEnabled()
 	if not Net then return true end
 	local v = Net:GetAttribute("ZombiesEnabled")
@@ -1351,15 +1354,23 @@ homeFood.Name = "HomeFood"
 homeFood.Parent = ServerStorage
 -- одно и то же заведение в двух видах: Макдоналдс у аэродрома (с кухней) и Бруно Бар в городе
 local function runCafe(bar)
+	-- название, значок, цена и сытность — из ShopCatalog; здесь только оплата кассиру (pay) и место на прилавке (z)
+	local SHOP_ID = bar and "bar" or "cafe"
 	local FOOD = bar and {
-		lemonade = { name = "Лимонад", icon = "🍋", price = 12, heal = 35, pay = 6, z = 78.2 + 2.2 },
-		fries = { name = "Картошка", icon = "🍟", price = 10, heal = 30, pay = 5, z = 81.8 },
-		kvass = { name = "Квас", icon = "🥤", price = 8, heal = 25, pay = 5, z = 86.6 },
+		lemonade = { pay = 6, z = 78.2 + 2.2 },
+		fries = { pay = 5, z = 81.8 },
+		kvass = { pay = 5, z = 86.6 },
 	} or {
-		burger = { name = "Бургер", icon = "🍔", price = 15, heal = 45, pay = 6, z = 78.2 },
-		fries = { name = "Картошка", icon = "🍟", price = 10, heal = 30, pay = 5, z = 80.9 },
-		cola = { name = "Кола", icon = "🥤", price = 6, heal = 20, pay = 4, z = 86.6 },
+		burger = { pay = 6, z = 78.2 },
+		fries = { pay = 5, z = 80.9 },
+		cola = { pay = 4, z = 86.6 },
 	}
+	for id, f in pairs(FOOD) do
+		local it = Catalog.get(id)
+		f.name, f.icon, f.price, f.heal = it.name, it.icon, it.price, it.heal
+	end
+	-- сувениры и внешность: стоят на краю прилавка, за второй кассой
+	local MERCH = bar and { { "mug_bruno", 91.3 }, { "bandana_bruno", 92.5 } } or { { "cap_burger", 91.6 } }
 	local KINDS = bar and { "lemonade", "fries", "kvass" } or { "burger", "fries", "cola" }
 	local shops = workspace:WaitForChild(bar and "City" or "Buildings", 180)
 	if not shops then return end
@@ -1391,30 +1402,7 @@ local function runCafe(bar)
 	-- еда из деталей; held — приварена к руке, иначе стоит на месте
 	local RED, WHITE, BUN = Color3.fromRGB(200, 30, 35), Color3.fromRGB(245, 245, 245), Color3.fromRGB(214, 150, 80)
 	local CYL = Enum.PartType.Cylinder
-	local SHAPES = {
-		burger = {
-			{ CYL, Vector3.new(0.35, 1.7, 1.7), BUN, 0.18 }, { CYL, Vector3.new(0.14, 1.85, 1.85), Color3.fromRGB(90, 170, 60), 0.42 },
-			{ CYL, Vector3.new(0.3, 1.75, 1.75), Color3.fromRGB(95, 55, 35), 0.63 }, { nil, Vector3.new(1.5, 0.1, 1.5), Color3.fromRGB(255, 200, 50), 0.83 },
-			{ CYL, Vector3.new(0.3, 1.75, 1.75), BUN, 1.02 }, { CYL, Vector3.new(0.2, 1.35, 1.35), BUN, 1.26 },
-		},
-		fries = {
-			{ nil, Vector3.new(1.2, 1.1, 0.7), RED, 0.55 }, { nil, Vector3.new(0.18, 1.3, 0.18), Color3.fromRGB(255, 215, 80), 1.1, -0.42 },
-			{ nil, Vector3.new(0.18, 1.5, 0.18), Color3.fromRGB(255, 205, 70), 1.15, -0.2 }, { nil, Vector3.new(0.18, 1.35, 0.18), Color3.fromRGB(255, 220, 95), 1.15, 0.02 },
-			{ nil, Vector3.new(0.18, 1.55, 0.18), Color3.fromRGB(255, 205, 70), 1.1, 0.23 }, { nil, Vector3.new(0.18, 1.25, 0.18), Color3.fromRGB(255, 215, 80), 1.1, 0.44 },
-		},
-		cola = {
-			{ CYL, Vector3.new(1.5, 0.95, 0.95), RED, 0.75 }, { CYL, Vector3.new(0.14, 1.08, 1.08), WHITE, 1.55 },
-			{ CYL, Vector3.new(0.9, 0.14, 0.14), WHITE, 1.95, 0.15 },
-		},
-	}
-	SHAPES.kvass = { -- кружка с пеной
-		{ CYL, Vector3.new(1.2, 1.1, 1.1), Color3.fromRGB(120, 62, 24), 0.6 }, { CYL, Vector3.new(0.35, 1.2, 1.2), Color3.fromRGB(250, 244, 228), 1.35 },
-		{ nil, Vector3.new(0.15, 0.8, 0.2), Color3.fromRGB(230, 225, 215), 0.65, 0.75 },
-	}
-	SHAPES.lemonade = { -- бутылка лимонада с трубочкой
-		{ CYL, Vector3.new(1.2, 0.8, 0.8), Color3.fromRGB(250, 215, 70), 0.6 }, { CYL, Vector3.new(0.6, 0.35, 0.35), Color3.fromRGB(250, 225, 110), 1.45 },
-		{ CYL, Vector3.new(0.4, 0.82, 0.82), Color3.fromRGB(90, 170, 60), 0.65 }, { CYL, Vector3.new(0.7, 0.12, 0.12), RED, 2, 0.05 },
-	}
+	local SHAPES = setmetatable({}, { __index = Catalog.SHAPES }) -- еда из каталога + полуфабрикаты кухни
 	SHAPES.patty = {
 		{ CYL, Vector3.new(0.22, 1.6, 1.6), Color3.fromRGB(95, 55, 35), 0.12 }, { CYL, Vector3.new(0.22, 1.6, 1.6), Color3.fromRGB(105, 62, 40), 0.38 },
 	}
@@ -1429,7 +1417,7 @@ local function runCafe(bar)
 		for _, d in ipairs(SHAPES[kind]) do
 			local q = Instance.new("Part")
 			q.Size, q.Color, q.Material = d[2], d[3], Enum.Material.SmoothPlastic
-			q.CFrame = cf * CFrame.new(d[5] or 0, d[4], 0)
+			q.CFrame = cf * CFrame.new(d[5] or 0, d[4], d[6] or 0)
 			if d[1] then
 				q.Shape = d[1]
 				q.CFrame = q.CFrame * CFrame.Angles(0, 0, math.rad(90))
@@ -1510,52 +1498,28 @@ local function runCafe(bar)
 	end
 	local function mark(pr, need) pr:SetAttribute("Hold", need) end -- кнопку видит только тот, у кого в руках нужное (BotRace)
 
-	---------------- купить
-	local function eat(p, kind)
-		local ch = p.Character
-		local h = ch and ch:FindFirstChildOfClass("Humanoid")
-		if not h or h.Health <= 0 then return end
-		local it = FOOD[kind]
-		local f = give(ch, kind)
-		local track
-		pcall(function()
-			local a = Instance.new("Animation")
-			a.AnimationId = "rbxassetid://507768375" -- рука с предметом
-			track = (h:FindFirstChildOfClass("Animator") or h):LoadAnimation(a)
-			track:Play(0.2)
-		end)
-		for k = 1, 3 do
-			task.wait(1)
-			if not ch.Parent or h.Health <= 0 then break end
-			h.Health = math.min(h.MaxHealth, h.Health + it.heal / 3)
-			if f and f.Parent and k < 3 then -- откусил: сверху вниз
-				local kids = f:GetChildren()
-				for i = 1, math.ceil(#kids / 3) do
-					if kids[#kids - i + 1] then kids[#kids - i + 1]:Destroy() end
-				end
-			end
-		end
-		if f then f:Destroy() end
-		if track then track:Stop(0.2) end
-	end
+	---------------- купить: прилавок из общего модуля ShopService (цена, списание, сумка — там)
+	local function eat(p, kind) Shop.eat(p, kind) end
+	local function isEating(p) return eating[p] or Shop.isEating(p) end
+	local function canBuy(p) return not isEating(p) and not hold[p] and not (shift and shift.player == p) end
 	for _, kind in ipairs(KINDS) do
 		local it = FOOD[kind]
 		local f = food(kind, CFrame.new(P(-236.8, 3.35, it.z)) * CFrame.Angles(0, math.rad(90), 0))
 		f.Name = "Menu_" .. kind
 		f.Parent = shop
 		board(f.PrimaryPart, it.name .. "  $" .. it.price, Color3.fromRGB(255, 220, 90))
-		local pr = Instance.new("ProximityPrompt")
-		pr.ObjectText, pr.ActionText = it.name .. " · +" .. it.heal .. " здоровья", "Купить за $" .. it.price
-		pr.MaxActivationDistance, pr.RequiresLineOfSight = 8, false
-		mark(pr, "none")
-		pr.Parent = f.PrimaryPart
-		pr.Triggered:Connect(function(p)
-			if eating[p] or hold[p] or (shift and shift.player == p) then return end
-			eating[p] = true
-			local ok, paid = pcall(function() return api:Invoke("cafePay", p.UserId, it.price) end)
-			if ok and paid then eat(p, kind) end
-			eating[p] = nil
-		end)
+		Shop.stand({ part = f.PrimaryPart, id = kind, shop = SHOP_ID, hold = "none", canBuy = canBuy })
+	end
+	for i, m in ipairs(MERCH) do
+		local it = Catalog.get(m[1])
+		local f = food(m[1], CFrame.new(P(-236.8, 3.35, m[2])) * CFrame.Angles(0, math.rad(90), 0))
+		if f then
+			f.Name = "Menu_" .. m[1]
+			f.Parent = shop
+			local l = board(f.PrimaryPart, it.name .. "  $" .. it.price, Color3.fromRGB(140, 230, 255))
+			l.Parent.StudsOffset = Vector3.new(0, 2.6 + (i - 1) * 1.6, 0) -- соседние таблички друг над другом
+			Shop.stand({ part = f.PrimaryPart, id = m[1], shop = SHOP_ID, hold = "none", canBuy = canBuy })
+		end
 	end
 
 	---------------- посетители
@@ -1697,7 +1661,7 @@ local function runCafe(bar)
 	event.OnServerEvent:Connect(function(p, what)
 		if what == "eat" then -- съесть то, что приготовил
 			local h = hold[p]
-			if h and FOOD[h.kind] and not eating[p] then
+			if h and FOOD[h.kind] and not isEating(p) then
 				eating[p] = true
 				setHold(p, nil)
 				pcall(eat, p, h.kind)
@@ -1756,7 +1720,7 @@ local function runCafe(bar)
 	pr.Triggered:Connect(function(p)
 		local ch = p.Character
 		local h, r = ch and ch:FindFirstChildOfClass("Humanoid"), ch and ch:FindFirstChild("HumanoidRootPart")
-		if not h or not r or h.Health <= 0 or h.SeatPart or eating[p] or hold[p] then return end
+		if not h or not r or h.Health <= 0 or h.SeatPart or isEating(p) or hold[p] then return end
 		if shift then
 			pcall(function() api:Invoke("cafeToast", p.UserId, (bar and "Стойка занята: " or "Касса занята: ") .. shift.player.DisplayName) end)
 			return
@@ -1811,7 +1775,7 @@ local function runCafe(bar)
 	local function cookReady(p) -- живой, стоит на ногах, не за кассой
 		local ch = p.Character
 		local h = ch and ch:FindFirstChildOfClass("Humanoid")
-		return h ~= nil and h.Health > 0 and not h.SeatPart and not eating[p] and not (shift and shift.player == p) and open()
+		return h ~= nil and h.Health > 0 and not h.SeatPart and not isEating(p) and not (shift and shift.player == p) and open()
 	end
 	local function station(name, at, text, need, dist)
 		local q = Instance.new("Part")
@@ -2031,7 +1995,7 @@ local function runCafe(bar)
 	end)
 
 	homeFood.Event:Connect(function(p, kind)
-		if FOOD[kind] and typeof(p) == "Instance" and p.Parent and not hold[p] and not eating[p] then setHold(p, kind) end
+		if FOOD[kind] and typeof(p) == "Instance" and p.Parent and not hold[p] and not isEating(p) then setHold(p, kind) end
 	end)
 
 	-- подсказка повару: что делать и куда идти (панель и стрелку рисует BotRace)
@@ -2086,7 +2050,7 @@ local function runCafe(bar)
 					setHold(p, nil)
 				end
 				local str
-				if now and far < 45 and not eating[p] and not (shift and shift.player == p) and (hold[p] or os.clock() - (lastCook[p] or -99) < 40) then
+				if now and far < 45 and not isEating(p) and not (shift and shift.player == p) and (hold[p] or os.clock() - (lastCook[p] or -99) < 40) then
 					local text, at = hint(p)
 					local orders = {}
 					for _, gst in ipairs(auto.line) do

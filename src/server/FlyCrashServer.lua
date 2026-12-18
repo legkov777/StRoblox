@@ -31,6 +31,8 @@ local DentEvent = Net:FindFirstChild("Dent") or Instance.new("RemoteEvent")
 DentEvent.Name = "Dent"
 DentEvent.Parent = Net
 local Shared = require(ReplicatedStorage:WaitForChild("FlyCrashShared"))
+-- сумка игрока и покупки (каталог — ReplicatedStorage/ShopCatalog)
+local Shop = require(game:GetService("ServerScriptService"):WaitForChild("ShopService"))
 
 local CFG = {
 	FIRE_TIME = 30,         -- секунд горит до взрыва
@@ -2704,6 +2706,7 @@ pcall(function() store = DataStoreService:GetDataStore("FlyCrash_v1") end)
 local topStore = nil
 pcall(function() topStore = DataStoreService:GetOrderedDataStore("FlyCrash_TopRescued_v1") end)
 local pdata = {} -- [player] = { owned = { [name] = true } }
+local saveBusy, saveAgain = {}, {} -- [userId]: идёт запись / нужна ещё одна после неё
 
 -- OutbreakServer выводит пассажиров из самолёта к терминалу убежища
 local disembarkEvent = Instance.new("BindableEvent")
@@ -2755,6 +2758,38 @@ local function publishOwned(p)
 	p:SetAttribute("Owned", table.concat(list, "|"))
 end
 
+-- Замок сессии: пока игрок на сервере A, в записи лежит lk = { j = JobId, t = время }.
+-- Сервер B при входе ждёт, пока A допишет и снимет замок, иначе прочитал бы старую сумку и деньги.
+local SAVE_LOCK = { STALE = 300, WAIT = 16 } -- замок старше STALE сек — сервер умер; дольше WAIT сек не ждём
+local function readSave(p)
+	local key, uid = "p_" .. p.UserId, p.UserId
+	local t0 = os.clock()
+	while saveBusy[uid] and os.clock() - t0 < 15 do task.wait(0.2) end -- перезашёл на этот же сервер: дождаться записи при выходе
+	for try = 1, 30 do
+		local seen, busy = nil, false
+		local force = os.clock() - t0 > SAVE_LOCK.WAIT
+		local ok, err = pcall(function()
+			store:UpdateAsync(key, function(old)
+				seen, busy = old, false
+				if type(old) ~= "table" then return nil end -- новый игрок: записи нет, создаст первое сохранение
+				local lk = type(old.lk) == "table" and old.lk or nil
+				if lk and lk.j ~= game.JobId and os.time() - (tonumber(lk.t) or 0) < SAVE_LOCK.STALE and not force then
+					busy = true
+					return nil
+				end
+				old.lk = { j = game.JobId, t = os.time() }
+				return old
+			end)
+		end)
+		if ok and not busy then return true, type(seen) == "table" and seen or nil end
+		if not ok then warn("FlyCrash: чтение сохранения " .. p.Name .. ": " .. tostring(err)) end
+		if not p.Parent then return false end
+		if not ok and try >= 4 then return false end
+		task.wait(ok and 2 or try)
+	end
+	return false
+end
+
 local function loadPlayer(p)
 	local ls = Instance.new("Folder")
 	ls.Name = "leaderstats"
@@ -2766,14 +2801,20 @@ local function loadPlayer(p)
 	local saved = nil
 	local noSave = store ~= nil -- сохранение не прочиталось: не затираем его пустым
 	if store then
-		for try = 1, 4 do
-			local ok, res = pcall(function() return store:GetAsync("p_" .. p.UserId) end)
-			if ok then
-				saved = res
-				noSave = false
-				break
-			end
-			task.wait(try)
+		local ok, res = readSave(p)
+		if ok then
+			saved = res
+			noSave = false
+		end
+		if ok and not p.Parent then -- ушёл, пока читали: снять свой замок, иначе следующий вход будет ждать
+			pcall(function()
+				store:UpdateAsync("p_" .. p.UserId, function(old)
+					if type(old) ~= "table" or type(old.lk) ~= "table" or old.lk.j ~= game.JobId then return nil end
+					old.lk = nil
+					return old
+				end)
+			end)
+			return
 		end
 	end
 	local rescued = Instance.new("IntValue")
@@ -2813,29 +2854,66 @@ local function loadPlayer(p)
 	end
 	pdata[p] = { owned = owned, used = used, homes = homes, permits = math.clamp(saved and tonumber(saved.permits) or 0, 0, 2), bank = math.max(0, math.floor(saved and tonumber(saved.bank) or 0)), noSave = noSave }
 	publishOwned(p)
+	if p.Parent then Shop.load(p, saved and saved.inv) end -- старые сохранения без inv: пустая сумка
 end
 
-local function savePlayer(p)
+-- Поля, которые пишет этот сервер. Всё остальное в записи (например, поля будущих версий) сохраняется как было.
+local SAVE_FIELDS = { "money", "owned", "rescued", "zombies", "codes", "homes", "permits", "bank", "house", "lot", "cars" }
+local function writeSave(p, final)
 	local d = pdata[p]
 	local m = moneyValue(p)
 	if not store or not d or not m or d.noSave then return end
 	local list = {}
 	for n in pairs(d.owned) do table.insert(list, n) end
-	pcall(function()
-		local r = p.leaderstats:FindFirstChild("Спасено")
-		local zk = p.leaderstats:FindFirstChild("Зомби")
-		local codes = {}
-		for c in pairs(d.used or {}) do table.insert(codes, c) end
-		local h1 = d.homes[1] or {} -- первый дом пишем и по-старому: его поймут ещё не обновлённые серверы
-		store:SetAsync("p_" .. p.UserId, { money = m.Value, owned = list, rescued = r and r.Value or 0,
-			zombies = zk and zk.Value or 0, codes = codes, homes = d.homes, permits = d.permits, bank = d.bank,
-			house = h1.l, lot = h1.lot, cars = h1.cars })
-	end)
 	local r = p:FindFirstChild("leaderstats") and p.leaderstats:FindFirstChild("Спасено")
+	local zk = p:FindFirstChild("leaderstats") and p.leaderstats:FindFirstChild("Зомби")
+	local codes = {}
+	for c in pairs(d.used or {}) do table.insert(codes, c) end
+	local h1 = d.homes[1] or {} -- первый дом пишем и по-старому: его поймут ещё не обновлённые серверы
+	-- снимок берём сразу и целиком: деньги и сумка всегда из одного и того же мгновения
+	local data = { money = m.Value, owned = list, rescued = r and r.Value or 0,
+		zombies = zk and zk.Value or 0, codes = codes, homes = d.homes, permits = d.permits, bank = d.bank,
+		house = h1.l, lot = h1.lot, cars = h1.cars }
+	local inv = Shop.dump(p) -- nil: сумка не загрузилась, старое поле inv не трогаем
+	local ok, err = pcall(function()
+		store:UpdateAsync("p_" .. p.UserId, function(old)
+			old = type(old) == "table" and old or {}
+			local lk = type(old.lk) == "table" and old.lk or nil
+			if lk and lk.j ~= game.JobId and os.time() - (tonumber(lk.t) or 0) < SAVE_LOCK.STALE then
+				return nil -- игрока уже ведёт другой сервер: его данные новее, не затираем
+			end
+			for _, k in ipairs(SAVE_FIELDS) do old[k] = data[k] end
+			if inv then old.inv = inv end
+			old.lk = not final and { j = game.JobId, t = os.time() } or nil -- при выходе замок снимаем
+			return old
+		end)
+	end)
+	if not ok then warn("FlyCrash: сохранение " .. p.Name .. " не записалось: " .. tostring(err)) end
 	if topStore and r and r.Value > 0 then
 		pcall(function() topStore:SetAsync(tostring(p.UserId), r.Value) end)
 	end
 end
+
+-- final = true: игрок уходит или сервер закрывается (дождаться текущей записи и снять замок)
+local function savePlayer(p, final)
+	local uid = p.UserId
+	if saveBusy[uid] then
+		if not final then saveAgain[uid] = true return end
+		while saveBusy[uid] do task.wait(0.1) end
+	end
+	saveBusy[uid] = true
+	repeat
+		saveAgain[uid] = nil
+		writeSave(p, final == true)
+	until final or not saveAgain[uid]
+	saveBusy[uid] = nil
+end
+
+Shop.bind({
+	money = moneyValue,
+	save = function(p) savePlayer(p) end,
+	toast = function(p, text) HangarEvent:FireClient(p, "toast", text) end,
+})
 
 ---------------------------------------------------------------- ЛУЧШИЕ ПИЛОТЫ
 -- общий рейтинг по спасённым пассажирам. В Studio без доступа к API видно только тех, кто на сервере.
@@ -6404,14 +6482,22 @@ for _, p in ipairs(Players:GetPlayers()) do
 end
 Players.PlayerRemoving:Connect(function(p)
 	destroyFlight(p)
-	savePlayer(p)
+	savePlayer(p, true)
+	Shop.drop(p)
 	pdata[p] = nil
 	lastChaos[p] = nil
 end)
 game:BindToClose(function()
+	local left = 0
 	for _, p in ipairs(Players:GetPlayers()) do
-		savePlayer(p)
+		left += 1
+		task.spawn(function()
+			savePlayer(p, true)
+			left -= 1
+		end)
 	end
+	local t0 = os.clock()
+	while left > 0 and os.clock() - t0 < 25 do task.wait(0.2) end
 end)
 task.spawn(function()
 	while true do

@@ -1725,3 +1725,273 @@ task.spawn(function()
 		end
 	end
 end)
+
+---------------------------------------------------------------- МОИ ВЕЩИ: сумка игрока (покупки из магазинов)
+-- Открыть: кнопка «ВЕЩИ», клавиша I, на геймпаде кнопка «Просмотр» (Back/Select).
+-- Внутри: мышь и палец — нажать карточку и кнопку действия; геймпад — крестовина, A, LB/RB вкладки, B закрыть;
+-- клавиатура — стрелки, Enter, Q или I закрыть. Что лежит в сумке и что можно сделать — решает сервер (ShopService).
+task.spawn(function()
+	local ev = Net:WaitForChild("Inventory", 300)
+	local Catalog = ReplicatedStorage:WaitForChild("ShopCatalog", 60)
+	if not ev or not Catalog then return end
+	Catalog = require(Catalog)
+	local CAS = game:GetService("ContextActionService")
+	local cam = workspace.CurrentCamera
+
+	local state = { c = {}, w = {} } -- что прислал сервер
+	local TABS = { { "ВСЁ", nil }, { "ЕДА", "consumable" }, { "ВЕЩИ", "item" }, { "ВНЕШНОСТЬ", "look" } }
+	local tab, pick, open, stop, list = 1, 1, false, nil, {}
+	local COLS = 4
+
+	local over = Instance.new("ScreenGui")
+	over.Name, over.ResetOnSpawn, over.IgnoreGuiInset, over.DisplayOrder = "MyItems", false, true, 198
+	over.Parent = player:WaitForChild("PlayerGui")
+	local win = box("Frame", UDim2.fromOffset(600, 430), UDim2.fromScale(0.5, 0.5))
+	win.AnchorPoint, win.BackgroundTransparency, win.Visible = Vector2.new(0.5, 0.5), 0, false
+	win.Parent = over
+	local fit = Instance.new("UIScale") -- на телефоне окно меньше, на большом экране не растёт
+	fit.Parent = win
+
+	local function text(parent, pos, size, ts, color, font)
+		local l = Instance.new("TextLabel")
+		l.Position, l.Size, l.BackgroundTransparency = pos, size, 1
+		l.Font, l.TextSize, l.TextColor3 = font or Enum.Font.GothamBlack, ts, color
+		l.TextWrapped = true
+		l.Parent = parent
+		return l
+	end
+	local title = text(win, UDim2.fromOffset(16, 8), UDim2.new(1, -150, 0, 32), 22, YELLOW)
+	title.TextXAlignment, title.Text = Enum.TextXAlignment.Left, "МОИ ВЕЩИ"
+	local shut = Instance.new("TextButton")
+	shut.AnchorPoint, shut.Position, shut.Size = Vector2.new(1, 0), UDim2.new(1, -10, 0, 8), UDim2.fromOffset(120, 32)
+	shut.BackgroundColor3, shut.BorderSizePixel, shut.Selectable = Color3.fromRGB(70, 40, 40), 0, false
+	shut.Font, shut.TextSize, shut.TextColor3, shut.Text = Enum.Font.GothamBold, 15, TEXT, "ЗАКРЫТЬ"
+	Instance.new("UICorner").Parent = shut
+	shut.Parent = win
+
+	local tabBtns = {}
+	for i, t in ipairs(TABS) do
+		local b = Instance.new("TextButton")
+		b.Position, b.Size = UDim2.fromOffset(16 + (i - 1) * 140, 46), UDim2.fromOffset(132, 30)
+		b.BorderSizePixel, b.Selectable, b.Font, b.TextSize, b.Text = 0, false, Enum.Font.GothamBold, 14, t[1]
+		Instance.new("UICorner").Parent = b
+		b.Parent = win
+		tabBtns[i] = b
+	end
+
+	-- сетка карточек слева, описание справа
+	local grid = Instance.new("ScrollingFrame")
+	grid.Position, grid.Size = UDim2.fromOffset(16, 84), UDim2.fromOffset(372, 300)
+	grid.BackgroundTransparency, grid.BorderSizePixel, grid.ScrollBarThickness = 1, 0, 8
+	grid.ScrollingDirection, grid.AutomaticCanvasSize, grid.CanvasSize = Enum.ScrollingDirection.Y, Enum.AutomaticSize.Y, UDim2.new()
+	grid.Selectable = false
+	grid.Parent = win
+	local lay = Instance.new("UIGridLayout")
+	lay.CellSize, lay.CellPadding, lay.SortOrder = UDim2.fromOffset(84, 96), UDim2.fromOffset(6, 6), Enum.SortOrder.LayoutOrder
+	lay.Parent = grid
+	local empty = text(win, UDim2.fromOffset(24, 140), UDim2.fromOffset(356, 120), 17, TEXT, Enum.Font.GothamBold)
+	empty.Text = "Сумка пуста.\nКупи что-нибудь в бургерной у аэродрома или в Бруно Баре в городе: кнопка «В сумку»."
+
+	local side = Instance.new("Frame")
+	side.Position, side.Size = UDim2.fromOffset(398, 84), UDim2.fromOffset(186, 300)
+	side.BackgroundColor3, side.BackgroundTransparency, side.BorderSizePixel = Color3.fromRGB(24, 36, 58), 0.1, 0
+	Instance.new("UICorner").Parent = side
+	side.Parent = win
+	local bigIcon = text(side, UDim2.fromOffset(0, 6), UDim2.new(1, 0, 0, 64), 52, TEXT, Enum.Font.GothamBold)
+	local nameL = text(side, UDim2.fromOffset(8, 72), UDim2.new(1, -16, 0, 44), 17, YELLOW)
+	local kindL = text(side, UDim2.fromOffset(8, 116), UDim2.new(1, -16, 0, 20), 13, Color3.fromRGB(150, 190, 230), Enum.Font.GothamBold)
+	local descL = text(side, UDim2.fromOffset(8, 138), UDim2.new(1, -16, 0, 96), 14, TEXT, Enum.Font.Gotham)
+	descL.TextYAlignment = Enum.TextYAlignment.Top
+	local act = Instance.new("TextButton")
+	act.AnchorPoint, act.Position, act.Size = Vector2.new(0.5, 1), UDim2.new(0.5, 0, 1, -10), UDim2.new(1, -20, 0, 46)
+	act.BackgroundColor3, act.BorderSizePixel, act.Selectable = GREEN, 0, false
+	act.Font, act.TextSize, act.TextColor3 = Enum.Font.GothamBlack, 18, Color3.fromRGB(16, 30, 20)
+	Instance.new("UICorner").Parent = act
+	act.Parent = side
+	local help = text(win, UDim2.new(0, 16, 1, -40), UDim2.new(1, -32, 0, 32), 13, TEXT, Enum.Font.GothamBold)
+
+	local function isPad() return string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad" end
+	local function actionOf(id)
+		local it = Catalog.get(id)
+		if not it then return nil end
+		if it.kind == "consumable" then return state.e and "ЕШЬ…" or "СЪЕСТЬ" end
+		if it.kind == "look" then return state.w[it.slot or "head"] == id and "СНЯТЬ" or "НАДЕТЬ" end
+		if it.hand then return state.h == id and "УБРАТЬ ИЗ РУКИ" or "ВЗЯТЬ В РУКУ" end
+		return nil
+	end
+	local function rebuild() -- список товаров текущей вкладки
+		list = {}
+		for id, n in pairs(state.c) do
+			local it = Catalog.get(id)
+			if it and n > 0 and (TABS[tab][2] == nil or it.kind == TABS[tab][2]) then table.insert(list, id) end
+		end
+		table.sort(list, function(a, b)
+			local ia, ib = Catalog.get(a), Catalog.get(b)
+			local ka, kb = Catalog.KINDS[ia.kind].order, Catalog.KINDS[ib.kind].order
+			if ka ~= kb then return ka < kb end
+			return ia.name < ib.name
+		end)
+		pick = math.clamp(pick, 1, math.max(1, #list))
+	end
+	local cards = {}
+	local function paint()
+		for i, b in ipairs(tabBtns) do
+			b.BackgroundColor3 = i == tab and YELLOW or Color3.fromRGB(30, 50, 84)
+			b.TextColor3 = i == tab and Color3.fromRGB(20, 20, 20) or TEXT
+		end
+		for i = #cards + 1, #list do -- карточек не хватает: доделать
+			local c = Instance.new("TextButton")
+			c.Text, c.AutoButtonColor, c.BorderSizePixel, c.Selectable = "", true, 0, false
+			Instance.new("UICorner").Parent = c
+			local s = Instance.new("UIStroke")
+			s.ApplyStrokeMode, s.Thickness = Enum.ApplyStrokeMode.Border, 3
+			s.Parent = c
+			local ic = text(c, UDim2.fromOffset(0, 4), UDim2.new(1, 0, 0, 46), 36, TEXT, Enum.Font.GothamBold)
+			local nm = text(c, UDim2.fromOffset(3, 50), UDim2.new(1, -6, 0, 28), 11, TEXT, Enum.Font.GothamBold)
+			local ct = text(c, UDim2.new(0, 3, 1, -18), UDim2.new(1, -6, 0, 16), 12, YELLOW, Enum.Font.GothamBlack)
+			ct.TextXAlignment = Enum.TextXAlignment.Right
+			c.Parent = grid
+			c.Activated:Connect(function()
+				if pick == i then -- второе нажатие по той же карточке — действие
+					if list[i] then ev:FireServer("use", list[i]) end
+				end
+				pick = i
+				paint()
+			end)
+			cards[i] = { btn = c, stroke = s, icon = ic, name = nm, count = ct }
+		end
+		for i, c in ipairs(cards) do
+			local id = list[i]
+			c.btn.Visible = id ~= nil
+			if id then
+				local it = Catalog.get(id)
+				local on = (it.kind == "look" and state.w[it.slot or "head"] == id) or state.h == id
+				c.btn.LayoutOrder = i
+				c.btn.BackgroundColor3 = i == pick and Color3.fromRGB(70, 62, 24) or Color3.fromRGB(24, 36, 58)
+				c.stroke.Color = i == pick and YELLOW or (on and GREEN or LINE)
+				c.icon.Text = it.icon or "?"
+				c.name.Text = it.name
+				c.count.Text = it.kind == "consumable" and ("×" .. (state.c[id] or 0)) or (on and (it.kind == "look" and "НАДЕТО" or "В РУКЕ") or "")
+			end
+		end
+		empty.Visible = #list == 0
+		empty.Text = next(state.c) == nil and "Сумка пуста.\nКупи что-нибудь в бургерной у аэродрома или в Бруно Баре в городе: кнопка «В сумку»."
+			or "На этой вкладке пусто."
+		local id = list[pick]
+		local it = id and Catalog.get(id)
+		side.Visible = it ~= nil
+		if it then
+			bigIcon.Text = it.icon or "?"
+			nameL.Text = it.name
+			kindL.Text = Catalog.KINDS[it.kind].name .. (it.kind == "consumable" and ("  ·  в сумке " .. (state.c[id] or 0)) or "")
+			descL.Text = it.desc or ""
+			local a = actionOf(id)
+			act.Visible = a ~= nil
+			act.Text = (isPad() and "A · " or "") .. (a or "")
+			act.AutoButtonColor = not state.e
+		end
+		local cur = cards[pick] and cards[pick].btn -- держим выбранную карточку в видимой части
+		if cur and cur.Visible then
+			local k = math.max(fit.Scale, 0.01)
+			local up = (cur.AbsolutePosition.Y - grid.AbsolutePosition.Y) / k
+			local down = (cur.AbsolutePosition.Y + cur.AbsoluteSize.Y - grid.AbsolutePosition.Y - grid.AbsoluteSize.Y) / k
+			if up < 0 then grid.CanvasPosition = Vector2.new(0, math.max(0, grid.CanvasPosition.Y + up))
+			elseif down > 0 then grid.CanvasPosition = Vector2.new(0, grid.CanvasPosition.Y + down) end
+		end
+		help.Text = isPad() and "Крестовина — выбрать · A — действие · LB/RB — вкладки · B или VIEW — закрыть"
+			or (touch and "Нажми на вещь, потом на зелёную кнопку" or "Стрелки — выбрать · Enter или двойной клик — действие · Q или I — закрыть")
+	end
+	local function useNow()
+		local id = list[pick]
+		if id and actionOf(id) and not state.e then ev:FireServer("use", id) end
+	end
+	act.Activated:Connect(useNow)
+	for i, b in ipairs(tabBtns) do
+		b.Activated:Connect(function()
+			tab, pick = i, 1
+			rebuild()
+			paint()
+		end)
+	end
+
+	local function usable()
+		local c = player.Character
+		local h = c and c:FindFirstChildOfClass("Humanoid")
+		return h ~= nil and h.Health > 0 and not h.SeatPart and player:GetAttribute("FCInLobby") ~= true
+			and player:GetAttribute("FCHangarOpen") ~= true and player:GetAttribute("FCShift") == nil
+	end
+	local function close()
+		if not open then return end
+		open = false
+		win.Visible = false
+		if stop then stop() end
+		stop = nil
+	end
+	local function move(dx, dy)
+		if #list == 0 then return end
+		local i = pick + dx + dy * COLS
+		if dx ~= 0 then i = math.clamp(i, 1, #list) end
+		if dy ~= 0 and (i < 1 or i > #list) then i = dy > 0 and #list or pick end
+		pick = i
+		paint()
+	end
+	local function show()
+		if open or not usable() then return end
+		open = true
+		fit.Scale = math.clamp(math.min(cam.ViewportSize.X / 640, cam.ViewportSize.Y / 470), 0.5, 1.15)
+		rebuild()
+		win.Visible = true
+		paint()
+		ev:FireServer("get")
+		stop = padMenu("MyItemsList", 9460, {
+			{ function() move(-1, 0) end, Enum.KeyCode.DPadLeft, Enum.KeyCode.Left },
+			{ function() move(1, 0) end, Enum.KeyCode.DPadRight, Enum.KeyCode.Right },
+			{ function() move(0, -1) end, Enum.KeyCode.DPadUp, Enum.KeyCode.Up },
+			{ function() move(0, 1) end, Enum.KeyCode.DPadDown, Enum.KeyCode.Down },
+			{ useNow, Enum.KeyCode.ButtonA, Enum.KeyCode.Return },
+			{ function() tab = (tab - 2) % #TABS + 1 pick = 1 rebuild() paint() end, Enum.KeyCode.ButtonL1 },
+			{ function() tab = tab % #TABS + 1 pick = 1 rebuild() paint() end, Enum.KeyCode.ButtonR1 },
+			{ close, Enum.KeyCode.ButtonB, Enum.KeyCode.Q, Enum.KeyCode.I, Enum.KeyCode.ButtonSelect },
+		})
+	end
+	shut.Activated:Connect(close)
+
+	ev.OnClientEvent:Connect(function(what, data)
+		if what ~= "state" or type(data) ~= "table" then return end
+		local keep = list[pick]
+		state = { c = type(data.c) == "table" and data.c or {}, w = type(data.w) == "table" and data.w or {}, h = data.h, e = data.e == true }
+		if open then
+			rebuild()
+			for i, id in ipairs(list) do if id == keep then pick = i end end
+			paint()
+		end
+	end)
+	ev:FireServer("get")
+
+	-- кнопка на экране: на компьютере справа от «КАРТА», на планшете под «ТАКСИ»
+	local btn = box("TextButton", UDim2.fromOffset(130, 42), touch and UDim2.new(0, 190, 0, 106) or UDim2.new(0, 466, 0, 58))
+	btn.Font, btn.TextSize, btn.TextColor3, btn.Selectable = Enum.Font.GothamBlack, 15, TEXT, false
+	btn.Activated:Connect(function() if open then close() else show() end end)
+	CAS:BindActionAtPriority("MyItemsOpen", function(_, state2, input)
+		if open or not usable() then return Enum.ContextActionResult.Pass end
+		if state2 == Enum.UserInputState.Begin then
+			padLast[input.KeyCode] = os.clock()
+			show()
+		end
+		return Enum.ContextActionResult.Sink
+	end, false, 5300, Enum.KeyCode.I, Enum.KeyCode.ButtonSelect)
+	padBackup(function(key) return key == Enum.KeyCode.ButtonSelect and padLists == 0 and not open and usable() end, show)
+
+	while true do
+		task.wait(0.25)
+		local ok = usable()
+		if open and not ok then close() end
+		btn.Visible = ok and not open
+		if ok then
+			local n = 0
+			for _, v in pairs(state.c) do n += v end
+			btn.Text = (isPad() and "VIEW · " or (touch and "" or "I · ")) .. "ВЕЩИ" .. (n > 0 and ("  " .. n) or "")
+		end
+		if open then paint() end
+	end
+end)

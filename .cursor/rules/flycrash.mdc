@@ -14,6 +14,9 @@ Roblox-игра: игрок выбирает самолёт в ангаре, з�
 - `src/server/TrafficServer.lua` — машины.
 - `src/client/FlyCrashClient.lua` — весь интерфейс (ангар, HUD, подсказки, камера, винты, ворота глиссады).
 - `src/shared/FlyCrashShared.lua` — ливреи, перевод скорости/высоты.
+- `src/shared/ShopCatalog.lua` — каталог товаров (вещь / расходник / внешность), цены. ReplicatedStorage.
+- `src/server/ShopService.lua` — сумка игрока, покупки, прилавок продавца (`Shop.stand`), `Shop.give/take/count`. ModuleScript в ServerScriptService.
+- План магазинов и работ — `docs/PLAN_CITY.md`.
 - `tools/build_place.py` — генерирует `FlyCrash.rbxlx`: все постройки мира (детали) + вставляет скрипты из `src/`. Хелперы `part()`, `container()`, `script()`.
 - `tools/update_my_place.py` — вставляет свежие скрипты в чужой/личный .rbxlx, не трогая модели.
 
@@ -23,6 +26,8 @@ Roblox-игра: игрок выбирает самолёт в ангаре, з�
 - Сеть: `ReplicatedStorage/FlyCrash` (RemoteEvents `Chaos`, `PilotInput`, `Hangar`). Между серверными скриптами: `ServerStorage/FlyCrashAPI` (BindableFunction), `ServerStorage/FlyCrashHorde` (BindableEvent).
 - Модели самолётов из Toolbox лежат в `Workspace/Hangar`; `prepPlane` удаляет их скрипты, находит нос, кресло, двигатели (`FCEngine`), шасси (`FCGear`), винты (`FCProp`), задаёт паспорт (`FCCapacity`, `Price`, `Category`…).
 - Деньги: `leaderstats.Деньги`, менять только через `addMoney(p, amount, reason)` на сервере. Спасённые: `leaderstats.Спасено`.
+- Сохранение: `savePlayer(p)` пишет через `UpdateAsync` только поля из `SAVE_FIELDS` и `inv`; остальные поля записи не трогает. Новое поле — добавь в `SAVE_FIELDS` и в `loadPlayer`. Сумку не храни в отдельном ключе: деньги и вещи должны сохраняться вместе.
+- Товар продаётся только через `Shop.buy` / `Shop.stand`: цена из каталога, списание и выдача без ожидания между ними.
 
 ## Правила
 - Сервер авторитетен: проверяй деньги/права на сервере, клиенту не доверяй.

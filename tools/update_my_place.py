@@ -26,6 +26,8 @@ MANIFEST = {
     "FlyCrashClient": ("client/FlyCrashClient.lua", "LocalScript"),
     "BotRace": ("client/BotRace.lua", "LocalScript"),
     "FlyCrashShared": ("shared/FlyCrashShared.lua", "ModuleScript"),
+    "ShopCatalog": ("shared/ShopCatalog.lua", "ModuleScript"),
+    "ShopService": ("server/ShopService.lua", "ModuleScript"),
 }
 
 
@@ -158,7 +160,7 @@ def main(path: str) -> None:
         if name in present:
             continue
         parent = None
-        if name == "FlyCrashShared":
+        if MANIFEST[name][0].startswith("shared/"):
             parent = rs
         elif cls == "LocalScript":
             parent = sps
