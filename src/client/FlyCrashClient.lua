@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v209"
+	vl.Text = "v210"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -430,7 +430,7 @@ task.spawn(function()
 		dotF.BackgroundColor3 = col
 		local phoneNow = Wg.isPhoneNow and Wg.isPhoneNow()
 		bottomTag.Visible = not hide and ahead and not (phoneNow and Wg.uiMode == "foot")
-		bottomTag.Position = phoneNow and UDim2.new(0.5, 0, 1, -150) or UDim2.new(0.5, 0, 1, -18) -- на телефоне над компасом
+		bottomTag.Position = UDim2.new(0.5, 0, 1, -18)
 		t.Text = text
 		bottomTag.Text = text .. "  ·  прямо"
 		t.BackgroundColor3 = bg
@@ -505,8 +505,13 @@ Wg.barBg = make("Frame", { Position = UDim2.new(0, 14, 1, -18), Size = UDim2.new
 corner(Wg.barBg, 4)
 local bar = make("Frame", { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = C.green, BorderSizePixel = 0 }, Wg.barBg)
 corner(bar, 4)
+-- телефон за штурвалом или рулём: экран почти пустой — только приборы, стики и кнопки-значки
+Wg.phoneRide = function()
+	local vp = camera.ViewportSize
+	return UserInputService.TouchEnabled and (vp.X < 700 or vp.Y < 520) and Wg.uiMode ~= nil and Wg.uiMode ~= "foot"
+end
 local function setCoach(step, text, progress)
-	coach.Visible = true
+	coach.Visible = not Wg.phoneRide() -- подсказки на телефоне в полёте не показываем: закрывали обзор
 	Wg.coachStep.Text = step
 	Wg.coachText.Text = text
 	Wg.barBg.Visible = progress ~= nil
@@ -782,7 +787,13 @@ Wg.tidy = function()
 		topPanel.Visible = false
 		if Wg.chaosPanel then Wg.chaosPanel.Visible = false end
 	end
-	msgBox.Visible = open or os.clock() - Wg.msgAt < 7 -- сообщение повисело 7 секунд и ушло
+	msgBox.Visible = (open or os.clock() - Wg.msgAt < 7) and not Wg.phoneRide() -- сообщение повисело 7 секунд и ушло
+	if Wg.phoneRide() then coach.Visible = false end
+	local chatOn = not Wg.phoneRide() -- строки чата на телефоне за рулём прячем, пешком снова видны
+	if Wg.chatShown ~= chatOn then
+		Wg.chatShown = chatOn
+		pcall(function() game:GetService("TextChatService").ChatWindowConfiguration.Enabled = chatOn end)
+	end
 end
 task.spawn(function()
 	while true do
@@ -1366,21 +1377,40 @@ local function applyControlMode(mode)
 		Wg.rightPad.Size = UDim2.fromOffset(340, 48)
 		Wg.rightPad.Position = UDim2.new(1, -12, 0, phoneNow and 132 or 96)
 		Wg.rightPad.ZIndex = 60
-		Wg.exitBtn.Size = UDim2.fromOffset(150, 44)
+		Wg.iconUI = phoneNow -- телефон: вместо слов — значки в один ряд
+		Wg.exitBtn.Size = phoneNow and UDim2.fromOffset(96, 46) or UDim2.fromOffset(150, 44)
 		Wg.exitBtn.Position = UDim2.fromOffset(0, 0)
 		Wg.exitBtn.ZIndex = 61
-		Wg.camBtn.Size = UDim2.fromOffset(78, 44)
-		Wg.camBtn.Position = UDim2.fromOffset(158, 0)
+		Wg.camBtn.Size = phoneNow and UDim2.fromOffset(46, 46) or UDim2.fromOffset(78, 44)
+		Wg.camBtn.Position = UDim2.fromOffset(phoneNow and 102 or 158, 0)
 		Wg.camBtn.ZIndex = 61
+		Wg.camBtn.Text = phoneNow and "🎥" or "КАМЕРА"
+		Wg.camBtn.TextSize = phoneNow and 24 or 13
+		if phoneNow then
+			Wg.exitBtn.Text = "ВЫЙТИ"
+			Wg.exitBtn.TextSize = 15
+			Wg.rightPad.Position = UDim2.new(1, -12, 0, 92)
+		end
 		if isPlane then
 			Wg.lightsBtn.Visible = false
 			Wg.autoBtn.Visible, Wg.landBtn.Visible, Wg.gearBtn.Visible = true, true, true
-			Wg.autoBtn.Size = UDim2.fromOffset(100, 42)
-			Wg.autoBtn.Position = UDim2.fromOffset(0, -48)
-			Wg.landBtn.Size = UDim2.fromOffset(100, 42)
-			Wg.landBtn.Position = UDim2.fromOffset(108, -48)
-			Wg.gearBtn.Size = UDim2.fromOffset(96, 42)
-			Wg.gearBtn.Position = UDim2.fromOffset(216, -48)
+			if phoneNow then -- значки: взлёт, посадка, шасси — в том же ряду
+				for i, b in ipairs({ Wg.autoBtn, Wg.landBtn, Wg.gearBtn }) do
+					b.Size = UDim2.fromOffset(46, 46)
+					b.Position = UDim2.fromOffset(102 + i * 52, 0)
+					b.TextSize = 24
+				end
+				Wg.gearBtn.Text = "⚙"
+				Wg.rightPad.Size = UDim2.fromOffset(310, 48)
+			else
+				Wg.autoBtn.Size = UDim2.fromOffset(100, 42)
+				Wg.autoBtn.Position = UDim2.fromOffset(0, -48)
+				Wg.landBtn.Size = UDim2.fromOffset(100, 42)
+				Wg.landBtn.Position = UDim2.fromOffset(108, -48)
+				Wg.gearBtn.Size = UDim2.fromOffset(96, 42)
+				Wg.gearBtn.Position = UDim2.fromOffset(216, -48)
+				Wg.gearBtn.Text = "ШАССИ"
+			end
 			Wg.steerStick.cap.Text = "НОС И КРЕН"
 			Wg.steerStick.top.Text = "НОС ВНИЗ"
 			Wg.steerStick.mid.Text = ""
@@ -1398,8 +1428,11 @@ local function applyControlMode(mode)
 			Wg.nukeBtn.Position, Wg.nukeBtn.Size = UDim2.new(0, 218, 0, 100), UDim2.fromOffset(70, 40)
 		else
 			Wg.lightsBtn.Visible = true
-			Wg.lightsBtn.Size = UDim2.fromOffset(78, 44)
-			Wg.lightsBtn.Position = UDim2.fromOffset(242, 0)
+			Wg.lightsBtn.Size = phoneNow and UDim2.fromOffset(46, 46) or UDim2.fromOffset(78, 44)
+			Wg.lightsBtn.Position = UDim2.fromOffset(phoneNow and 154 or 242, 0)
+			Wg.lightsBtn.Text = phoneNow and "🚨" or "МИГАЛКА"
+			Wg.lightsBtn.TextSize = phoneNow and 24 or 13
+			if phoneNow then Wg.rightPad.Size = UDim2.fromOffset(200, 48) end
 			Wg.steerStick.cap.Text = "ГАЗ И РУЛЬ"
 			Wg.steerStick.top.Text = "ГАЗ"
 			Wg.steerStick.mid.Text = ""
@@ -1716,11 +1749,11 @@ local function layoutPilotUI()
 	controls.Position = UDim2.new(0, 10, 1, -math.floor(250 * s * 0.7 + 70))
 	-- экранные стики: на телефоне на треть меньше и ближе к углам
 	if Wg.steerStick then
-		local k = phone and 0.66 or 1
+		local k = phone and 0.52 or 1
 		Wg.stickRadius = 120 * k
 		Wg.steerStick.scale.Scale, Wg.gasStick.scale.Scale = k, k
-		Wg.steerStick.home = phone and UDim2.new(0, 106, 1, -96) or UDim2.new(0, 180, 1, -200)
-		Wg.gasStick.home = phone and UDim2.new(1, -106, 1, -96) or UDim2.new(1, -180, 1, -200)
+		Wg.steerStick.home = phone and UDim2.new(0, 92, 1, -82) or UDim2.new(0, 180, 1, -200)
+		Wg.gasStick.home = phone and UDim2.new(1, -92, 1, -82) or UDim2.new(1, -180, 1, -200)
 		Wg.steerStick.root.Position, Wg.gasStick.root.Position = Wg.steerStick.home, Wg.gasStick.home
 	end
 	Wg.armedHint = nil
@@ -4070,7 +4103,7 @@ RunService.RenderStepped:Connect(function(dt)
 		if Wg.navMap then
 			local carNow = pl:GetAttribute("FCCar") == true
 			Wg.navMap.Visible = not carNow and player:GetAttribute("FCChatOpen") ~= true -- открытый чат стоит на месте карты
-				and not (Wg.isPhoneNow() and uiMode == "foot") -- пешком на телефоне там карточка «В АНГАР»
+				and not Wg.isPhoneNow() -- на телефоне компаса нет: куда лететь, показывает плашка внизу
 			if not carNow then Wg.updateNav(pl:GetPivot(), pax) end
 		end
 	else
@@ -4327,7 +4360,8 @@ RunService.RenderStepped:Connect(function(dt)
 			end
 		end
 	end
-	Wg.autoBtn.Text = auto and "ВЗЛЁТ: ВКЛ" or "АВТОВЗЛЁТ"
+	Wg.autoBtn.Text = Wg.iconUI and "🛫" or (auto and "ВЗЛЁТ: ВКЛ" or "АВТОВЗЛЁТ")
+	Wg.autoBtn.BackgroundColor3 = (Wg.iconUI and auto) and C.yellow or C.panel
 
 	-- автопосадка: держит скорость захода, плавное снижение, выравнивание на полосу, тормоз
 	if autoLand then
@@ -4372,7 +4406,8 @@ RunService.RenderStepped:Connect(function(dt)
 			end
 		end
 	end
-	Wg.landBtn.Text = autoLand and "ПОСАДКА: ВКЛ" or "АВТО-\nПОСАДКА"
+	Wg.landBtn.Text = Wg.iconUI and "🛬" or (autoLand and "ПОСАДКА: ВКЛ" or "АВТО-\nПОСАДКА")
+	Wg.landBtn.BackgroundColor3 = (Wg.iconUI and autoLand) and C.green or C.panel
 
 	-- газ: одно нажатие = ±10%, удержание — шаг раз в 0.3 с (не улетает в 0)
 	if not auto and not autoLand then
