@@ -106,6 +106,195 @@ local function labelBillboard(adornee, text, color)
 	tl.Parent = bb
 end
 
+---------------------------------------------------------------- ТЕРМИНАЛ ГОРОДСКОГО АЭРОПОРТА
+-- Два этажа. Внизу ЗАЛ ПРИЛЁТА: вход с перрона, лента багажа, табло прилётов, выход в город и стоянка такси.
+-- Наверху ЗАЛ ОЖИДАНИЯ: ряды кресел, кафе, табло вылетов, окна во всю стену на полосу.
+-- Деталь CityTerminal (пол первого этажа) остаётся: по ней сервер и клиент находят городской аэропорт.
+-- Оси: перрон на западе (−X), город на востоке (+X), здание вытянуто вдоль Z.
+local function buildCityTerminal(ap, TX, TZ)
+	local rgb = Color3.fromRGB
+	local M = Enum.Material
+	local X0, X1, Z0, Z1 = TX - 20, TX + 20, TZ - 92, TZ + 92 -- 40 × 184, как старая коробка
+	local G, F2, TOP = 4.2, 18.8, 32 -- пол первого этажа, пол второго, крыша
+	local WALL, GLASS, FLOOR, DARK = rgb(226, 228, 232), rgb(150, 200, 225), rgb(214, 210, 200), rgb(46, 50, 58)
+	local BLUE, YEL, WHITE = rgb(20, 70, 140), rgb(255, 205, 60), rgb(245, 245, 245)
+	local m = Instance.new("Model")
+	m.Name = "CityTerminalBuilding"
+	m.Parent = ap
+	local function box(name, x0, x1, y0, y1, z0, z1, col, props)
+		return part(m, name, Vector3.new(x1 - x0, y1 - y0, z1 - z0), CFrame.new((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), col, props)
+	end
+	local function glass(name, x0, x1, y0, y1, z0, z1)
+		return box(name, x0, x1, y0, y1, z0, z1, GLASS, { Material = M.Glass, Transparency = 0.55 })
+	end
+	local function deco(name, x0, x1, y0, y1, z0, z1, col, mat)
+		return box(name, x0, x1, y0, y1, z0, z1, col, { Material = mat or M.SmoothPlastic, CanCollide = false, CanQuery = false, CastShadow = false })
+	end
+	local function sign(p, face, text, fg, bg, big)
+		local g = Instance.new("SurfaceGui")
+		g.Face, g.SizingMode, g.PixelsPerStud, g.LightInfluence = face, Enum.SurfaceGuiSizingMode.PixelsPerStud, big and 30 or 40, 0.2
+		g.Parent = p
+		local l = Instance.new("TextLabel")
+		l.Size, l.BackgroundColor3, l.TextScaled, l.Font = UDim2.fromScale(1, 1), bg or BLUE, true, Enum.Font.GothamBlack
+		l.TextColor3, l.Text = fg or WHITE, text
+		l.Parent = g
+		local pad = Instance.new("UIPadding")
+		pad.PaddingLeft, pad.PaddingRight, pad.PaddingTop, pad.PaddingBottom = UDim.new(0.03, 0), UDim.new(0.03, 0), UDim.new(0.08, 0), UDim.new(0.08, 0)
+		pad.Parent = l
+		return l
+	end
+	local function lamp(x, y, z, r)
+		local q = deco("Lamp", x - 1.6, x + 1.6, y - 0.4, y, z - 1.6, z + 1.6, rgb(255, 240, 210), M.Neon)
+		local l = Instance.new("PointLight")
+		l.Range, l.Brightness, l.Shadows, l.Color = r or 30, 0.9, false, rgb(255, 240, 210)
+		l.Parent = q
+	end
+	local function seatRow(x, y, z0, n, face) -- ряд кресел вдоль Z, face: 1 — смотрят на +X
+		box("SeatBeam", x - 0.4, x + 0.4, y, y + 1.4, z0 - 1, z0 + n * 3 + 1, DARK, { Material = M.Metal })
+		for i = 0, n - 1 do
+			local z = z0 + 1.5 + i * 3
+			box("SeatBack", x - face * 1.4 - 0.25, x - face * 1.4 + 0.25, y + 1.8, y + 4.4, z - 1.2, z + 1.2, BLUE)
+			local st = Instance.new("Seat")
+			st.Name, st.Anchored, st.Size, st.Color, st.Material = "Seat", true, Vector3.new(2.4, 0.5, 2.4), BLUE, M.Fabric
+			st.CFrame = CFrame.new(x, y + 1.8, z) * CFrame.Angles(0, face > 0 and -math.pi / 2 or math.pi / 2, 0)
+			st.Parent = m
+		end
+	end
+
+	-- пол первого этажа: это и есть CityTerminal
+	local floor1 = part(ap, "CityTerminal", Vector3.new(X1 - X0, 1.6, Z1 - Z0), CFrame.new(TX, G - 0.8, TZ), FLOOR, { Material = M.Marble })
+	deco("FloorBand", X0 + 1, X1 - 1, G, G + 0.04, TZ - 2, TZ + 2, rgb(190, 184, 172), M.Marble)
+	-- колонны по углам и через каждые 46
+	for _, x in ipairs({ X0, X1 }) do
+		for z = Z0, Z1, 46 do
+			if math.abs(z - TZ) > 1 then box("Column", x - 1, x + 1, G, TOP, z - 1, z + 1, WALL, { Material = M.Concrete }) end -- посередине вход
+		end
+	end
+
+	---------------- ПЕРВЫЙ ЭТАЖ: ЗАЛ ПРИЛЁТА
+	-- запад (перрон): стекло, в середине широкий вход с перрона
+	local DOOR_W = 16
+	for _, r in ipairs({ { Z0, TZ - DOOR_W / 2 }, { TZ + DOOR_W / 2, Z1 } }) do
+		box("Wall", X0 - 0.4, X0 + 0.4, G, G + 2.5, r[1], r[2], WALL, { Material = M.Concrete })
+		glass("Window", X0 - 0.3, X0 + 0.3, G + 2.5, F2 - 1.2, r[1], r[2])
+	end
+	box("Wall", X0 - 0.4, X0 + 0.4, G + 11, F2 - 1.2, TZ - DOOR_W / 2, TZ + DOOR_W / 2, WALL, { Material = M.Concrete })
+	local gateSign = box("ArrivalSign", X0 - 0.8, X0 - 0.4, G + 11.4, G + 13.8, TZ - 10, TZ + 10, BLUE)
+	sign(gateSign, Enum.NormalId.Left, "ПРИЛЁТ · DOLASCI · ARRIVALS")
+	-- восток (город): стекло, выход в город напротив входа
+	for _, r in ipairs({ { Z0, TZ - DOOR_W / 2 }, { TZ + DOOR_W / 2, Z1 } }) do
+		box("Wall", X1 - 0.4, X1 + 0.4, G, G + 2.5, r[1], r[2], WALL, { Material = M.Concrete })
+		glass("Window", X1 - 0.3, X1 + 0.3, G + 2.5, F2 - 1.2, r[1], r[2])
+	end
+	box("Wall", X1 - 0.4, X1 + 0.4, G + 11, F2 - 1.2, TZ - DOOR_W / 2, TZ + DOOR_W / 2, WALL, { Material = M.Concrete })
+	local exitSign = box("ExitSign", X1 + 0.4, X1 + 0.8, G + 11.4, G + 13.8, TZ - 10, TZ + 10, rgb(30, 120, 60))
+	sign(exitSign, Enum.NormalId.Right, "ВЫХОД В ГОРОД · IZLAZ · EXIT", WHITE, rgb(30, 120, 60))
+	-- торцы глухие
+	for _, z in ipairs({ Z0, Z1 }) do box("Wall", X0, X1, G, TOP, z - 0.4, z + 0.4, WALL, { Material = M.Concrete }) end
+	-- надпись над залом
+	local hall = box("HallSign", TX - 12, TX + 12, F2 - 4, F2 - 1.6, TZ + 30, TZ + 30.4, BLUE)
+	sign(hall, Enum.NormalId.Front, "ЗАЛ ПРИЛЁТА")
+	-- лента багажа: овал из бортика и ленты, на ней чемоданы
+	local BZ = TZ + 52
+	box("Carousel", TX - 6, TX + 6, G, G + 1.6, BZ - 14, BZ + 14, rgb(120, 124, 130), { Material = M.Metal })
+	deco("CarouselBelt", TX - 7, TX + 7, G + 1.6, G + 1.75, BZ - 15, BZ + 15, rgb(36, 36, 40), M.Rubber)
+	box("CarouselCore", TX - 3, TX + 3, G + 1.6, G + 3, BZ - 11, BZ + 11, rgb(150, 154, 160), { Material = M.Metal })
+	local bags = { rgb(190, 50, 50), rgb(40, 90, 170), rgb(40, 40, 44), rgb(230, 160, 40), rgb(90, 140, 70) }
+	for i = 0, 7 do
+		local side = i % 2 == 0 and -1 or 1
+		local z = BZ - 12 + i * 3.2
+		deco("Suitcase", TX + side * 5 - 1, TX + side * 5 + 1, G + 1.75, G + 3.2, z - 0.8, z + 0.8, bags[i % #bags + 1])
+	end
+	local belt = box("CarouselSign", TX - 4, TX + 4, F2 - 5.5, F2 - 3.5, BZ - 0.2, BZ + 0.2, YEL)
+	sign(belt, Enum.NormalId.Front, "БАГАЖ · PRTLJAG  1", DARK, YEL)
+	-- табло прилётов на южной стене
+	local board = box("ArrivalsBoard", TX - 14, TX + 14, G + 4, G + 11, Z0 + 0.4, Z0 + 0.8, rgb(12, 16, 24))
+	sign(board, Enum.NormalId.Back, "ПРИЛЁТЫ\nОСТРОВ-УБЕЖИЩЕ   ПРИБЫЛ\nАЭРОДРОМ   ПРИБЫЛ\nВОЕННАЯ БАЗА   ЗАДЕРЖАН", YEL, rgb(12, 16, 24), true)
+	-- справочная
+	box("InfoDesk", TX + 8, TX + 16, G, G + 3.6, TZ - 56, TZ - 44, WHITE, { Material = M.Marble })
+	local info = box("InfoSign", TX + 10, TX + 14, G + 5, G + 7, TZ - 50.2, TZ - 49.8, BLUE)
+	sign(info, Enum.NormalId.Front, "i  СПРАВКИ")
+	-- скамейки у выхода в город
+	for _, z in ipairs({ TZ - 22, TZ + 22 }) do seatRow(TX + 10, G, z - 6, 4, 1) end
+	-- лестница на второй этаж у южного торца (вдоль восточной стены), проём в перекрытии над ней
+	local SX0, SX1, SZ0 = X1 - 9, X1 - 1, Z0 + 2
+	local STEP, RISE = 2.4, (F2 - G) / 10
+	for i = 1, 10 do
+		box("Step", SX0, SX1, G, G + i * RISE, SZ0 + (i - 1) * STEP, SZ0 + i * STEP, rgb(170, 164, 154), { Material = M.Concrete })
+	end
+	box("StairRail", SX0 - 0.6, SX0, G, F2 + 3.6, SZ0, SZ0 + 10 * STEP, DARK, { Material = M.Metal, Transparency = 0.3 })
+	local up = box("StairSign", SX0 - 0.8, SX0 - 0.6, G + 3, G + 5.4, SZ0 + 6, SZ0 + 14, BLUE)
+	sign(up, Enum.NormalId.Left, "▲ ЗАЛ ОЖИДАНИЯ")
+	for x = TX - 10, TX + 10, 10 do
+		for z = Z0 + 20, Z1 - 20, 30 do lamp(x, F2 - 1.2, z, 32) end
+	end
+
+	---------------- ВТОРОЙ ЭТАЖ: ЗАЛ ОЖИДАНИЯ
+	local holeZ1 = SZ0 + 10 * STEP
+	box("Slab", X0, X1, F2 - 1.2, F2, holeZ1, Z1, FLOOR, { Material = M.Marble })
+	box("Slab", X0, SX0, F2 - 1.2, F2, Z0, holeZ1, FLOOR, { Material = M.Marble })
+	box("Belt", X0 - 0.6, X1 + 0.6, F2 - 1.6, F2, Z0, Z1, BLUE) -- синий пояс между этажами снаружи
+	-- окна во всю стену на запад (полоса) и на восток (город)
+	for _, x in ipairs({ X0, X1 }) do
+		box("Wall", x - 0.4, x + 0.4, F2, F2 + 1.2, Z0, Z1, WALL, { Material = M.Concrete })
+		glass("Window", x - 0.3, x + 0.3, F2 + 1.2, TOP - 1, Z0, Z1)
+	end
+	local wait = box("WaitSign", TX - 12, TX + 12, TOP - 4.4, TOP - 2, TZ - 30, TZ - 29.6, BLUE)
+	sign(wait, Enum.NormalId.Back, "ЗАЛ ОЖИДАНИЯ · ČEKAONICA")
+	-- ряды кресел лицом к окнам на полосу
+	for _, z in ipairs({ TZ - 26, TZ + 4, TZ + 34 }) do
+		seatRow(X0 + 8, F2, z - 9, 6, -1)
+		seatRow(X0 + 15, F2, z - 9, 6, 1)
+	end
+	-- табло вылетов на северной стене
+	local dep = box("DeparturesBoard", TX - 14, TX + 14, F2 + 3, F2 + 10, Z1 - 0.8, Z1 - 0.4, rgb(12, 16, 24))
+	sign(dep, Enum.NormalId.Front, "ВЫЛЕТЫ · ODLASCI\nОСТРОВ-УБЕЖИЩЕ   ПОСАДКА\nАЭРОДРОМ   ПО РАСПИСАНИЮ\nСЕРБИЯ   ДОБРО ПОЖАЛОВАТЬ!", YEL, rgb(12, 16, 24), true)
+	-- кафе у южного торца: стойка, меню, столики
+	local CZ0 = holeZ1 + 4
+	box("CafeCounter", X0 + 2, X0 + 16, F2, F2 + 3.6, CZ0, CZ0 + 3, rgb(150, 104, 66), { Material = M.Wood })
+	box("CafeTop", X0 + 1.8, X0 + 16.2, F2 + 3.6, F2 + 4, CZ0 - 0.2, CZ0 + 3.2, DARK, { Material = M.Marble })
+	local menu = box("CafeSign", X0 + 3, X0 + 15, F2 + 7, F2 + 9.4, CZ0 + 0.4, CZ0 + 0.8, rgb(150, 40, 40))
+	sign(menu, Enum.NormalId.Back, "КАФЕ «ВЗЛЁТ» · KAFIĆ", WHITE, rgb(150, 40, 40))
+	local stand = box("CafeStand", X0 + 8, X0 + 10, F2 + 4, F2 + 4.6, CZ0 + 1, CZ0 + 2, YEL, { CanCollide = false })
+	for _, q in ipairs({ { X0 + 22, CZ0 + 6 }, { X0 + 31, CZ0 + 6 }, { X0 + 22, CZ0 + 16 }, { X0 + 31, CZ0 + 16 } }) do
+		box("CafeTable", q[1] - 2, q[1] + 2, F2 + 2.8, F2 + 3.2, q[2] - 2, q[2] + 2, WHITE, { Material = M.Marble })
+		box("CafeLeg", q[1] - 0.3, q[1] + 0.3, F2, F2 + 2.8, q[2] - 0.3, q[2] + 0.3, DARK, { Material = M.Metal })
+	end
+	-- растения в кадках
+	for _, z in ipairs({ TZ - 44, TZ + 20, TZ + 70 }) do
+		for _, x in ipairs({ X1 - 4 }) do
+			box("Pot", x - 1.2, x + 1.2, F2, F2 + 2, z - 1.2, z + 1.2, rgb(160, 110, 70))
+			local leaf = deco("Plant", x - 2.2, x + 2.2, F2 + 2, F2 + 6.4, z - 2.2, z + 2.2, rgb(70, 130, 60), M.Grass)
+			leaf.Shape = Enum.PartType.Ball
+		end
+	end
+	for x = TX - 10, TX + 10, 10 do
+		for z = Z0 + 20, Z1 - 20, 30 do lamp(x, TOP - 1, z, 30) end
+	end
+	-- крыша и бортик, огни на крыше
+	box("Roof", X0 - 1, X1 + 1, TOP, TOP + 1.4, Z0 - 1, Z1 + 1, rgb(90, 92, 98), { Material = M.Metal })
+	for _, z in ipairs({ Z0 - 1, Z1 + 1 }) do box("Parapet", X0 - 1, X1 + 1, TOP + 1.4, TOP + 3, z - 0.4, z + 0.4, BLUE) end
+	for _, x in ipairs({ X0 - 1, X1 + 1 }) do box("Parapet", x - 0.4, x + 0.4, TOP + 1.4, TOP + 3, Z0 - 1, Z1 + 1, BLUE) end
+	local roofSign = box("RoofSign", X1 - 0.2, X1 + 0.6, TOP + 3, TOP + 9, TZ - 30, TZ + 30, BLUE)
+	sign(roofSign, Enum.NormalId.Right, "АЭРОДРОМ ГРАД · AERODROM", WHITE, BLUE, true)
+	local roofSignW = box("RoofSign", X0 - 0.6, X0 + 0.2, TOP + 3, TOP + 9, TZ - 30, TZ + 30, BLUE)
+	sign(roofSignW, Enum.NormalId.Left, "WELCOME TO SERBIA", YEL, BLUE, true)
+	-- стоянка такси у выхода в город
+	box("TaxiStop", X1, X1 + 16, G - 1.6, G, TZ - 14, TZ + 14, rgb(120, 122, 128), { Material = M.Concrete }) -- площадка вровень с полом
+	deco("TaxiLine", X1 + 4, X1 + 16, G, G + 0.04, TZ - 12, TZ + 12, rgb(230, 190, 40))
+	box("TaxiPost", X1 + 5, X1 + 5.6, G, G + 9, TZ + 12.7, TZ + 13.3, DARK, { Material = M.Metal }) -- сбоку, не на пути из двери
+	local tp = box("TaxiSignBoard", X1 + 4.6, X1 + 6, G + 7, G + 9.6, TZ + 10, TZ + 16, YEL)
+	sign(tp, Enum.NormalId.Right, "TAXI", DARK, YEL)
+	-- пандус со стороны города: снаружи газон ниже пола на два с лишним стада
+	local ramp = Instance.new("WedgePart")
+	ramp.Name, ramp.Anchored, ramp.Size = "CityRamp", true, Vector3.new(DOOR_W, G - 1.8, 10)
+	-- у клина высокая сторона по +Z; поворот на −90° разворачивает её на −X, к площадке и двери
+	ramp.CFrame = CFrame.new(X1 + 21, (G + 1.8) / 2, TZ) * CFrame.Angles(0, -math.pi / 2, 0)
+	ramp.Color, ramp.Material = rgb(170, 164, 154), M.Concrete
+	ramp.Parent = m
+	return floor1, stand
+end
+
 local function buildMilitaryBase()
 	local BX, BZ = -2400, -2200
 	local old = workspace:FindFirstChild("MilitaryBase")
@@ -1369,17 +1558,28 @@ do
 		lamp("TaxiLight", AX + 39, 4.5, z + 60, Color3.fromRGB(70, 140, 255), 0.7)
 	end
 	-- терминал, где ждут пассажиры, и вышка
-	local term = part(ap, "CityTerminal", Vector3.new(36, 22, 180), CFrame.new(CX + 190, 15, CZ), Color3.fromRGB(200, 205, 215),
-		{ Material = Enum.Material.Glass, Transparency = 0.15 })
-	part(ap, "CityTerminalRoof", Vector3.new(40, 1.6, 186), CFrame.new(CX + 190, 26.8, CZ), Color3.fromRGB(90, 92, 98))
-	part(ap, "CityTerminalBase", Vector3.new(40, 4, 186), CFrame.new(CX + 190, 6, CZ), Color3.fromRGB(186, 184, 178),
-		{ Material = Enum.Material.Concrete })
+	local term, cafeStand = buildCityTerminal(ap, CX + 190, CZ)
+	-- кафе в зале ожидания продаёт через общий прилавок (ShopService), если модуль есть
+	task.spawn(function()
+		local ok, Shop = pcall(function() return require(game:GetService("ServerScriptService"):WaitForChild("ShopService", 60)) end)
+		if ok and Shop and cafeStand then
+			for _, id in ipairs({ "coffee", "cola", "fries" }) do
+				local q = cafeStand:Clone()
+				q.Name, q.Transparency = "CafeItem_" .. id, 1
+				q.CFrame = cafeStand.CFrame * CFrame.new((id == "coffee" and -4 or id == "cola" and 0 or 4), 0, 0) -- вдоль стойки
+				q.Parent = cafeStand.Parent
+				Shop.stand({ part = q, id = id, shop = "airport", dist = 9 })
+			end
+		end
+	end)
 	part(ap, "CityTowerLeg", Vector3.new(12, 48, 12), CFrame.new(CX + 200, 28, CZ + 140), Color3.fromRGB(210, 210, 215),
 		{ Material = Enum.Material.Concrete })
 	part(ap, "CityTowerCab", Vector3.new(20, 10, 20), CFrame.new(CX + 200, 56, CZ + 140), Color3.fromRGB(70, 120, 150),
 		{ Material = Enum.Material.Glass, Transparency = 0.3 })
 	part(ap, "CityTowerRoof", Vector3.new(22, 1.4, 22), CFrame.new(CX + 200, 61.7, CZ + 140), Color3.fromRGB(80, 82, 86))
 	labelBillboard(term, "ГОРОДСКОЙ АЭРОПОРТ", Color3.fromRGB(120, 220, 255))
+	local termBB = term:FindFirstChildOfClass("BillboardGui")
+	if termBB then termBB.StudsOffset = Vector3.new(0, 36, 0) end -- над крышей терминала, а не внутри зала
 
 	-- ангар с западной стороны, воротами к полосе, как на главном аэропорту.
 	-- Стоит севернее города: раньше (CZ + 80) его задняя стена перекрывала улицу у Бруно Бара и съезд к аэропорту

@@ -48,6 +48,10 @@ Catalog.SHAPES = {
 		{ CYL, Vector3.new(1.2, 0.8, 0.8), rgb(250, 215, 70), 0.6 }, { CYL, Vector3.new(0.6, 0.35, 0.35), rgb(250, 225, 110), 1.45 },
 		{ CYL, Vector3.new(0.4, 0.82, 0.82), rgb(90, 170, 60), 0.65 }, { CYL, Vector3.new(0.7, 0.12, 0.12), RED, 2, 0.05 },
 	},
+	coffee = { -- бумажный стакан с крышкой
+		{ CYL, Vector3.new(1.3, 0.85, 0.85), rgb(245, 240, 230), 0.65 }, { CYL, Vector3.new(0.35, 0.75, 0.75), rgb(150, 100, 60), 0.75 },
+		{ CYL, Vector3.new(0.2, 0.95, 0.95), rgb(60, 40, 30), 1.38 },
+	},
 	mug_bruno = { -- пустая сувенирная кружка бара
 		{ CYL, Vector3.new(1.3, 1.15, 1.15), rgb(28, 120, 118), 0.65 }, { CYL, Vector3.new(0.12, 1.2, 1.2), rgb(255, 210, 60), 1.2 },
 		{ nil, Vector3.new(0.16, 0.85, 0.22), rgb(28, 120, 118), 0.65, 0.78 },
@@ -65,12 +69,14 @@ Catalog.SHAPES = {
 Catalog.ITEMS = {
 	burger = { name = "Бургер", kind = "consumable", icon = "🍔", price = 15, heal = 45, max = 20, shops = { "cafe" },
 		desc = "Горячий бургер. Возвращает 45 здоровья." },
-	fries = { name = "Картошка", kind = "consumable", icon = "🍟", price = 10, heal = 30, max = 20, shops = { "cafe", "bar" },
+	fries = { name = "Картошка", kind = "consumable", icon = "🍟", price = 10, heal = 30, max = 20, shops = { "cafe", "bar", "airport" },
 		desc = "Картошка фри. Возвращает 30 здоровья." },
-	cola = { name = "Кола", kind = "consumable", icon = "🥤", price = 6, heal = 20, max = 20, shops = { "cafe" },
+	cola = { name = "Кола", kind = "consumable", icon = "🥤", price = 6, heal = 20, max = 20, shops = { "cafe", "airport" },
 		desc = "Холодная кола. Возвращает 20 здоровья." },
 	lemonade = { name = "Лимонад", kind = "consumable", icon = "🍋", price = 12, heal = 35, max = 20, shops = { "bar" },
 		desc = "Лимонад Бруно Бара. Возвращает 35 здоровья." },
+	coffee = { name = "Кофе", kind = "consumable", icon = "☕", price = 9, heal = 20, max = 20, shops = { "airport" },
+		desc = "Кофе в кафе «Взлёт» городского аэропорта. Возвращает 20 здоровья." },
 	kvass = { name = "Квас", kind = "consumable", icon = "🥤", price = 8, heal = 25, max = 20, shops = { "bar" },
 		desc = "Квас из бочки. Возвращает 25 здоровья." },
 
