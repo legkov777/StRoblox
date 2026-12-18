@@ -1394,6 +1394,7 @@ local function runCafe(bar)
 	until shop
 	local O, S = shop:GetAttribute("MapO"), shop:GetAttribute("MapS")
 	local function P(x, y, z) return O + Vector3.new(x, y, z) * S end
+	print(("FlyCrash: магазины: %s найден (%s), ставлю прилавок"):format(bar and "Бруно Бар" or "бургерная", shop:GetFullName()))
 	local FLOOR, STAFF, GUEST = 0.5, 1.5, 1 -- пол; высота подставок у кассы: прилавок после увеличения человеку по шею
 	local shift = nil -- { player, root, … }
 	local event, folderG = cafeEvent, cafeGuests

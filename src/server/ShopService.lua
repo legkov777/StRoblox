@@ -158,6 +158,9 @@ function Shop.load(p, saved)
 	end
 	b.ready = true
 	bags[p] = b
+	local cnt = 0
+	for _, v in pairs(b.c) do cnt += v end
+	print(("FlyCrash: магазины: сумка %s загружена, вещей %d"):format(p.Name, cnt))
 	if charCon[p] then charCon[p]:Disconnect() end
 	charCon[p] = p.CharacterAdded:Connect(function(ch)
 		ch:WaitForChild("Head", 10)
@@ -377,6 +380,7 @@ function Shop.stand(o)
 		end)
 		table.insert(prompts, pr)
 	end
+	if not o.quiet then print(("FlyCrash: магазины: прилавок «%s» — %s, $%d"):format(o.shop or "?", it.name, it.price)) end
 	if it.kind == "consumable" then
 		add("Съесть сразу", "now")
 		add("В сумку", "bag", Enum.KeyCode.C, Enum.KeyCode.ButtonY)
@@ -429,4 +433,7 @@ Players.PlayerRemoving:Connect(function(p)
 	lastBuy[p], lastCall[p] = nil, nil
 end)
 
+local n = 0
+for _ in pairs(Catalog.ITEMS) do n += 1 end
+print(("FlyCrash: магазины: ShopService загружен, товаров в каталоге %d"):format(n))
 return Shop
