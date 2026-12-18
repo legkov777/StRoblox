@@ -3998,18 +3998,101 @@ RunService.Heartbeat:Connect(function(dt)
 end)
 
 ---------------------------------------------------------------- СОЗДАНИЕ / УДАЛЕНИЕ ПОЛЁТА
-destroyFlight = function(owner)
-	local f = flights[owner]
-	if not f then return end
-	f.token += 1
-	flights[owner] = nil
-	if f.plane then f.plane:Destroy() end
+local function dropHazards(f)
 	for i = #hazards, 1, -1 do
 		if hazards[i].f == f then
 			hazards[i].obj:Destroy()
 			table.remove(hazards, i)
 		end
 	end
+end
+destroyFlight = function(owner)
+	local f = flights[owner]
+	if not f then return end
+	f.token += 1
+	flights[owner] = nil
+	if f.plane then f.plane:Destroy() end
+	dropHazards(f)
+end
+
+---------------------------------------------------------------- СТОЯНКА: прежний транспорт не пропадает
+-- У игрока один «живой» транспорт. Раньше, когда он брал новый (ангар, такси, угон, гараж), старый удалялся:
+-- сел на вертолёте, вызвал такси — вертолёт исчез. Теперь целый и стоящий на земле транспорт остаётся
+-- на месте в Workspace/ParkedVehicles с кнопкой «Сесть». У одного игрока до PARK_MAX штук, при выходе из игры убираются.
+local PARK_MAX = 3
+local parkedFolder = Instance.new("Folder")
+parkedFolder.Name = "ParkedVehicles"
+parkedFolder.Parent = workspace
+local parkedBy = {} -- [userId] = { модель, … } — от старых к новым
+CAR.noPark = false -- «R — заново»: прежний не оставляем, а пересоздаём
+local function unpark(uid, m)
+	local list = parkedBy[uid]
+	local i = list and table.find(list, m)
+	if i then table.remove(list, i) end
+end
+local function parkFlight(owner)
+	local f = flights[owner]
+	if not f or CAR.noPark then return false end
+	local pl = f.plane
+	if not pl or not pl.Parent or f.state.crashed or f.noSit or f.dealt or f.taxi then return false end
+	if not f.isCar and not f.state.onGround then return false end -- в воздухе бросить нельзя
+	f.token += 1
+	flights[owner] = nil
+	dropHazards(f)
+	for _, seat in ipairs(f.seats or {}) do
+		if seat.Occupant then seat.Occupant.Sit = false end
+		seat.Disabled = true -- в стоящую модель не садятся: «Сесть» создаёт её заново
+	end
+	for _, d in ipairs(pl:GetDescendants()) do
+		if d:IsA("Sound") then d:Stop() end
+	end
+	pl:SetAttribute("EngineOn", false)
+	pl:SetAttribute("Speed", 0)
+	pl:SetAttribute("Throttle", 0)
+	pl:SetAttribute("ParkedOwner", owner.UserId)
+	pl.Name = "Parked_" .. owner.Name
+	pl.Parent = parkedFolder
+	local uid, name, livery = owner.UserId, f.name, f.livery
+	local host = pl.PrimaryPart or f.core or pl:FindFirstChildWhichIsA("BasePart", true)
+	if host then
+		local pr = Instance.new("ProximityPrompt")
+		pr.Name = "ParkedPrompt"
+		pr.ObjectText, pr.ActionText = name, "Сесть"
+		pr.MaxActivationDistance = math.clamp(math.max(f.length or 14, f.span or 14) / 2 + 6, 10, 60)
+		pr.RequiresLineOfSight, pr.HoldDuration = false, 0.25
+		pr.Parent = host
+		pr.Triggered:Connect(function(p)
+			if not pl.Parent then return end
+			if p.UserId ~= uid then
+				HangarEvent:FireClient(p, "toast", "Это транспорт игрока " .. owner.DisplayName)
+				return
+			end
+			local ch = p.Character
+			local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+			if not hum or hum.Health <= 0 or hum.SeatPart then return end
+			local cf = pl:GetPivot()
+			unpark(uid, pl)
+			pl:Destroy()
+			spawnFlight(p, name, livery, cf) -- то, на чём он сейчас, само встанет на стоянку
+		end)
+	end
+	local list = parkedBy[uid] or {}
+	parkedBy[uid] = list
+	table.insert(list, pl)
+	while #list > PARK_MAX do
+		local old = table.remove(list, 1)
+		if old then old:Destroy() end
+	end
+	return true
+end
+CAR.parkedAt = function(p) -- последний оставленный транспорт: для метки «Моя машина»
+	local list = parkedBy[p.UserId]
+	local m = list and list[#list]
+	return m and m.Parent and m:GetPivot().Position or nil
+end
+CAR.clearParked = function(p)
+	for _, m in ipairs(parkedBy[p.UserId] or {}) do m:Destroy() end
+	parkedBy[p.UserId] = nil
 end
 
 local function newState(sp)
@@ -4137,7 +4220,7 @@ spawnFlight = function(owner, planeName, livery, at)
 	if not tmpl then return end
 	local prev = flights[owner]
 	local token = prev and prev.token + 1 or 1
-	destroyFlight(owner)
+	if not parkFlight(owner) then destroyFlight(owner) end -- целый транспорт на земле остаётся стоять
 
 	local f = {
 		owner = owner, name = planeName, livery = livery, token = token,
@@ -4640,7 +4723,11 @@ HangarEvent.OnServerEvent:Connect(function(p, action, name, livery)
 		end
 	elseif action == "respawn" then
 		local f = flights[p]
-		if f then spawnFlight(p, f.name, f.livery) end
+		if f then
+			CAR.noPark = true -- «заново»: старый не оставляем на стоянке
+			pcall(spawnFlight, p, f.name, f.livery)
+			CAR.noPark = false
+		end
 	elseif action == "leave" then
 		destroyFlight(p)
 	elseif action == "weapon" then
@@ -6482,6 +6569,7 @@ for _, p in ipairs(Players:GetPlayers()) do
 end
 Players.PlayerRemoving:Connect(function(p)
 	destroyFlight(p)
+	CAR.clearParked(p)
 	savePlayer(p, true)
 	Shop.drop(p)
 	pdata[p] = nil
@@ -7796,7 +7884,7 @@ do
 		local ps = workspace:FindFirstChild("PoliceStation")
 		local sp = ps and ps:FindFirstChild("StationPad", true)
 		add("cops", "Полиция", sp and sp.Position)
-		add("city", "Городской аэропорт", Vector3.new(-1985, 4, 2855))
+		add("city", "Городской аэропорт", Vector3.new(-1668, 4.2, 2800)) -- стоянка такси у выхода из терминала
 		add("base", "Военная база", Vector3.new(-1900, 1.2, -1190))
 		return list
 	end
@@ -8008,7 +8096,9 @@ do
 				for _, c in ipairs(CAR.homes and CAR.homes(p) or {}) do table.insert(homes, ("%.0f,%.0f"):format(c.street.X - 60, c.street.Z + 19)) end
 				put(p, "FCHomes", #homes > 0 and table.concat(homes, ";") or nil)
 				local f = flights[p]
-				put(p, "FCCarAt", f and not f.noSit and not f.state.crashed and not getPilot(f) and f.state.pos or nil)
+				local carAt = f and not f.noSit and not f.state.crashed and not getPilot(f) and f.state.pos or nil
+				if not carAt and not (f and getPilot(f)) then carAt = CAR.parkedAt(p) end -- пешком: где оставил транспорт
+				put(p, "FCCarAt", carAt)
 			end
 		end
 	end)
