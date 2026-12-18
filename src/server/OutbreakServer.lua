@@ -399,6 +399,11 @@ spawnZombie = function(atPos, infected, rusher, guard)
 		hum.Health = hum.MaxHealth
 		hum.WalkSpeed = CFG.ZOMBIE_WALK + 2
 	end
+	if not guard and not soldier then -- подпись над головой у всех зомби, и своих моделей тоже
+		hum.DisplayName = "Zombi"
+		hum.NameDisplayDistance = 40
+		hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.Viewer
+	end
 	local pos = atPos or randIn(CFG.ZOMBIE_AREA)
 	m:PivotTo(CFrame.new(pos) * CFrame.Angles(0, math.rad(math.random(0, 359)), 0))
 	if not guard then
