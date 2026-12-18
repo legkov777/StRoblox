@@ -1838,6 +1838,110 @@ local function centralSquare(blk, bx, bz, bw, bd)
 end
 
 ---------------------------------------------------------------- ГОРОД
+---------------------------------------------------------------- ПРОДУКТОВЫЙ МАГАЗИН (квартал южнее площади)
+-- Самообслуживание: товар берёшь прямо с полки (E — съесть сразу, C/Y — в сумку). Цены и выдача — ShopService.
+local GROCERY = { 6, 4 }
+local GROCERY_GOODS = {
+	shelf = { "bread", "burek", "chocolate" },               -- у задней стены
+	fruit = { "apple", "banana" },                            -- островок в середине
+	fridge = { "milk", "juice", "water", "cheese", "sausage" }, -- холодильники у восточной стены
+}
+local function grocery(blk, bx, bz, bw, bd)
+	P(blk, "Sidewalk", Vector3.new(bw, 0.9, bd), CFrame.new(bx, 0.45, bz), C_CONC, Mat.Pavement)
+	local m = folder("Grocery", blk)
+	local G = 0.9 -- уровень пола
+	local W2, BZ, FZ, H = 30, bz - 22, bz + 18, 14 -- полуширина, задняя и передняя стены (фасад на север, к площади), высота
+	local x0, x1 = bx - W2, bx + W2
+	local WALL, TRIM, GREEN = rgb(236, 232, 222), rgb(44, 46, 54), rgb(40, 140, 80)
+	local function box(name, a0, a1, h0, h1, c0, c1, col, mat, soft)
+		return (soft and deco or P)(m, name, Vector3.new(a1 - a0, h1 - h0, c1 - c0),
+			CFrame.new((a0 + a1) / 2, G + (h0 + h1) / 2, (c0 + c1) / 2), col, mat)
+	end
+	box("Floor", x0, x1, -0.05, 0.1, BZ, FZ, rgb(226, 226, 220), Mat.Marble)
+	box("Wall", x0, x1, 0, H, BZ - 1, BZ, WALL, Mat.Concrete)
+	box("Wall", x0 - 1, x0, 0, H, BZ - 1, FZ + 1, WALL, Mat.Concrete)
+	box("Wall", x1, x1 + 1, 0, H, BZ - 1, FZ + 1, WALL, Mat.Concrete)
+	-- фасад: стеклянные витрины и широкий проём посередине
+	local D = 8 -- полуширина входа
+	for _, a in ipairs({ { x0, bx - D }, { bx + D, x1 } }) do
+		box("Base", a[1], a[2], 0, 1.4, FZ, FZ + 1, TRIM, Mat.Concrete)
+		local g = box("Window", a[1], a[2], 1.4, 9, FZ + 0.3, FZ + 0.7, rgb(170, 210, 230), Mat.Glass)
+		g.Transparency = 0.55
+	end
+	box("Lintel", x0, x1, 9, H, FZ, FZ + 1, WALL, Mat.Concrete)
+	box("Roof", x0 - 2, x1 + 2, H, H + 1, BZ - 2, FZ + 2, rgb(80, 82, 86))
+	local fascia = box("Fascia", bx - 22, bx + 22, H - 4.6, H - 0.6, FZ + 1, FZ + 1.4, GREEN)
+	sign(fascia, Enum.NormalId.Back, "ПРОДУКТЫ · PRODAVNICA", C_WHITE, GREEN)
+	local awn = box("Awning", bx - D - 1, bx + D + 1, 9.2, 9.6, FZ + 1, FZ + 6, GREEN, Mat.SmoothPlastic)
+	light(awn, 26, 1.1)
+	-- свет внутри
+	for x = bx - 18, bx + 18, 18 do
+		for z = BZ + 8, FZ - 8, 14 do
+			local l = box("CeilingLight", x - 3, x + 3, H - 0.4, H - 0.1, z - 0.6, z + 0.6, rgb(255, 252, 240), Mat.Neon, true)
+			light(l, 30, 1.2)
+		end
+	end
+	local spots = {} -- { id, cf товара }
+	-- задняя стена: стеллаж с хлебом, бурекам и шоколадом
+	box("Shelf", bx - 16, bx + 16, 0, 3.2, BZ, BZ + 3.4, rgb(150, 104, 66), Mat.Wood)
+	box("ShelfBack", bx - 16, bx + 16, 3.2, 8, BZ, BZ + 0.6, rgb(150, 104, 66), Mat.Wood)
+	box("ShelfBoard", bx - 16, bx + 16, 5.6, 5.9, BZ, BZ + 2.4, rgb(150, 104, 66), Mat.Wood)
+	local bake = box("ShelfSign", bx - 8, bx + 8, 8.4, 10.4, BZ + 0.1, BZ + 0.5, rgb(196, 140, 70))
+	sign(bake, Enum.NormalId.Back, "ХЛЕБ · HLEB", C_WHITE, rgb(196, 140, 70))
+	for k, id in ipairs(GROCERY_GOODS.shelf) do
+		spots[#spots + 1] = { id, CFrame.new(bx + (k - 2) * 8, G + 3.2, BZ + 2) }
+	end
+	-- островок с фруктами
+	box("FruitTable", bx - 6, bx + 6, 0, 3, bz - 4, bz + 2, rgb(150, 104, 66), Mat.Wood)
+	box("FruitCrate", bx - 5.5, bx - 0.5, 3, 3.4, bz - 3.5, bz + 1.5, rgb(190, 150, 90), Mat.WoodPlanks)
+	box("FruitCrate", bx + 0.5, bx + 5.5, 3, 3.4, bz - 3.5, bz + 1.5, rgb(190, 150, 90), Mat.WoodPlanks)
+	local fs = box("FruitSign", bx - 4, bx + 4, 6, 7.6, bz - 1.2, bz - 0.8, rgb(60, 130, 78))
+	sign(fs, Enum.NormalId.Back, "ФРУКТЫ · VOĆE", C_WHITE, rgb(60, 130, 78))
+	box("FruitSignPost", bx - 0.2, bx + 0.2, 3.4, 6, bz - 1.2, bz - 0.8, TRIM, Mat.Metal)
+	spots[#spots + 1] = { GROCERY_GOODS.fruit[1], CFrame.new(bx - 3, G + 3.4, bz - 1) }
+	spots[#spots + 1] = { GROCERY_GOODS.fruit[2], CFrame.new(bx + 3, G + 3.4, bz - 1) }
+	-- холодильники вдоль восточной стены, открытые спереди (смотрят на запад)
+	local FX = x1 - 3.5
+	box("Fridge", FX - 0.5, x1, 0, 9, BZ + 4, FZ - 6, rgb(210, 220, 228), Mat.Metal)
+	box("FridgeShelf", FX - 1.5, FX - 0.5, 0, 3, BZ + 4, FZ - 6, rgb(210, 220, 228), Mat.Metal)
+	local cold = box("FridgeGlow", FX - 0.6, FX - 0.4, 5, 8.6, BZ + 4.5, FZ - 6.5, rgb(140, 200, 255), Mat.Neon, true)
+	cold.Transparency = 0.5
+	light(cold, 14, 0.8, rgb(170, 215, 255))
+	local fsign = box("FridgeSign", FX - 0.7, FX - 0.5, 9.4, 11.4, BZ + 8, FZ - 10, rgb(40, 110, 200))
+	sign(fsign, Enum.NormalId.Left, "МОЛОЧКА · ХОЛОДНОЕ", C_WHITE, rgb(40, 110, 200))
+	for k, id in ipairs(GROCERY_GOODS.fridge) do
+		spots[#spots + 1] = { id, CFrame.new(FX - 1, G + 3, BZ + 2 + k * 5.6) }
+	end
+	-- касса у входа (для вида: платишь сразу у полки)
+	box("Checkout", x0 + 4, x0 + 14, 0, 3.4, FZ - 10, FZ - 7, TRIM, Mat.Metal)
+	box("CheckoutTop", x0 + 3.8, x0 + 14.2, 3.4, 3.7, FZ - 10.2, FZ - 6.8, rgb(60, 130, 78), Mat.SmoothPlastic)
+	local ks = box("CheckoutSign", x0 + 5, x0 + 13, 7, 9, FZ - 8.7, FZ - 8.3, rgb(60, 130, 78))
+	sign(ks, Enum.NormalId.Back, "БЕРИ С ПОЛКИ · ОПЛАТА СРАЗУ", C_WHITE, rgb(60, 130, 78))
+	-- товары на полках и кнопки покупки
+	local anchors = {}
+	for _, s in ipairs(spots) do
+		local ok, model = pcall(function()
+			local CatalogMod = require(game:GetService("ReplicatedStorage"):WaitForChild("ShopCatalog", 30))
+			return CatalogMod.build(s[1], s[2])
+		end)
+		if ok and model then model.Parent = m end
+		local a = deco(m, "GroceryItem_" .. s[1], Vector3.new(2, 2, 2), s[2] * CFrame.new(0, 1, 0), C_WHITE)
+		a.Transparency = 1
+		anchors[#anchors + 1] = { s[1], a }
+	end
+	task.spawn(function()
+		local ok, Shop = pcall(function()
+			return require(game:GetService("ServerScriptService"):WaitForChild("ShopService", 60))
+		end)
+		if not ok or not Shop then warn("MapFeatures: продуктовый без ShopService") return end
+		for _, a in ipairs(anchors) do
+			local okS, err = pcall(Shop.stand, { part = a[2], id = a[1], shop = "grocery", dist = 5, quiet = true })
+			if not okS then warn("MapFeatures: продуктовый, товар " .. a[1] .. ": " .. tostring(err)) end
+		end
+		print(("FlyCrash: магазины: продуктовый открыт, товаров %d"):format(#anchors))
+	end)
+end
+
 local function buildCity(root)
 	local old = workspace:FindFirstChild("City")
 	if old then old:Destroy() end
@@ -2068,6 +2172,11 @@ local function buildCity(root)
 			if i == SQUARE[1] and j == SQUARE[2] then -- центральная площадь напротив мэрии
 				blk:ClearAllChildren()
 				centralSquare(blk, bx, bz, bw, bd)
+			end
+			if i == GROCERY[1] and j == GROCERY[2] then -- продуктовый южнее площади
+				blk:ClearAllChildren()
+				local okG, errG = pcall(grocery, blk, bx, bz, bw, bd)
+				if not okG then warn("MapFeatures: продуктовый не построился: " .. tostring(errG)) end
 			end
 			if (i == HALL[1] and j == HALL[2]) or (i == BANK[1] and j == BANK[2]) then -- под мэрию и банк (MF.cottages)
 				blk:ClearAllChildren()
