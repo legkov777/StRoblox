@@ -1375,7 +1375,7 @@ local function cityHall(root)
 	spot.Transparency = 1
 	local call = B("HallBell", -0.5, 0.5, 3.8, 4.4, 33.2, 34.2, GOLD, Mat.Metal, true)
 	local pr = Instance.new("ProximityPrompt")
-	pr.ObjectText, pr.ActionText = "Мэрия", "Разрешение на ещё один дом"
+	pr.ObjectText, pr.ActionText = "Мэрия", "Участок или разрешение на дом"
 	pr.MaxActivationDistance, pr.RequiresLineOfSight = 10, false
 	pr.Parent = call
 	local bb = Instance.new("BillboardGui")

@@ -8625,7 +8625,7 @@ task.spawn(function()
 			local d, m = pdata[p], moneyValue(p)
 			if not d or not m then return end
 			if c.owner and c.owner ~= p then say(p, "Это дом игрока " .. c.owner.DisplayName) return end
-			if not c.owner and c.reserved then say(p, "Это дом игрока " .. c.reserved.name .. ". Он сейчас не в игре") return end
+			if not c.owner and c.reserved then say(p, "Это дом игрока " .. c.reserved.name .. ". Он сейчас не в игре. Нет свободных участков — спроси в мэрии") return end
 			if not c.owner and #d.homes >= math.min(FREE_HOMES + d.permits, MAX_HOMES) then
 				say(p, #d.homes >= MAX_HOMES and "Больше четырёх домов иметь нельзя" or ("Домов уже %d. На следующий нужно разрешение мэрии"):format(#d.homes))
 				return
@@ -8661,6 +8661,21 @@ task.spawn(function()
 			if not d or not m then return end
 			local n = #d.homes
 			if n >= MAX_HOMES then say(p, "Мэрия: больше четырёх домов не разрешаем") return end
+			-- свободных участков нет: мэрия забирает участок у того, кто дольше всех не в игре (дом остаётся в его сохранении)
+			do
+				local free, oldest = 0, nil
+				for _, c in ipairs(houses) do
+					if not c.owner and not c.reserved then free += 1 end
+					if not c.owner and c.reserved and (not oldest or c.reserved.t < oldest.reserved.t) then oldest = c end
+				end
+				if free == 0 and n < FREE_HOMES + d.permits then
+					if not oldest then say(p, "Мэрия: все участки заняты жителями, которые сейчас в игре. Загляни позже") return end
+					local who = oldest.reserved.name
+					vacate(oldest)
+					say(p, "Мэрия: участок выделен! Раньше там жил " .. who .. " — его дом сохранён за ним и встанет на другое место")
+					return
+				end
+			end
 			if n < FREE_HOMES then say(p, "Мэрия: два дома можно купить без разрешения") return end
 			if FREE_HOMES + d.permits > n then say(p, "Мэрия: разрешение у тебя есть, выбирай участок") return end
 			if (p:GetAttribute("FCCrime") or 0) > workspace:GetServerTimeNow() then
