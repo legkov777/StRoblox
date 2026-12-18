@@ -53,6 +53,16 @@ listGui.DisplayOrder = 26
 listGui.Parent = player:WaitForChild("PlayerGui")
 local panel = box("Frame", UDim2.fromOffset(230, 34 + ROWS * 20), UDim2.new(1, -12, 0, 96))
 panel.AnchorPoint = Vector2.new(1, 0)
+do -- на низком экране телефона список мельче, чтобы не наезжал на кнопки в центре
+	local sc = Instance.new("UIScale")
+	sc.Parent = panel
+	local function fit()
+		local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1000, 700)
+		sc.Scale = (UserInputService.TouchEnabled and vp.Y < 520) and 0.78 or 1
+	end
+	fit()
+	if workspace.CurrentCamera then workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(fit) end
+end
 panel.Visible = false
 panel.Parent = listGui
 local punchShown = false -- на телефоне список уступает место кнопке «УДАР»
@@ -133,7 +143,12 @@ local function paintZombieBtn()
 	if stroke then stroke.Color = m[2] end
 	if player:GetAttribute("FCInLobby") == true then -- в лобби крупно и с подсказкой
 		local pad = string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad"
-		zBtn.Size, zBtn.Position, zBtn.TextSize = UDim2.fromOffset(330, 40), UDim2.new(0.5, -165, 0, 96), 15
+		local vp = workspace.CurrentCamera.ViewportSize
+		if touch and vp.Y < 520 then -- телефон: левее центра, чтобы не лезть под список игроков справа
+			zBtn.Size, zBtn.Position, zBtn.TextSize = UDim2.fromOffset(300, 34), UDim2.new(0.5, -210, 0, 100), 14
+		else
+			zBtn.Size, zBtn.Position, zBtn.TextSize = UDim2.fromOffset(330, 40), UDim2.new(0.5, -165, 0, 96), 15
+		end
 		zBtn.Text = "ВРАГИ: " .. m[1] .. (pad and "  (крестовина вправо)" or (touch and "  (нажми)" or "  (клавиша K)"))
 	else
 		zBtn.Size, zBtn.Position, zBtn.TextSize = UDim2.fromOffset(132, 28), UDim2.new(0.5, 50, 0, 4), 12
@@ -502,6 +517,12 @@ local function lobbyView()
 	gui.Enabled = not inside -- табло гонки в лобби не нужно
 	if inside then
 		tip.Text = player:GetAttribute("FCLobbyText") or "Встань на площадку"
+		local vp = workspace.CurrentCamera.ViewportSize
+		if UserInputService.TouchEnabled and vp.Y < 520 then -- телефон: ниже кнопок Roblox и левее списка игроков
+			tip.Position, tip.Size, tip.TextSize = UDim2.new(0.5, -60, 0, 58), UDim2.fromOffset(300, 36), 17
+		else
+			tip.Position, tip.Size, tip.TextSize = UDim2.new(0.5, 0, 0, 44), UDim2.fromOffset(330, 44), 20
+		end
 	end
 end
 lobbyView()

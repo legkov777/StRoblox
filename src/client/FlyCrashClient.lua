@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v203"
+	vl.Text = "v204"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -428,7 +428,9 @@ task.spawn(function()
 		bb.Enabled = not hide and not ahead
 		dot.Enabled = not hide and ahead
 		dotF.BackgroundColor3 = col
-		bottomTag.Visible = not hide and ahead
+		local phoneNow = Wg.isPhoneNow and Wg.isPhoneNow()
+		bottomTag.Visible = not hide and ahead and not (phoneNow and Wg.uiMode == "foot")
+		bottomTag.Position = phoneNow and UDim2.new(0.5, 0, 1, -150) or UDim2.new(0.5, 0, 1, -18) -- на телефоне над компасом
 		t.Text = text
 		bottomTag.Text = text .. "  ·  прямо"
 		t.BackgroundColor3 = bg
@@ -1654,12 +1656,13 @@ layoutFlightPanels = function()
 	if topPanel.Visible then
 		coach.Visible = false
 	end
-	coach.Size = UDim2.new(0, phone and 300 or 480, 0, phone and 84 or 92)
+	coach.Size = UDim2.new(0, 480, 0, 92) -- на телефоне та же ширина, но мельче: текст влезает в две строки
+	coach.AnchorPoint = Vector2.new(0.5, 0)
 	-- сверху вниз: скорость, прочность корпуса, подсказка — ничего не накрывает друг друга
 	Wg.hullBox.Position = UDim2.new(0.5, 0, 0, phone and 76 or 110)
-	coach.Position = UDim2.new(0.5, phone and -150 or -240, 0, phone and 108 or 144)
+	coach.Position = UDim2.new(0.5, 0, 0, phone and 104 or 144)
 	if Wg.landPanel then Wg.landPanel.Position = UDim2.new(0.5, -210, 0, phone and 108 or 144) end
-	coachScale.Scale = phone and 0.7 or 1
+	coachScale.Scale = phone and 0.6 or 1
 	-- приборы: на телефоне в самом верху по центру (там у Roblox пусто) и только главные
 	hud.Position = UDim2.new(0.5, 0, 0, phone and 4 or 44)
 	for _, l in ipairs({ Wg.pitchL, Wg.vsL, Wg.stateL }) do l.Parent.Visible = not phone end
@@ -1716,8 +1719,8 @@ local function layoutPilotUI()
 		local k = phone and 0.66 or 1
 		Wg.stickRadius = 120 * k
 		Wg.steerStick.scale.Scale, Wg.gasStick.scale.Scale = k, k
-		Wg.steerStick.home = phone and UDim2.new(0, 112, 1, -118) or UDim2.new(0, 180, 1, -200)
-		Wg.gasStick.home = phone and UDim2.new(1, -112, 1, -118) or UDim2.new(1, -180, 1, -200)
+		Wg.steerStick.home = phone and UDim2.new(0, 106, 1, -96) or UDim2.new(0, 180, 1, -200)
+		Wg.gasStick.home = phone and UDim2.new(1, -106, 1, -96) or UDim2.new(1, -180, 1, -200)
 		Wg.steerStick.root.Position, Wg.gasStick.root.Position = Wg.steerStick.home, Wg.gasStick.home
 	end
 	Wg.armedHint = nil
@@ -1732,6 +1735,7 @@ local function layoutPilotUI()
 end
 camera:GetPropertyChangedSignal("ViewportSize"):Connect(layoutPilotUI)
 UserInputService.LastInputTypeChanged:Connect(layoutPilotUI)
+mission:GetPropertyChangedSignal("Visible"):Connect(function() layoutFlightPanels() end)
 mission:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
 	if mission.Visible then layoutFlightPanels() end
 end)
@@ -1970,7 +1974,7 @@ Wg.layoutHangar = function()
 	Wg.descL.Visible = not phone
 	for _, b in pairs(statBars) do b.t.Parent.Visible = not phone end
 	info.Position = UDim2.new(0, 24, 0, phone and 90 or 60) -- на телефоне ниже кнопок Roblox
-	liveryBox.Position = UDim2.new(0, phone and 290 or 24, 1, -236)
+	liveryBox.Position = UDim2.new(0, phone and 196 or 24, 1, -236) -- на телефоне не заезжает под «ЛЕТЕТЬ»
 	Wg.flyBtn.Size = UDim2.new(0, 200, 0, phone and 70 or 124)
 	Wg.rightBtn.Position = UDim2.new(1, phone and -300 or -80, 0.42, 0)
 	if not Wg.flyDock:GetAttribute("UserMoved") then
@@ -2213,8 +2217,13 @@ refreshHangarGate = function()
 	Wg.hangarGate.Visible = false
 	Wg.hangarGateHint.Visible = false
 	if not Wg.callCard:GetAttribute("UserMoved") then
-		Wg.callCard.AnchorPoint = Vector2.new(0, 1)
-		Wg.callCard.Position = UDim2.new(0, 20, 1, -220)
+		if Wg.isPhoneNow() then -- телефон: внизу по центру, наверху деньги, задание и кнопки такси/карта/вещи
+			Wg.callCard.AnchorPoint = Vector2.new(0.5, 1)
+			Wg.callCard.Position = UDim2.new(0.5, 0, 1, -8)
+		else
+			Wg.callCard.AnchorPoint = Vector2.new(0, 1)
+			Wg.callCard.Position = UDim2.new(0, 20, 1, -220)
+		end
 	end
 	Wg.callCard.Visible = (uiMode == "foot") and Wg.cardOn()
 	if needHangarBtn then
@@ -3913,7 +3922,8 @@ RunService.RenderStepped:Connect(function(dt)
 		local pax, cap = pl:GetAttribute("Passengers") or 0, pl:GetAttribute("Capacity") or 0
 		local wasMission = mission.Visible
 		local stolen = pl:GetAttribute("Stolen") == true
-		mission.Visible = not carNow or pax > 0 or stolen or pl:GetAttribute("TaxiChase") == true
+		mission.Visible = (not carNow or pax > 0 or stolen or pl:GetAttribute("TaxiChase") == true)
+			and not (isPhone() and uiMode ~= "foot") -- на телефоне за штурвалом место у стика; куда лететь — плашка над компасом
 		if mission.Visible ~= wasMission then task.defer(layoutFlightPanels) end
 		Wg.paxL.Text = ("%d / %d пассажиров"):format(pax, cap)
 		Wg.paxL.TextColor3 = pax >= cap and C.green or C.text
@@ -3984,7 +3994,7 @@ RunService.RenderStepped:Connect(function(dt)
 			Wg.zombL.Text = Wg.foe(("Зомби убито: %d  ·  на карте: %d%s"):format(zk and zk.Value or 0, zl and #zl:GetChildren() or 0, baseTxt))
 		end
 		local hull = pl:GetAttribute("Hull") or 100
-		Wg.hullBox.Visible = hull < 100
+		Wg.hullBox.Visible = hull < 100 and hull > 0 -- 0% — самолёт уже разбит, плашка не нужна
 		if hull < 100 then
 			local k = math.clamp(hull / 100, 0, 1)
 			Wg.hullFill.Size = UDim2.new(k, -8 * k, 1, -8)
@@ -4016,6 +4026,7 @@ RunService.RenderStepped:Connect(function(dt)
 		if Wg.navMap then
 			local carNow = pl:GetAttribute("FCCar") == true
 			Wg.navMap.Visible = not carNow and player:GetAttribute("FCChatOpen") ~= true -- открытый чат стоит на месте карты
+				and not (Wg.isPhoneNow() and uiMode == "foot") -- пешком на телефоне там карточка «В АНГАР»
 			if not carNow then Wg.updateNav(pl:GetPivot(), pax) end
 		end
 	else
