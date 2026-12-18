@@ -1381,8 +1381,9 @@ do
 	part(ap, "CityTowerRoof", Vector3.new(22, 1.4, 22), CFrame.new(CX + 200, 61.7, CZ + 140), Color3.fromRGB(80, 82, 86))
 	labelBillboard(term, "ГОРОДСКОЙ АЭРОПОРТ", Color3.fromRGB(120, 220, 255))
 
-	-- ангар с западной стороны, воротами к полосе, как на главном аэропорту
-	local hx, hz = CX - 175, CZ + 80
+	-- ангар с западной стороны, воротами к полосе, как на главном аэропорту.
+	-- Стоит севернее города: раньше (CZ + 80) его задняя стена перекрывала улицу у Бруно Бара и съезд к аэропорту
+	local hx, hz = CX - 175, 3720
 	part(ap, "CityHangarFloor", Vector3.new(150, 1.6, 200), CFrame.new(hx - 10, RY, hz), ASPH, { Material = Enum.Material.Asphalt })
 	part(ap, "CityHangarBack", Vector3.new(3, 24, 150), CFrame.new(hx - 78, 16, hz), Color3.fromRGB(210, 212, 216),
 		{ Material = Enum.Material.Concrete })

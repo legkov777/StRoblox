@@ -1728,7 +1728,7 @@ task.spawn(function()
 end)
 
 ---------------------------------------------------------------- МОИ ВЕЩИ: сумка игрока (покупки из магазинов)
--- Открыть: кнопка «ВЕЩИ», клавиша I, на геймпаде кнопка «Просмотр» (Back/Select).
+-- Открыть: кнопка «ВЕЩИ», клавиша I, на геймпаде левый курок LT (пешком он свободен; кнопку «два квадрата» занимает сам Roblox).
 -- Внутри: мышь и палец — нажать карточку и кнопку действия; геймпад — крестовина, A, LB/RB вкладки, B закрыть;
 -- клавиатура — стрелки, Enter, Q или I закрыть. Что лежит в сумке и что можно сделать — решает сервер (ShopService).
 task.spawn(function()
@@ -1899,7 +1899,7 @@ task.spawn(function()
 			if up < 0 then grid.CanvasPosition = Vector2.new(0, math.max(0, grid.CanvasPosition.Y + up))
 			elseif down > 0 then grid.CanvasPosition = Vector2.new(0, grid.CanvasPosition.Y + down) end
 		end
-		help.Text = isPad() and "Крестовина — выбрать · A — действие · LB/RB — вкладки · B или VIEW — закрыть"
+		help.Text = isPad() and "Крестовина — выбрать · A — действие · LB/RB — вкладки · B или LT — закрыть"
 			or (touch and "Нажми на вещь, потом на зелёную кнопку" or "Стрелки — выбрать · Enter или двойной клик — действие · Q или I — закрыть")
 	end
 	local function useNow()
@@ -1952,7 +1952,7 @@ task.spawn(function()
 			{ useNow, Enum.KeyCode.ButtonA, Enum.KeyCode.Return },
 			{ function() tab = (tab - 2) % #TABS + 1 pick = 1 rebuild() paint() end, Enum.KeyCode.ButtonL1 },
 			{ function() tab = tab % #TABS + 1 pick = 1 rebuild() paint() end, Enum.KeyCode.ButtonR1 },
-			{ close, Enum.KeyCode.ButtonB, Enum.KeyCode.Q, Enum.KeyCode.I, Enum.KeyCode.ButtonSelect },
+			{ close, Enum.KeyCode.ButtonB, Enum.KeyCode.Q, Enum.KeyCode.I, Enum.KeyCode.ButtonL2 },
 		})
 	end
 	shut.Activated:Connect(close)
@@ -1980,8 +1980,8 @@ task.spawn(function()
 			show()
 		end
 		return Enum.ContextActionResult.Sink
-	end, false, 5300, Enum.KeyCode.I, Enum.KeyCode.ButtonSelect)
-	padBackup(function(key) return key == Enum.KeyCode.ButtonSelect and padLists == 0 and not open and usable() end, show)
+	end, false, 5300, Enum.KeyCode.I, Enum.KeyCode.ButtonL2)
+	padBackup(function(key) return key == Enum.KeyCode.ButtonL2 and padLists == 0 and not open and usable() end, show)
 
 	while true do
 		task.wait(0.25)
@@ -1991,7 +1991,7 @@ task.spawn(function()
 		if ok then
 			local n = 0
 			for _, v in pairs(state.c) do n += v end
-			btn.Text = (isPad() and "VIEW · " or (touch and "" or "I · ")) .. "ВЕЩИ" .. (n > 0 and ("  " .. n) or "")
+			btn.Text = (isPad() and "LT · " or (touch and "" or "I · ")) .. "ВЕЩИ" .. (n > 0 and ("  " .. n) or "")
 		end
 		if open then paint() end
 	end

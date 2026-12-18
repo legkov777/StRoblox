@@ -57,6 +57,7 @@ for cls, name, svc, path in [
     ('Script', 'OutbreakServer', 'ServerScriptService', 'src/server/OutbreakServer.lua'),
     ('Script', 'BotPilots', 'ServerScriptService', 'src/server/BotPilots.lua'),
     ('ModuleScript', 'MapFeatures', 'ServerScriptService', 'src/server/MapFeatures.lua'),
+    ('Script', 'WorldBuilder', 'ServerScriptService', 'src/server/WorldBuilder.lua'),
     ('LocalScript', 'BotRace', 'StarterPlayer', 'src/client/BotRace.lua'),
     ('LocalScript', 'FlyCrashClient', 'StarterPlayer', 'src/client/FlyCrashClient.lua'),
 ]:
