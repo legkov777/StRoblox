@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v208"
+	vl.Text = "v209"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -2679,7 +2679,16 @@ local inPlaneCam = false
 local rmb = false
 
 local function nextCam()
-	camMode = camMode % #CAM_MODES + 1
+	-- в машине и танке: БЛИЗКО → СЗАДИ → ДАЛЬНИЙ ВИД (кабина и вид сбоку там не нужны)
+	local humC = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	local seatC = humC and humC.SeatPart
+	if seatC and seatVehicleFlags(seatC) then
+		local order = { 5, 1, 2 }
+		local i = table.find(order, camMode) or 0
+		camMode = order[i % #order + 1]
+	else
+		camMode = camMode % #CAM_MODES + 1
+	end
 	orbitYaw, orbitPitch, zoom = 0, 0, 0
 	camCF = nil
 	toast("Камера: " .. CAM_MODES[camMode])
@@ -2723,16 +2732,7 @@ end)
 UserInputService.InputBegan:Connect(function(io, processed)
 	if processed or hangarUI.Visible then return end
 	if (io.KeyCode == Enum.KeyCode.V or io.KeyCode == Enum.KeyCode.ButtonY) and inPlaneCam then
-		local tankCam = false
-		if io.KeyCode == Enum.KeyCode.ButtonY then
-			local humY = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-			local nodeY = humY and humY.SeatPart
-			while nodeY and nodeY ~= workspace do
-				if nodeY:GetAttribute("FCTank") == true then tankCam = true break end
-				nodeY = nodeY.Parent
-			end
-		end
-		if not tankCam then nextCam() end
+		nextCam() -- Y / V — смена вида везде: самолёт, вертолёт, машина, танк
 	elseif io.UserInputType == Enum.UserInputType.MouseButton2 and inPlaneCam then
 		rmb = true
 		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCurrentPosition
@@ -2977,7 +2977,7 @@ local function updateCoach(pl, st, spd, alt)
 		setCoach("КРУШЕНИЕ", "Бывает! Сейчас откроется ангар.", nil)
 	elseif pl:GetAttribute("FCCar") == true then
 		if spd < 3 then
-			setCoach("АВТО", padUI and (pl:GetAttribute("FCTank") == true and "Стик — езда, правый стик — башня, RT/RB — огонь, LT — назад, LB — мигалка, A — выйти." or "RT — газ, LT — тормоз и назад, стик — руль, LB — мигалка, A — выйти.") or (touch and "Слева джойстик под палец: вверх газ, вниз тормоз, в стороны руль. Справа веди палец — обзор." or "W — газ, S — тормоз и задний ход, A / D — руль, G — мигалка."), nil)
+			setCoach("АВТО", padUI and (pl:GetAttribute("FCTank") == true and "Стик — езда, правый стик — башня, RT/RB — огонь, LT — назад, Y — вид, нажать стик — фары, A — выйти." or "RT — газ, LT — тормоз и назад, стик — руль, LB — мигалка, Y — вид, нажать стик — фары, A — выйти.") or (touch and "Слева джойстик под палец: вверх газ, вниз тормоз, в стороны руль. Справа веди палец — обзор." or "W — газ, S — тормоз и задний ход, A / D — руль, G — мигалка, L — фары, V — вид."), nil)
 		else
 			coach.Visible = false
 		end

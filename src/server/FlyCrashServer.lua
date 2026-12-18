@@ -4036,6 +4036,12 @@ local function parkFlight(owner)
 	local pl = f.plane
 	if not pl or not pl.Parent or f.state.crashed or f.noSit or f.dealt or f.taxi then return false end
 	if not f.isCar and not f.state.onGround then return false end -- в воздухе бросить нельзя
+	do -- на точках появления транспорта ничего не оставляем: там встаёт следующий
+		local at = pl:GetPivot().Position
+		for _, sp in ipairs(spawns) do
+			if Vector3.new(at.X - sp.pos.X, 0, at.Z - sp.pos.Z).Magnitude < math.max(60, (f.length or 20) * 0.6 + 40) then return false end
+		end
+	end
 	f.token += 1
 	flights[owner] = nil
 	dropHazards(f)
