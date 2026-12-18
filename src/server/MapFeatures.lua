@@ -2230,32 +2230,47 @@ local function buildCity(root)
 	P(streets, "Street", Vector3.new(24, SH, 280), CFrame.new(-2300, SY, 1990), C_ASPH, Mat.Asphalt)
 	shoulderNS(-2300, 24, 280, 1990, SY)
 	Terrain:FillBlock(CFrame.new(-2055, 6, 2855), Vector3.new(240, 10, 56), Enum.Material.Air)
-	-- второй въезд с трассы: прямо на улицу с коттеджами и баром
+	-- второй въезд с трассы: прямо на улицу с коттеджами и баром.
+	-- Трасса здесь идёт по холмам, её высоту меряем лучом и ведём к улице один ровный пологий съезд
 	do
-		local x, z0, z1, top = -2150, 1911, 2130, SY + SH / 2
-		for _, pass in ipairs({ 1, 2 }) do -- сейчас и ещё раз, когда горы уже построены
-			local mid, len = (z0 + z1) / 2, z1 - z0
-			local air = { CFrame.new(x, 21, mid), Vector3.new(24 + SL * 2 + 10, 40, len + 6) }
-			if pass == 1 then
-				Terrain:FillBlock(CFrame.new(x, -5.5, mid), Vector3.new(110, 13, len), Mat.Grass) -- насыпь под дорогой
-				Terrain:FillBlock(air[1], air[2], Mat.Air)
-			else
-				table.insert(tunnelCarve, air)
+		local x, zA, zB, top = -2150, 1912, 2130, SY + SH / 2
+		local rp = RaycastParams.new()
+		rp.FilterType = Enum.RaycastFilterType.Include
+		rp.FilterDescendantsInstances = { workspace:FindFirstChild("Roads") or workspace.Terrain }
+		local hit = workspace:Raycast(Vector3.new(x, 400, 1902), Vector3.new(0, -600, 0), rp)
+		local yA = hit and hit.Position.Y or 1.2 -- верх асфальта трассы
+		local A, B = Vector3.new(x, yA, zA - 2), Vector3.new(x, top, zB)
+		local len = (B - A).Magnitude
+		local cf = CFrame.lookAt((A + B) / 2, B) * CFrame.new(0, -SH / 2, 0)
+		local N = 12 -- земля: насыпь под съездом и пусто над ним, кусками вдоль уклона
+		for pass = 1, 2 do -- сейчас и ещё раз, когда горы уже построены
+			for k = 0, N - 1 do
+				local t = (k + 0.5) / N
+				local p = A:Lerp(B, t)
+				local seg = (zB - zA + 2) / N + 2
+				local air = { CFrame.new(x, p.Y + 20, p.Z), Vector3.new(24 + SL * 2 + 10, 40, seg) }
+				if pass == 1 then
+					Terrain:FillBlock(CFrame.new(x, p.Y - 8, p.Z), Vector3.new(80, 14, seg), Mat.Grass)
+					Terrain:FillBlock(air[1], air[2], Mat.Air)
+				else
+					table.insert(tunnelCarve, air)
+				end
 			end
 		end
-		local zs0 = 1940 -- до этого места пологий подъём от трассы
-		P(streets, "EntryRoad", Vector3.new(24, SH, z1 - zs0), CFrame.new(x, SY, (zs0 + z1) / 2), C_ASPH, Mat.Asphalt)
-		shoulderNS(x, 24, z1 - zs0, (zs0 + z1) / 2, SY)
-		local a, b = Vector3.new(x, 1.2, z0 - 1), Vector3.new(x, top, zs0)
-		P(streets, "EntryRoad", Vector3.new(24, 1.2, (b - a).Magnitude), CFrame.lookAt((a + b) / 2, b) * CFrame.new(0, -0.6, 0), C_ASPH, Mat.Asphalt)
-		for _, s in ipairs({ -1, 1 }) do
-			deco(streets, "StreetEdge", Vector3.new(0.45, 0.06, z1 - zs0), CFrame.new(x + s * 10.6, top + 0.04, (zs0 + z1) / 2), C_LINE)
-			lamp(streets, Vector3.new(x + s * 17, 0.6, s > 0 and 2000 or 2070), Vector3.new(-s, 0, 0), 16)
+		P(streets, "EntryRoad", Vector3.new(24, SH, len), cf, C_ASPH, Mat.Asphalt)
+		for _, sgn in ipairs({ -1, 1 }) do
+			W(streets, "Shoulder", Vector3.new(len, SH, SL),
+				cf * CFrame.new(sgn * (12 + SL / 2), 0, 0) * CFrame.Angles(0, sgn > 0 and -math.pi / 2 or math.pi / 2, 0), C_ASPH, Mat.Asphalt)
+			deco(streets, "StreetEdge", Vector3.new(0.45, 0.06, len), cf * CFrame.new(sgn * 10.6, SH / 2 + 0.04, 0), C_LINE)
+			lamp(streets, Vector3.new(x + sgn * 17, A:Lerp(B, sgn > 0 and 0.4 or 0.7).Y - 0.6, sgn > 0 and 2000 or 2070), Vector3.new(-sgn, 0, 0), 16)
 		end
-		for z = zs0 + 10, z1 - 10, 30 do deco(streets, "StreetDash", Vector3.new(0.5, 0.06, 12), CFrame.new(x, top + 0.04, z), C_LINE) end
+		for k = 1, math.floor(len / 30) - 1 do
+			deco(streets, "StreetDash", Vector3.new(0.5, 0.06, 12), cf * CFrame.new(0, SH / 2 + 0.04, -len / 2 + k * 30), C_LINE)
+		end
 		-- невидимая ось для графа дорог (TrafficServer): от трассы до улицы
-		local axis = P(streets, "Street", Vector3.new(2, 0.2, z1 - 1900), CFrame.new(x, top, (1900 + z1) / 2), C_ASPH)
+		local axis = P(streets, "Street", Vector3.new(2, 0.2, zB - 1900), CFrame.new(x, top, (1900 + zB) / 2), C_ASPH)
 		axis.Transparency, axis.CanCollide, axis.CanQuery, axis.CanTouch = 1, false, false, false
+		print(("MapFeatures: съезд к Бруно: трасса на высоте %.1f, улица %.1f"):format(yA, top))
 	end
 	local rampA, rampB = Vector3.new(-2130, SY + SH / 2, 2855), Vector3.new(-1980, 4.0, 2855)
 	local ramp = (rampA + rampB) / 2

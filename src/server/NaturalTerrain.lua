@@ -956,7 +956,7 @@ function M.build(opts)
 	end
 	print(("NaturalTerrain: середина карты готова за %.1f с (площадок %d)"):format(os.clock() - t0, M.nPads))
 	local function finish()
-		M.done = true
+		-- M.done ставим в самом конце: тоннели и леса (MapFeatures) ждут, пока достроятся горы у серпантина
 		if opts.full then
 			run(later)
 		else
@@ -980,6 +980,14 @@ function M.build(opts)
 			tile(-3648, WX1, WZ0, -3728)
 			tile(-3648, WX1, 3728, WZ1)
 			print("NaturalTerrain: окраина плитами, без полной заливки")
+			-- горы, через которые идёт серпантин с тоннелем к северу от города: без них дорога висела в чистом поле
+			local hills = {}
+			for _, c in ipairs(later) do
+				local cx, cz = c[1] + step / 2, c[2] + step / 2
+				if cx > -3000 and cx < -1050 and cz > 3420 and cz < 4950 then table.insert(hills, c) end
+			end
+			run(hills)
+			print(("NaturalTerrain: горы у серпантина достроены: кусков %d"):format(#hills))
 		end
 		if opts.bake then Terrain:SetAttribute("NaturalTerrain", M.VERSION) end
 		M.done = true
