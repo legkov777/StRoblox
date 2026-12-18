@@ -240,7 +240,11 @@ local function buildCityTerminal(ap, TX, TZ)
 	box("Slab", X0, X1, F2 - 1.2, F2, holeZ1, Z1, FLOOR, { Material = M.Marble })
 	box("HoleRail", SX0 - 0.3, SX0, F2, F2 + 3.4, holeZ0, holeZ1, DARK, { Material = M.Metal, Transparency = 0.3 })
 	box("HoleRail", SX0, X1, F2, F2 + 3.4, holeZ1 - 0.3, holeZ1, DARK, { Material = M.Metal, Transparency = 0.3 })
-	box("Belt", X0 - 0.6, X1 + 0.6, F2 - 1.6, F2, Z0, Z1, BLUE) -- синий пояс между этажами снаружи
+	-- синий пояс между этажами: только полосы по наружным стенам (раньше был сплошной плитой и закрывал проём лестницы)
+	box("Belt", X0 - 0.6, X0 + 0.2, F2 - 1.6, F2, Z0, Z1, BLUE)
+	box("Belt", X1 - 0.2, X1 + 0.6, F2 - 1.6, F2, Z0, Z1, BLUE)
+	box("Belt", X0 - 0.6, X1 + 0.6, F2 - 1.6, F2, Z0 - 0.6, Z0 + 0.2, BLUE)
+	box("Belt", X0 - 0.6, X1 + 0.6, F2 - 1.6, F2, Z1 - 0.2, Z1 + 0.6, BLUE)
 	-- окна во всю стену на запад (полоса) и на восток (город)
 	for _, x in ipairs({ X0, X1 }) do
 		box("Wall", x - 0.4, x + 0.4, F2, F2 + 1.2, Z0, Z1, WALL, { Material = M.Concrete })
