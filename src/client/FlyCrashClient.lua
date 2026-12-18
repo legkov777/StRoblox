@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v189"
+	vl.Text = "v190"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -249,7 +249,8 @@ end
 
 ---------------------------------------------------------------- ПРИБОРЫ
 local hud = make("Frame", {
-	BackgroundTransparency = 1, Size = UDim2.new(0, 780, 0, 56), Position = UDim2.new(0.5, -390, 0, 44),
+	BackgroundTransparency = 1, Size = UDim2.new(0, 780, 0, 56), Position = UDim2.new(0.5, 0, 0, 44),
+	AnchorPoint = Vector2.new(0.5, 0),
 }, flightUI)
 make("UIListLayout", {
 	FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6),
@@ -281,6 +282,7 @@ Wg.gearL = stat("ШАССИ", 110)
 -- на узком экране приборы уменьшаются, чтобы не залезать на другие панели
 local hudScale = make("UIScale", { Scale = 1 }, hud)
 local function fitHud()
+	if UserInputService.TouchEnabled and camera.ViewportSize.Y < 520 then return end -- телефон настраивает layoutFlightPanels
 	local w = camera.ViewportSize.X
 	hudScale.Scale = math.clamp((w - 520) / 780, 0.5, 1)
 end
@@ -1134,7 +1136,7 @@ local function buildTouchSticks()
 			Size = UDim2.fromOffset(160, 18), Font = Enum.Font.GothamBold, TextSize = 13,
 			TextColor3 = C.white, TextXAlignment = Enum.TextXAlignment.Center, Text = "", ZIndex = 50,
 		})
-		return { root = root, base = base, knob = knob, cap = cap, top = top, mid = mid, bot = bot }
+		return { root = root, base = base, knob = knob, cap = cap, top = top, mid = mid, bot = bot, scale = make("UIScale", { Scale = 1 }, root) }
 	end
 	local function zone(x, w)
 		return make("TextButton", {
@@ -1153,7 +1155,7 @@ local function buildTouchSticks()
 	Wg.touchX, Wg.touchY, Wg.touchLookX, Wg.touchLookY = 0, 0, 0, 0
 	Wg.touchSteerHeld, Wg.touchLookHeld = false, false
 	Wg.lookDX, Wg.lookDY = 0, 0
-	local RADIUS = 120
+	Wg.stickRadius = 120 -- на телефоне меньше (layoutPilotUI)
 	local function jump(st, screenPos)
 		local parent = st.root.Parent
 		local x = screenPos.X - parent.AbsolutePosition.X
@@ -1164,8 +1166,8 @@ local function buildTouchSticks()
 		st.knob.Position = UDim2.fromScale(0.5, 0.5)
 	end
 	local function drive(st, io, origin, kind)
-		local dx = (io.Position.X - origin.X) / RADIUS
-		local dy = (origin.Y - io.Position.Y) / RADIUS
+		local dx = (io.Position.X - origin.X) / Wg.stickRadius
+		local dy = (origin.Y - io.Position.Y) / Wg.stickRadius
 		local mag = math.sqrt(dx * dx + dy * dy)
 		if mag > 1 then
 			dx, dy = dx / mag, dy / mag
@@ -1355,10 +1357,12 @@ local function applyControlMode(mode)
 		Wg.thrDownBtn.Visible = false
 		Wg.takeoffBtn.Visible = false
 		Wg.rightPad.Visible = true
-		if Wg.padScale then Wg.padScale.Scale = 1 end
+		-- телефон: кнопки мельче и ниже «АНГАР» / «ЕЩЁ», ряд «АВТОВЗЛЁТ…» над ними их больше не закрывает
+		local phoneNow = touch and (camera.ViewportSize.X < 700 or camera.ViewportSize.Y < 520)
+		if Wg.padScale then Wg.padScale.Scale = phoneNow and 0.78 or 1 end
 		Wg.rightPad.AnchorPoint = Vector2.new(1, 0)
 		Wg.rightPad.Size = UDim2.fromOffset(340, 48)
-		Wg.rightPad.Position = UDim2.new(1, -12, 0, 96)
+		Wg.rightPad.Position = UDim2.new(1, -12, 0, phoneNow and 132 or 96)
 		Wg.rightPad.ZIndex = 60
 		Wg.exitBtn.Size = UDim2.fromOffset(150, 44)
 		Wg.exitBtn.Position = UDim2.fromOffset(0, 0)
@@ -1574,7 +1578,8 @@ end, false, 5000, Enum.KeyCode.ButtonA)
 
 -- планшет/телефон: экранные кнопки всегда при TouchEnabled (геймпад их не прячет)
 local function isTouch() return UserInputService.TouchEnabled end
-local function isPhone() return isTouch() and camera.ViewportSize.X < 700 end
+-- телефон в горизонтальном положении бывает шире 850 точек, зато всегда низкий
+local function isPhone() return isTouch() and (camera.ViewportSize.X < 700 or camera.ViewportSize.Y < 520) end
 local function isPadUI()
 	if UserInputService.TouchEnabled then return false end
 	return string.sub(UserInputService:GetLastInputType().Name, 1, 7) == "Gamepad"
@@ -1609,7 +1614,7 @@ layoutFlightPanels = function()
 	local touch = isTouch()
 	local phone = isPhone()
 	local pad = isPadUI()
-	local leftY = phone and 50 or 56
+	local leftY = phone and 62 or 56 -- на телефоне ниже кнопок Roblox в левом углу
 	wallet.Position = UDim2.new(0, 10, 0, leftY)
 	wallet.Size = UDim2.new(0, phone and 140 or 170, 0, phone and 40 or 46)
 	leftY += (phone and 40 or 46) + 8
@@ -1618,7 +1623,7 @@ layoutFlightPanels = function()
 	if mission.Visible and missionLeft then
 		mission.Size = UDim2.new(0, phone and 220 or 280, 0, 0)
 		mission.Position = UDim2.new(0, 10, 0, leftY)
-		missionScale.Scale = phone and 0.9 or 1
+		missionScale.Scale = phone and 0.72 or 1
 		-- AbsoluteSize может быть 0 в первый кадр — запас по высоте
 		local mh = math.max(mission.AbsoluteSize.Y, 110) * missionScale.Scale
 		leftY += mh + 8
@@ -1654,7 +1659,12 @@ layoutFlightPanels = function()
 	Wg.hullBox.Position = UDim2.new(0.5, 0, 0, phone and 76 or 110)
 	coach.Position = UDim2.new(0.5, phone and -150 or -240, 0, phone and 108 or 144)
 	if Wg.landPanel then Wg.landPanel.Position = UDim2.new(0.5, -210, 0, phone and 108 or 144) end
-	coachScale.Scale = phone and 0.88 or 1
+	coachScale.Scale = phone and 0.7 or 1
+	-- приборы: на телефоне в самом верху по центру (там у Roblox пусто) и только главные
+	hud.Position = UDim2.new(0.5, 0, 0, phone and 4 or 44)
+	for _, l in ipairs({ Wg.pitchL, Wg.vsL, Wg.stateL }) do l.Parent.Visible = not phone end
+	hudScale.Scale = phone and 0.62 or math.clamp((camera.ViewportSize.X - 520) / 780, 0.5, 1)
+	walletScale.Scale = phone and 0.85 or 1
 end
 local function layoutPilotUI()
 	local touch = isTouch()
@@ -1701,6 +1711,15 @@ local function layoutPilotUI()
 	Wg.padScale.Scale = s
 	controls.AnchorPoint = Vector2.new(0, 1)
 	controls.Position = UDim2.new(0, 10, 1, -math.floor(250 * s * 0.7 + 70))
+	-- экранные стики: на телефоне на треть меньше и ближе к углам
+	if Wg.steerStick then
+		local k = phone and 0.66 or 1
+		Wg.stickRadius = 120 * k
+		Wg.steerStick.scale.Scale, Wg.gasStick.scale.Scale = k, k
+		Wg.steerStick.home = phone and UDim2.new(0, 112, 1, -118) or UDim2.new(0, 180, 1, -200)
+		Wg.gasStick.home = phone and UDim2.new(1, -112, 1, -118) or UDim2.new(1, -180, 1, -200)
+		Wg.steerStick.root.Position, Wg.gasStick.root.Position = Wg.steerStick.home, Wg.gasStick.home
+	end
 	Wg.armedHint = nil
 	if isPadUI() then
 		setControlRows(PAD_ROWS)
@@ -3578,6 +3597,19 @@ do
 		Visible = false, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -18, 0.55, 0),
 		Size = UDim2.fromOffset(240, 270), BackgroundTransparency = 1, ZIndex = 24,
 	}, gui)
+	-- на телефоне компас мельче и внизу по центру, между стиками: справа его закрывали кнопки
+	do -- отдельный блок: в этой части файла локальных переменных почти предел (200)
+		local mapScale = make("UIScale", { Scale = 1 }, map)
+		local function placeMap()
+			local vp = camera.ViewportSize
+			local phone = UserInputService.TouchEnabled and (vp.X < 700 or vp.Y < 520)
+			mapScale.Scale = phone and 0.52 or 1
+			map.AnchorPoint = phone and Vector2.new(0.5, 1) or Vector2.new(1, 0.5)
+			map.Position = phone and UDim2.new(0.5, 0, 1, -4) or UDim2.new(1, -18, 0.55, 0)
+		end
+		placeMap()
+		camera:GetPropertyChangedSignal("ViewportSize"):Connect(placeMap)
+	end
 	local head = label(map, {
 		AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 0), Size = UDim2.fromOffset(80, 18),
 		Font = Enum.Font.GothamBlack, TextSize = 14, TextColor3 = C.white, TextXAlignment = Enum.TextXAlignment.Center,
@@ -4499,7 +4531,7 @@ RunService.RenderStepped:Connect(function(dt)
 	end
 end)
 
----------------------------------------------------------------- ЗАСТАВКА «ПОСЛЕДНИЙ РЕЙС»
+---------------------------------------------------------------- ЗАСТАВКА «WELCOME TO SERBIA»
 -- TitleImage в ReplicatedStorage, если задан, перекрывает вшитую обложку.
 local TITLE_ART = "rbxassetid://99955682198370"
 local function showSplash()
@@ -4536,18 +4568,18 @@ local function showSplash()
 	}, splash)
 	local t1 = label(block, {
 		Size = UDim2.new(1, 0, 0, 92), Position = UDim2.fromOffset(0, 0), Font = Enum.Font.GothamBlack,
-		TextSize = 72, TextScaled = true, TextColor3 = C.white, Text = "ПОСЛЕДНИЙ РЕЙС", ZIndex = 5,
+		TextSize = 72, TextScaled = true, TextColor3 = C.white, Text = "WELCOME TO SERBIA", ZIndex = 5,
 	})
 	make("UIStroke", { Color = Color3.new(0, 0, 0), Thickness = 4 }, t1)
 	local t2 = label(block, {
 		Size = UDim2.new(0.92, 0, 0, 58), Position = UDim2.fromOffset(4, 96), Font = Enum.Font.GothamBlack,
-		TextSize = 46, TextScaled = true, TextColor3 = Color3.fromRGB(255, 128, 36), Text = "ЭВАКУАЦИЯ", ZIndex = 5,
+		TextSize = 46, TextScaled = true, TextColor3 = Color3.fromRGB(255, 128, 36), Text = "УЛЕТАЕМ В СЕРБИЮ", ZIndex = 5,
 	})
 	make("UIStroke", { Color = Color3.new(0, 0, 0), Thickness = 3 }, t2)
 	label(block, {
-		Size = UDim2.new(0.92, 0, 0, 56), Position = UDim2.fromOffset(4, 168), Font = Enum.Font.GothamBold,
-		TextSize = 22, TextWrapped = true, TextColor3 = Color3.fromRGB(214, 220, 228), ZIndex = 5,
-		Text = "Забери выживших и увези их на остров.",
+		Size = UDim2.new(0.92, 0, 0, 72), Position = UDim2.fromOffset(4, 166), Font = Enum.Font.GothamBold,
+		TextSize = 20, TextWrapped = true, TextScaled = true, TextColor3 = Color3.fromRGB(214, 220, 228), ZIndex = 5,
+		Text = "Пришли тёмные времена. Забери выживших и улетай в прекрасную Сербию.",
 	})
 	local status = label(block, {
 		Size = UDim2.new(0.7, 0, 0, 26), Position = UDim2.fromOffset(4, 246), Font = Enum.Font.GothamBold,

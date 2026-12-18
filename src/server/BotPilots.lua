@@ -671,7 +671,7 @@ local function buildHall()
 	end
 	local logo = box(v(19, 4, 0.3), v(-20, 8, -43.8), WALL, M.Metal)
 	logo.Transparency = 1
-	sign(logo, "Last Flight", rgb(38, 56, 92), Enum.Font.GothamBlack)
+	sign(logo, "Welcome to Serbia", rgb(38, 56, 92), Enum.Font.GothamBlack)
 	for k = 0, 6 do -- оранжевый росчерк под названием
 		box(v(2.8, 0.45, 0.2), v(-28 + k * 2.5, 5.2 + k * k * 0.05, -43.75), ORANGE, nil, rad(0, 0, 1 + k * 3))
 	end

@@ -906,7 +906,11 @@ local function cottage(index, root)
 				local to = n + (up and 1 or -1)
 				local ch = p.Character
 				local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-				if to < 1 or to > C.level or not hum or hum.SeatPart then return end
+				if to < 1 or not hum or hum.SeatPart then return end
+				if to > C.level then -- с последнего этажа — на крышу, к вертолётной площадке
+					if n == C.level and C.roofSpot then ch:PivotTo(C.roofSpot) end
+					return
+				end
 				ch:PivotTo(ch:GetPivot() + Vector3.new(0, (to - n) * HF + 0.3, 0))
 			end)
 			return pr
@@ -1041,7 +1045,7 @@ local function cottage(index, root)
 	ROOMS[5] = function(h) -- кинотеатр
 		B("Carpet", -37, 29, h, h + 0.06, 1, 63, rgb(90, 24, 34), Mat.Fabric, true)
 		local s = B("Screen", -32, 22, h + 1.5, h + 13, 62.6, 63.1, C_WHITE)
-		sign(s, Enum.NormalId.Right, "ПОСЛЕДНИЙ РЕЙС", C_YEL, rgb(16, 26, 52))
+		sign(s, Enum.NormalId.Right, "WELCOME TO SERBIA", C_YEL, rgb(16, 26, 52))
 		light(s, 40, 0.7, rgb(150, 190, 255))
 		for r = 0, 3 do
 			local b, up = 42 - r * 9, r * 1.2
@@ -1152,6 +1156,46 @@ local function cottage(index, root)
 		for _, r in ipairs({ { -39, 39, -1, -0.2 }, { -39, 39, 64.2, 65 }, { -39, -38.2, -0.2, 64.2 }, { 38.2, 39, -0.2, 64.2 } }) do
 			B("Parapet", r[1], r[2], h, h + 2, r[3], r[4], accent, Mat.SmoothPlastic)
 		end
+		-- будка выхода над лифтом: дверь смотрит на площадку, внутри кнопка «Спуститься»
+		local EX = { a0 = 29.6, a1 = 38.2, b0 = 49.4, b1 = 64.2, top = h + 10 }
+		B("ExitWall", EX.a1 - 0.6, EX.a1, h, EX.top, EX.b0, EX.b1, PLASTER, Mat.Concrete)
+		B("ExitWall", EX.a0, EX.a1, h, EX.top, EX.b0, EX.b0 + 0.6, PLASTER, Mat.Concrete)
+		B("ExitWall", EX.a0, EX.a1, h, EX.top, EX.b1 - 0.6, EX.b1, PLASTER, Mat.Concrete)
+		B("ExitWall", EX.a0, EX.a0 + 0.6, h, EX.top, EX.b0, 53, PLASTER, Mat.Concrete)
+		B("ExitWall", EX.a0, EX.a0 + 0.6, h, EX.top, 60, EX.b1, PLASTER, Mat.Concrete)
+		local lintel = B("ExitWall", EX.a0, EX.a0 + 0.6, h + 8, EX.top, 53, 60, accent, Mat.SmoothPlastic)
+		sign(lintel, Enum.NormalId.Front, "ВЫХОД", C_WHITE, accent) -- дверь смотрит в сторону −a, это −Z
+		B("ExitRoof", EX.a0 - 0.4, EX.a1 + 0.4, EX.top, EX.top + 0.8, EX.b0 - 0.4, EX.b1 + 0.4, DARK, Mat.Concrete)
+		lampAt(34, h - HF + 9, 57, 24)
+		local down = B("ExitButton", 37, 37.6, h + 3.4, h + 4.6, 56, 58, accent, Mat.Neon, true)
+		local pr = prompt(down, "Лифт", "Спуститься", 10)
+		pr.Exclusivity = Enum.ProximityPromptExclusivity.AlwaysShow
+		pr.Triggered:Connect(function(p)
+			local ch = p.Character
+			local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+			if not hum or hum.SeatPart or C.level < 1 then return end
+			ch:PivotTo(CFrame.lookAt(at(33, (C.level - 1) * HF + 3.5, 55), at(20, (C.level - 1) * HF + 3.5, 55)))
+		end)
+		C.roofSpot = CFrame.lookAt(at(25, h + 3.5, 56.5), at(0, h + 3.5, 40)) -- вышел из будки, смотрит на площадку
+
+		-- вертолётная площадка: круг, буква H и огни по кругу. Садиться можно на всю крышу — это обычная плита
+		local PA, PB, R = -9, 31, 22
+		local function disc(name, r, y, col, mat)
+			local q = deco(into, name, Vector3.new(0.1, r * 2, r * 2), CFrame.new(at(PA, y, PB)) * CFrame.Angles(0, 0, math.pi / 2), col, mat or Mat.SmoothPlastic)
+			q.Shape = Enum.PartType.Cylinder
+			return q
+		end
+		disc("PadRing", R, h + 0.03, C_YEL)
+		disc("Helipad", R - 1.6, h + 0.06, rgb(46, 48, 56), Mat.Concrete)
+		for _, r in ipairs({ { PA - 7, PA - 4, PB - 9, PB + 9 }, { PA + 4, PA + 7, PB - 9, PB + 9 }, { PA - 4, PA + 4, PB - 1.5, PB + 1.5 } }) do
+			B("PadH", r[1], r[2], h + 0.08, h + 0.12, r[3], r[4], C_WHITE, Mat.SmoothPlastic, true)
+		end
+		for i = 0, 7 do
+			local t = i / 8 * math.pi * 2
+			local a, b = PA + math.cos(t) * (R + 1.2), PB + math.sin(t) * (R + 1.2)
+			local q = B("PadLight", a - 0.5, a + 0.5, h, h + 0.6, b - 0.5, b + 0.5, rgb(90, 255, 140), Mat.Neon, true)
+			if i % 2 == 0 then light(q, 14, 0.8, rgb(90, 255, 140)) end
+		end
 		into = model
 	end
 
@@ -1171,7 +1215,8 @@ local function cottage(index, root)
 		end
 		C.level = n
 		for i = 1, n do
-			C.floors[i].up.Enabled = i < n
+			C.floors[i].up.Enabled = true
+			C.floors[i].up.ActionText = i < n and "Вверх" or "На крышу"
 			for k, q in ipairs(C.floors[i].front or {}) do
 				q.Transparency = i < n and 1 or (k == 1 and 0.35 or 0)
 				q.CanCollide, q.CanQuery = i == n, i == n
