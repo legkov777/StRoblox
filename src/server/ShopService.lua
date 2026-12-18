@@ -38,6 +38,7 @@ local eating = {}             -- [player] = true, пока ест
 local holding = {}            -- [player] = { id, model } — вещь в руке
 local worn = {}               -- [player] = { [слот] = model }
 local charCon = {}            -- [player] = подписка на CharacterAdded
+local training, lastTrain = {}, {} -- тренировки в спортзале: идёт сейчас / когда закончил
 
 local event = Net:FindFirstChild("Inventory") or Instance.new("RemoteEvent")
 event.Name = "Inventory"
@@ -156,6 +157,15 @@ function Shop.load(p, saved)
 			end
 		end
 	end
+	-- сила, выносливость, сытость (0..100) и холодильник дома
+	local fit = type(saved) == "table" and type(saved.fit) == "table" and saved.fit or {}
+	local function num(v, d) v = tonumber(v) return v and math.clamp(v, 0, 100) or d end
+	b.fit = { s = num(fit.s, 0), e = num(fit.e, 0), f = num(fit.f, 80) }
+	b.fr = {}
+	for id, n in pairs(type(saved) == "table" and type(saved.fr) == "table" and saved.fr or {}) do
+		n = math.floor(tonumber(n) or 0)
+		if type(id) == "string" and n > 0 and Catalog.get(id) then b.fr[id] = math.min(n, 200) end
+	end
 	b.ready = true
 	bags[p] = b
 	local cnt = 0
@@ -167,7 +177,9 @@ function Shop.load(p, saved)
 		task.wait(0.3)
 		if bags[p] then applyLooks(p) end
 		setHolding(p, nil)
+		if Shop.showLife then Shop.showLife(p) end
 	end)
+	task.defer(function() if Shop.showLife then Shop.showLife(p) end end)
 	if p.Character then task.spawn(applyLooks, p) end
 	push(p)
 end
@@ -182,7 +194,12 @@ function Shop.dump(p)
 	end
 	for slot, id in pairs(b.w) do w[slot] = id end
 	dirty[p] = nil
-	return { v = 1, c = c, w = w }
+	local f, fr = b.fit, {}
+	for id, n in pairs(b.fr or {}) do
+		if n > 0 then fr[id] = n end
+	end
+	local function r1(v) return math.floor(v * 10 + 0.5) / 10 end
+	return { v = 1, c = c, w = w, fit = f and { s = r1(f.s), e = r1(f.e), f = r1(f.f) } or nil, fr = fr }
 end
 
 function Shop.drop(p)
@@ -190,6 +207,7 @@ function Shop.drop(p)
 	clearWorn(p)
 	if charCon[p] then charCon[p]:Disconnect() end
 	bags[p], dirty[p], lastBuy[p], lastCall[p], eating[p], holding[p], worn[p], charCon[p] = nil, nil, nil, nil, nil, nil, nil, nil
+	training[p], lastTrain[p] = nil, nil
 end
 
 -- hooks: { money = function(p) -> IntValue, save = function(p), toast = function(p, text) }
@@ -273,6 +291,12 @@ function Shop.eat(p, id)
 	if f then f:Destroy() end
 	if track then pcall(function() track:Stop(0.2) end) end
 	eating[p] = nil
+	local b = bags[p]
+	if b and b.fit then -- поел — сытость растёт
+		b.fit.f = math.min(100, b.fit.f + heal * 0.5)
+		markDirty(p)
+		Shop.showLife(p)
+	end
 	push(p)
 	return true
 end
@@ -354,6 +378,139 @@ function Shop.buy(p, id, shop, how)
 		push(p)
 	end
 	return true
+end
+
+---------------------------------------------------------------- сила, выносливость, сытость
+-- Атрибуты игрока: FCStr, FCSta, FCFood (0..100), FCWalk — скорость шага. Сила 60+ валит зомби с одного удара (OutbreakServer).
+-- Выносливость прибавляет скорость шага (до +8). Сытость тает со временем и на тренировках; на нуле здоровье понемногу уходит.
+local LIFE = { TICK = 30, HUNGRY = 20, STARVE_HP = 5, TRAIN_CD = 6, TRAIN_SEC = 5, TRAIN_FOOD = 3, WALK = 16, FRIDGE_MAX = 80 }
+function Shop.showLife(p)
+	local b = bags[p]
+	local f = b and b.fit
+	if not f or not p.Parent then return end
+	p:SetAttribute("FCStr", math.floor(f.s))
+	p:SetAttribute("FCSta", math.floor(f.e))
+	p:SetAttribute("FCFood", math.floor(f.f))
+	local speed = LIFE.WALK + math.floor(f.e * 0.08) - (f.f <= 0 and 4 or 0)
+	local was = p:GetAttribute("FCWalk")
+	p:SetAttribute("FCWalk", speed)
+	local _, h = alive(p)
+	if h and not h.SeatPart and not training[p] and (h.WalkSpeed == LIFE.WALK or h.WalkSpeed == was) then h.WalkSpeed = speed end
+end
+local ANIM = { run = "rbxassetid://913376220", bag = "rbxassetid://522635514" }
+-- тренировка: kind = "run" (выносливость) или "lift" / "bag" (сила); cf — куда поставить игрока
+function Shop.train(p, kind, cf)
+	local b = bags[p]
+	local f = b and b.fit
+	local ch, h = alive(p)
+	if not f or not ch or h.SeatPart or training[p] or eating[p] then return end
+	if os.clock() - (lastTrain[p] or -99) < LIFE.TRAIN_CD then toast(p, "Отдышись пару секунд") return end
+	if f.f < 10 then toast(p, "Слишком голодный для тренировки. Поешь") return end
+	training[p] = true
+	setHolding(p, nil)
+	local root = ch:FindFirstChild("HumanoidRootPart")
+	if cf and root then ch:PivotTo(cf) end
+	if root then root.Anchored = true end
+	local track
+	if ANIM[kind] then
+		pcall(function()
+			local a = Instance.new("Animation")
+			a.AnimationId = ANIM[kind]
+			track = (h:FindFirstChildOfClass("Animator") or h):LoadAnimation(a)
+			track.Looped = true
+			track:Play(0.2)
+		end)
+	end
+	toast(p, kind == "run" and "Бежим…" or kind == "bag" and "Бьём грушу…" or "Жмём штангу…")
+	task.wait(LIFE.TRAIN_SEC)
+	if track then pcall(function() track:Stop(0.2) end) end
+	if root and root.Parent then root.Anchored = false end
+	training[p], lastTrain[p] = nil, os.clock()
+	if not alive(p) or not bags[p] then return end
+	local key = kind == "run" and "e" or "s"
+	local gain = math.max(0.5, 3 * (1 - f[key] / 110))
+	f[key] = math.min(100, f[key] + gain)
+	f.f = math.max(0, f.f - LIFE.TRAIN_FOOD)
+	markDirty(p)
+	Shop.showLife(p)
+	toast(p, ("%s: %d/100 (+%.1f) · сытость %d%%"):format(key == "e" and "Выносливость" or "Сила", math.floor(f[key]), gain, math.floor(f.f)))
+	if key == "s" and f.s >= 60 and f.s - gain < 60 then toast(p, "Сила 60! Теперь зомби падает с одного удара") end
+end
+-- голод: раз в 30 секунд сытость −1 (от 100 до 0 — 50 минут)
+task.spawn(function()
+	while true do
+		task.wait(LIFE.TICK)
+		for p, b in pairs(bags) do
+			local f = b.fit
+			local _, h = alive(p)
+			if f and b.ready and h and p:GetAttribute("FCInLobby") ~= true then
+				local was = f.f
+				f.f = math.max(0, f.f - 1)
+				if f.f <= 0 then
+					if h.Health > 25 then h:TakeDamage(LIFE.STARVE_HP) end
+					if was > 0 then toast(p, "Ты очень голоден: здоровье уходит. Поешь!") end
+				elseif was > LIFE.HUNGRY and f.f <= LIFE.HUNGRY then
+					toast(p, "Проголодался. Купи еды в продуктовом или возьми из холодильника")
+				end
+				if math.floor(was / 5) ~= math.floor(f.f / 5) then markDirty(p) end
+				Shop.showLife(p)
+			end
+		end
+	end
+end)
+
+---------------------------------------------------------------- холодильник: еда из сумки хранится дома (общий на все твои дома)
+function Shop.fridgePut(p)
+	local b = bags[p]
+	if not b or not b.ready then return end
+	local total, moved = 0, 0
+	for _, n in pairs(b.fr) do total += n end
+	for id, n in pairs(b.c) do
+		local it = Catalog.get(id)
+		if it and it.kind == "consumable" and n > 0 then
+			local k = math.min(n, LIFE.FRIDGE_MAX - total)
+			if k > 0 then
+				b.c[id] = n - k > 0 and n - k or nil
+				b.fr[id] = (b.fr[id] or 0) + k
+				total += k
+				moved += k
+			end
+		end
+	end
+	if moved == 0 then
+		toast(p, total >= LIFE.FRIDGE_MAX and "Холодильник полон" or "В сумке нет еды. Купи в продуктовом")
+		return
+	end
+	markDirty(p)
+	push(p)
+	toast(p, ("Положил в холодильник %d шт. Всего там %d"):format(moved, total))
+end
+function Shop.fridgeTake(p)
+	local b = bags[p]
+	if not b or not b.ready then return end
+	local moved, left = 0, 0
+	for id, n in pairs(b.fr) do
+		local room = Catalog.maxOf(id) - (b.c[id] or 0)
+		local k = math.clamp(n, 0, room)
+		if k > 0 then
+			b.c[id] = (b.c[id] or 0) + k
+			b.fr[id] = n - k > 0 and n - k or nil
+			moved += k
+		end
+		left += n - k
+	end
+	if moved == 0 then
+		toast(p, left > 0 and "Сумка полна — сначала съешь что-нибудь" or "Холодильник пуст. Купи еду в продуктовом и положи сюда")
+		return
+	end
+	markDirty(p)
+	push(p)
+	toast(p, ("Взял из холодильника %d шт.%s Еда — в «Моих вещах»"):format(moved, left > 0 and (" Осталось " .. left .. ".") or ""))
+end
+function Shop.fridgeCount(p)
+	local b, n = bags[p], 0
+	for _, k in pairs(b and b.fr or {}) do n += k end
+	return n
 end
 
 ---------------------------------------------------------------- касса: оплатить корзину целиком (продуктовый)

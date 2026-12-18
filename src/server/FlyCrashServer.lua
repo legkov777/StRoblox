@@ -4340,7 +4340,7 @@ spawnFlight = function(owner, planeName, livery, at)
 			table.insert(f.seats, d)
 		end
 	end
-	if f.isCar and #f.seats < 2 then -- у танков своих кресел нет: второе место ставим рядом с водителем
+	if (f.isCar or f.isHeli) and #f.seats < 2 then -- у танков и вертолёта своих кресел нет: второе место рядом с пилотом
 		local s = Instance.new("Seat")
 		s.Name = "PassengerSeat"
 		s.Size = Vector3.new(1.6, 0.4, 1.6)
@@ -8576,6 +8576,7 @@ task.spawn(function()
 		c.reserved = nil
 		c.owner, c.rec = p, rec
 		rec.lot = c.index
+		c.model:SetAttribute("FCOwner", p.UserId) -- холодильник и спортзал знают хозяина
 		lockReset(c)
 		c.setLevel(math.clamp(rec.l, 2, MF.HOUSE_MAX))
 		paint(c)
@@ -8601,6 +8602,7 @@ task.spawn(function()
 	local function vacate(c)
 		c.reserved = nil
 		c.owner, c.rec = nil, nil
+		c.model:SetAttribute("FCOwner", nil)
 		lockReset(c)
 		c.doorOpen, c.gateOpen = true, true -- непроданный дом можно посмотреть
 		c.setOpen(true, true)

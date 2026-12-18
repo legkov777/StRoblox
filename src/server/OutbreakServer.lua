@@ -718,7 +718,8 @@ punchEvent.OnServerEvent:Connect(function(player)
 	end
 
 	local hits = (z.m:GetAttribute("PunchHits") or 0) + 1
-	local dead = hits >= CFG.PUNCH_HITS
+	local strong = (player:GetAttribute("FCStr") or 0) >= 60 -- накачался в спортзале: валит с одного удара
+	local dead = hits >= CFG.PUNCH_HITS or (strong and z.m:GetAttribute("FCGuard") ~= true)
 	z.m:SetAttribute("PunchHits", hits)
 	z.m:SetAttribute("StunUntil", now + CFG.PUNCH_STUN)
 	-- отлетает от игрока

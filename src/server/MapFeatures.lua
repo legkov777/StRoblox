@@ -752,6 +752,19 @@ local function cottage(index, root)
 		pr.Parent = part
 		return pr
 	end
+	-- сумка, сытость и тренировки — в ShopService; владельца дома пишет FlyCrashServer в атрибут FCOwner модели
+	local function shopSvc()
+		local ok, svc = pcall(function() return require(game:GetService("ServerScriptService"):WaitForChild("ShopService", 10)) end)
+		return ok and svc or nil
+	end
+	local function train(part, obj, kind, cf)
+		local pr = prompt(part, obj, kind == "run" and "Бег · выносливость" or "Тренировка · сила", 7)
+		pr.HoldDuration = 0.3
+		pr.Triggered:Connect(function(p)
+			local svc = shopSvc()
+			if svc then svc.train(p, kind, cf) end
+		end)
+	end
 	local function tag(part, text, col, up)
 		local bb = Instance.new("BillboardGui")
 		bb.Size, bb.StudsOffset, bb.MaxDistance = UDim2.fromOffset(170, 30), Vector3.new(0, up or 2.5, 0), 40
@@ -850,8 +863,30 @@ local function cottage(index, root)
 		end
 		cooker(a0 + 8.5, "Плита", "Приготовить бургер", "burger", rgb(225, 120, 120), rgb(95, 55, 35))
 		cooker(a0 + 14.5, "Фритюр", "Пожарить картошку", "fries", rgb(250, 240, 195), rgb(255, 200, 60))
-		prompt(fridge, "Холодильник", "Взять колу", 7).Triggered:Connect(function(p)
-			if food and p:GetAttribute("FCHold") == nil then food:Fire(p, "cola") end
+		-- холодильник: E — положить еду из сумки, F / Y — забрать в сумку. Только хозяин дома
+		local function mine(p)
+			if model:GetAttribute("FCOwner") == p.UserId then return true end
+			local svc = shopSvc()
+			if svc then svc.say(p, "Это чужой холодильник") end
+			return false
+		end
+		local put = prompt(fridge, "Холодильник", "Положить еду из сумки", 7)
+		put.KeyboardKeyCode, put.GamepadKeyCode = Enum.KeyCode.E, Enum.KeyCode.ButtonX
+		put.Triggered:Connect(function(p)
+			local svc = mine(p) and shopSvc()
+			if svc then svc.fridgePut(p) end
+		end)
+		local take = prompt(fridge, "Холодильник", "Взять еду в сумку", 7)
+		take.KeyboardKeyCode, take.GamepadKeyCode = Enum.KeyCode.F, Enum.KeyCode.ButtonY
+		take.Triggered:Connect(function(p)
+			local svc = mine(p) and shopSvc()
+			if not svc then return end
+			if svc.fridgeCount(p) == 0 and food and p:GetAttribute("FCHold") == nil then -- пусто: хотя бы кола
+				food:Fire(p, "cola")
+				svc.say(p, "В холодильнике только кола. Купи еду в продуктовом и положи сюда — E")
+				return
+			end
+			svc.fridgeTake(p)
 		end)
 	end
 
@@ -1018,14 +1053,16 @@ local function cottage(index, root)
 		B("GymFloor", -37, 29, h, h + 0.06, 1, 63, rgb(60, 64, 74), Mat.Rubber, true)
 		for i = 0, 2 do
 			local a = -32 + i * 8
-			B("Treadmill", a - 2, a + 2, h, h + 0.8, 5, 14, DARK, Mat.Metal)
+			local belt = B("Treadmill", a - 2, a + 2, h, h + 0.8, 5, 14, DARK, Mat.Metal)
+			train(belt, "Беговая дорожка", "run", CFrame.lookAt(at(a, h + 3.8, 10), at(a, h + 3.8, 4)))
 			B("Treadmill", a - 2, a + 2, h + 4.2, h + 5.2, 4.4, 5, accent, Mat.Metal)
 			B("Treadmill", a - 1.8, a - 1.5, h, h + 4.4, 4.6, 5, METAL, Mat.Metal)
 			B("Treadmill", a + 1.5, a + 1.8, h, h + 4.4, 4.6, 5, METAL, Mat.Metal)
 		end
 		for i = 0, 1 do
 			local b = 36 + i * 14
-			B("Bench", -30, -22, h + 1.4, h + 2, b, b + 3, accent, Mat.Fabric)
+			local bench = B("Bench", -30, -22, h + 1.4, h + 2, b, b + 3, accent, Mat.Fabric)
+			train(bench, "Штанга", "lift", CFrame.lookAt(at(-26, h + 3, b - 2), at(-26, h + 3, b + 6)))
 			B("Bench", -27, -25, h, h + 1.4, b + 1, b + 2, DARK, Mat.Metal)
 			B("Barbell", -30, -29.7, h + 4, h + 4.3, b - 4, b + 7, METAL, Mat.Metal, true)
 			for _, e in ipairs({ -4, 6.4 }) do
@@ -1034,7 +1071,8 @@ local function cottage(index, root)
 		end
 		for _, b in ipairs({ 24, 34 }) do -- груши
 			B("BagRope", -2.1, -1.9, h + 9, h + 14, b - 0.1, b + 0.1, DARK, nil, true)
-			B("Bag", -3.4, -0.6, h + 3, h + 9, b - 1.4, b + 1.4, rgb(170, 40, 40), Mat.Fabric)
+			local bag = B("Bag", -3.4, -0.6, h + 3, h + 9, b - 1.4, b + 1.4, rgb(170, 40, 40), Mat.Fabric)
+			train(bag, "Боксёрская груша", "bag", CFrame.lookAt(at(1.6, h + 3, b), at(-2, h + 3, b)))
 		end
 		B("Ring", 4, 22, h, h + 0.5, 22, 38, rgb(40, 90, 170), Mat.Fabric)
 		bathroom(h, -4, 14, 47, 63.2)
@@ -1079,7 +1117,11 @@ local function cottage(index, root)
 	ROOMS[7] = function(h) -- музыка и танцы
 		for i = 0, 5 do
 			for j = 0, 4 do
-				B("Dance", -26 + i * 6, -20 + i * 6, h, h + 0.12, 20 + j * 6, 26 + j * 6, Color3.fromHSV(((i * 2 + j * 3) % 10) / 10, 0.75, 0.95), Mat.Neon, true).Transparency = 0.25
+				local tile = B("Dance", -26 + i * 6, -20 + i * 6, h, h + 0.12, 20 + j * 6, 26 + j * 6, Color3.fromHSV(((i * 2 + j * 3) % 10) / 10, 0.75, 0.95), Mat.Neon, true)
+				tile.Transparency = 0.25
+				tile:SetAttribute("I", i)
+				tile:SetAttribute("J", j)
+				game:GetService("CollectionService"):AddTag(tile, "FCDance") -- цвета и музыку крутит клиент (BotRace)
 			end
 		end
 		B("Stage", -24, 14, h, h + 1.5, 53, 63, DARK, Mat.Wood)
@@ -1093,6 +1135,7 @@ local function cottage(index, root)
 		local ball = deco(into, "DiscoBall", Vector3.new(4, 4, 4), CFrame.new(at(-8, h + 11, 34)), rgb(220, 225, 235), Mat.Glass)
 		ball.Shape, ball.Reflectance = Enum.PartType.Ball, 0.5
 		light(ball, 46, 1, rgb(220, 150, 255))
+		game:GetService("CollectionService"):AddTag(ball, "FCDiscoBall")
 		sofa(-14, h, 8, "back", 4)
 		sofa(12, h, 8, "back", 4)
 		lampAt(-6, h, 10, 36)

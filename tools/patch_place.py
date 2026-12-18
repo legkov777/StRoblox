@@ -1,5 +1,3 @@
-# Использование: python3 tools/patch_place.py ПоследнийРейс_v188.rbxlx ПоследнийРейс_v190.rbxlx .
-# Работает с .rbxlx (Studio: File → Save to File As → .rbxlx).
 # Текстовая правка .rbxlx: заменить Source у скриптов и добавить новые модули. Остальной файл не трогается.
 import re, sys, uuid
 src_path, dst_path, repo = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -59,6 +57,7 @@ for cls, name, svc, path in [
     ('ModuleScript', 'MapFeatures', 'ServerScriptService', 'src/server/MapFeatures.lua'),
     ('Script', 'WorldBuilder', 'ServerScriptService', 'src/server/WorldBuilder.lua'),
     ('Script', 'TaxiRoute', 'ServerScriptService', 'src/server/TaxiRoute.lua'),
+    ('Script', 'TrafficServer', 'ServerScriptService', 'src/server/TrafficServer.lua'),
     ('ModuleScript', 'NaturalTerrain', 'ServerScriptService', 'src/server/NaturalTerrain.lua'),
     ('LocalScript', 'BotRace', 'StarterPlayer', 'src/client/BotRace.lua'),
     ('LocalScript', 'FlyCrashClient', 'StarterPlayer', 'src/client/FlyCrashClient.lua'),

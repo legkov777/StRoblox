@@ -1785,6 +1785,16 @@ task.spawn(function()
 	end
 	local title = text(win, UDim2.fromOffset(16, 8), UDim2.new(1, -150, 0, 32), 22, YELLOW)
 	title.TextXAlignment, title.Text = Enum.TextXAlignment.Left, "МОИ ВЕЩИ"
+	-- сила, выносливость и сытость (ShopService: атрибуты FCStr / FCSta / FCFood)
+	local stats = text(win, UDim2.fromOffset(170, 12), UDim2.new(1, -310, 0, 24), 14, TEXT, Enum.Font.GothamBold)
+	stats.TextXAlignment = Enum.TextXAlignment.Left
+	local function showStats()
+		local food = player:GetAttribute("FCFood") or 0
+		stats.Text = ("💪 Сила %d   🏃 Выносливость %d   🍔 Сытость %d%%"):format(player:GetAttribute("FCStr") or 0, player:GetAttribute("FCSta") or 0, food)
+		stats.TextColor3 = food <= 20 and Color3.fromRGB(255, 120, 100) or TEXT
+	end
+	for _, a in ipairs({ "FCStr", "FCSta", "FCFood" }) do player:GetAttributeChangedSignal(a):Connect(showStats) end
+	showStats()
 	local shut = Instance.new("TextButton")
 	shut.AnchorPoint, shut.Position, shut.Size = Vector2.new(1, 0), UDim2.new(1, -10, 0, 8), UDim2.fromOffset(120, 32)
 	shut.BackgroundColor3, shut.BorderSizePixel, shut.Selectable = Color3.fromRGB(70, 40, 40), 0, false
@@ -2016,5 +2026,76 @@ task.spawn(function()
 			btn.Text = (isPad() and "LT · " or (touch and "" or "I · ")) .. "ВЕЩИ" .. (n > 0 and ("  " .. n) or "")
 		end
 		if open then paint() end
+	end
+end)
+
+---------------------------------------------------------------- ДИСКОТЕКА в доме: пол переливается, шар крутится, играет музыка
+-- Плитки и шар помечает сервер (MapFeatures, теги FCDance / FCDiscoBall). Всё здесь — только у этого игрока на экране.
+task.spawn(function()
+	local CS = game:GetService("CollectionService")
+	local SoundService = game:GetService("SoundService")
+	local TRACKS = { "Music7", "Music8", "Music9", "Music6", "Music10" }
+	local lib = ReplicatedStorage:WaitForChild("FlyCrashSounds", 30)
+	local disco, mainVol, ti = nil, nil, math.random(#TRACKS)
+	local function startMusic()
+		if disco or not lib then return end
+		for _ = 1, #TRACKS do
+			local src = lib:FindFirstChild(TRACKS[ti])
+			ti = ti % #TRACKS + 1
+			if src and src:IsA("Sound") then
+				disco = src:Clone()
+				if disco.SoundId == "" and disco:GetAttribute("SndId") then disco.SoundId = disco:GetAttribute("SndId") end
+				disco.Name, disco.Looped, disco.Volume = "FlyCrashDisco", false, 0.6
+				disco.Parent = SoundService
+				disco.Ended:Connect(function()
+					if disco then disco:Destroy() disco = nil end -- следующий трек на следующем шаге цикла
+				end)
+				disco:Play()
+				break
+			end
+		end
+		local main = SoundService:FindFirstChild("FlyCrashMusic") -- общая музыка игры замолкает, пока танцуешь
+		if main and not mainVol then mainVol = main.Volume main.Volume = 0 end
+	end
+	local function stopMusic()
+		if disco then disco:Destroy() disco = nil end
+		local main = SoundService:FindFirstChild("FlyCrashMusic")
+		if main and mainVol then main.Volume = mainVol end
+		mainVol = nil
+	end
+	local spin = 0
+	while true do
+		local dt = task.wait(0.1)
+		local ch = player.Character
+		local root = ch and ch:FindFirstChild("HumanoidRootPart")
+		local pos = root and root.Position
+		local inDisco, seeDisco = false, {}
+		for _, ball in ipairs(CS:GetTagged("FCDiscoBall")) do
+			if pos and ball:IsDescendantOf(workspace) then
+				local d = ball.Position - pos
+				if d.Magnitude < 220 then seeDisco[ball] = true end
+				-- танцпол под шаром: ±32 по горизонтали, по высоте в пределах этажа
+				if Vector2.new(d.X, d.Z).Magnitude < 32 and d.Y > 0 and d.Y < 14 then inDisco = true end
+			end
+		end
+		if next(seeDisco) then
+			local t = os.clock()
+			local beat = math.floor(t * 2) -- два «удара» в секунду
+			spin += dt * 1.5
+			for ball in pairs(seeDisco) do
+				ball.CFrame = CFrame.new(ball.Position) * CFrame.Angles(0, spin, 0)
+				local l = ball:FindFirstChildOfClass("PointLight")
+				if l then l.Color = Color3.fromHSV((t * 0.2) % 1, 0.6, 1) end
+			end
+			for _, tile in ipairs(CS:GetTagged("FCDance")) do
+				if pos and (tile.Position - pos).Magnitude < 220 then
+					local i, j = tile:GetAttribute("I") or 0, tile:GetAttribute("J") or 0
+					local hue = ((i * 2 + j * 3) / 10 + beat * 0.13 + ((i + j + beat) % 3 == 0 and 0.5 or 0)) % 1
+					local flash = (i + j + beat) % 4 == 0
+					tile.Color = Color3.fromHSV(hue, 0.8, flash and 1 or 0.75)
+				end
+			end
+		end
+		if inDisco then startMusic() else stopMusic() end
 	end
 end)
