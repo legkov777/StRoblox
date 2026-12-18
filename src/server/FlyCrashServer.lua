@@ -8585,6 +8585,12 @@ task.spawn(function()
 	local function reserve(c)
 		local p = c.owner
 		c.reserved = { uid = p.UserId, name = p.DisplayName, rec = c.rec, t = os.clock() }
+		local i, uid = c.index, p.UserId
+		task.spawn(regUpdate, function(t) -- запомнить, когда хозяин был в игре (для мэрии)
+			local e = t[tostring(i)]
+			if not e or e.u ~= uid then return false end
+			e.t = os.time()
+		end)
 		c.owner, c.rec = nil, nil
 		lockReset(c)
 		c.doorOpen, c.gateOpen = false, false
@@ -8602,6 +8608,132 @@ task.spawn(function()
 		showCars(c)
 		paint(c)
 	end
+
+	---------------- общий реестр участков: чей участок — одинаково на всех серверах
+	-- DataStore FlyCrash_Lots_v1, ключ "lots": { ["номер участка"] = { u = UserId, n = имя, l = этажей, t = когда хозяин был в игре (os.time) } }
+	-- Участок записывается при покупке и при входе хозяина. Хозяин вышел — участок остаётся за ним везде.
+	-- Освободить чужой участок может только мэрия, если хозяин не заходил AWAY_DAYS дней (дом остаётся в его сохранении).
+	local lotStore
+	pcall(function() lotStore = DataStoreService:GetDataStore("FlyCrash_Lots_v1") end)
+	local LOT_KEY, AWAY_DAYS, SEEN_EVERY = "lots", 14, 6 * 3600
+	local REG, regReady = {}, false
+	local function regAt(i) return REG[tostring(i)] end
+	local function regRead()
+		if not lotStore then return false end
+		local ok, t = pcall(function() return lotStore:GetAsync(LOT_KEY) end)
+		if not ok then warn("FlyCrash: реестр участков (чтение): " .. tostring(t)) return false end
+		REG, regReady = type(t) == "table" and t or {}, true
+		return true
+	end
+	-- fn(t) правит таблицу реестра; вернула false — ничего не пишем. Возвращает ok (запрос прошёл)
+	local function regUpdate(fn)
+		if not lotStore then return false end
+		local seen
+		local ok, err = pcall(function()
+			lotStore:UpdateAsync(LOT_KEY, function(t)
+				t = type(t) == "table" and t or {}
+				seen = t
+				if fn(t) == false then return nil end
+				return t
+			end)
+		end)
+		if not ok then warn("FlyCrash: реестр участков: " .. tostring(err)) return false end
+		if seen then REG, regReady = seen, true end
+		return true
+	end
+	-- занять участок i за игроком p. won — участок наш; ok — реестр ответил (без реестра в Studio всё разрешаем)
+	local function claimLot(i, p, level)
+		if not lotStore then return true, true end
+		local won = false
+		local ok = regUpdate(function(t)
+			local k, e = tostring(i), t[tostring(i)]
+			if e and e.u ~= p.UserId then won = false return false end
+			t[k] = { u = p.UserId, n = p.DisplayName, l = level, t = os.time() }
+			won = true
+		end)
+		return ok and won, ok
+	end
+	local function freeLot()
+		for _, o in ipairs(houses) do
+			if not o.owner and not o.reserved and not o.claiming and not regAt(o.index) then return o end
+		end
+	end
+	-- показать дома по реестру: чужие участки закрыты с именем хозяина, освобождённые — снова продаются
+	local function applyReg()
+		if not lotStore or not regReady then return end
+		for _, c in ipairs(houses) do
+			local e = regAt(c.index)
+			if c.owner then
+				if e and e.u ~= c.owner.UserId and c.owner.Parent then -- участок раньше занял игрок с другого сервера
+					local p = c.owner
+					say(p, "Твой участок оказался занят — переносим дом на свободный")
+					vacate(c) -- цикл ниже сразу поставит дом игрока на другой участок
+				end
+			end
+			if not c.owner and not c.claiming then
+				if e then
+					local r = c.reserved
+					local lvl = math.clamp(tonumber(e.l) or 2, 2, MF.HOUSE_MAX)
+					if not r or r.uid ~= e.u then
+						c.reserved = { uid = e.u, name = tostring(e.n or "?"), t = os.clock() }
+						lockReset(c)
+						c.doorOpen, c.gateOpen = false, false
+						c.setOpen(false, false)
+						c.setLevel(lvl)
+						showCars(c)
+						paint(c)
+					elseif not r.rec and c.level ~= lvl then
+						c.setLevel(lvl)
+						paint(c)
+					end
+				elseif c.reserved then
+					vacate(c) -- участок освободила мэрия
+				end
+			end
+		end
+	end
+	local function regLevel(c, p) -- новый этаж — в реестр, чтобы другие серверы показали ту же высоту
+		local i, uid, l = c.index, p.UserId, c.rec and c.rec.l
+		task.spawn(regUpdate, function(t)
+			local e = t[tostring(i)]
+			if not e or e.u ~= uid or e.l == l then return false end
+			e.l, e.t = l, os.time()
+		end)
+	end
+	task.spawn(function()
+		while true do
+			if lotStore and regRead() then
+				-- догоняем реестр: свои дома, которых там нет, другое число этажей, давно не отмечались
+				local need = false
+				for _, c in ipairs(houses) do
+					local p, e = c.owner, regAt(c.index)
+					if p and p.Parent and c.rec and not c.claiming then
+						if not e or (e.u == p.UserId and (e.l ~= c.rec.l or os.time() - (tonumber(e.t) or 0) > SEEN_EVERY)) then need = true end
+					end
+				end
+				if need then
+					regUpdate(function(t)
+						local any = false
+						for _, c in ipairs(houses) do
+							local p = c.owner
+							if p and p.Parent and c.rec then
+								local k = tostring(c.index)
+								local e = t[k]
+								if not e or e.u == p.UserId then
+									t[k] = { u = p.UserId, n = p.DisplayName, l = c.rec.l, t = os.time() }
+									any = true
+								end
+							end
+						end
+						if not any then return false end
+					end)
+				end
+				applyReg()
+			end
+			task.wait(30)
+		end
+	end)
+
 	for _, c in ipairs(houses) do
 		lockReset(c)
 		paint(c)
@@ -8630,19 +8762,42 @@ task.spawn(function()
 				say(p, #d.homes >= MAX_HOMES and "Больше четырёх домов иметь нельзя" or ("Домов уже %d. На следующий нужно разрешение мэрии"):format(#d.homes))
 				return
 			end
+			if c.claiming then return end -- участок сейчас оформляется
 			local level = c.owner and c.level + 1 or 2
 			local price = PRICE[level]
 			if not price then say(p, "Дом достроен: " .. c.level .. " этажей!") return end
 			if m.Value < price then say(p, "Не хватает денег: нужно $" .. price) return end
 			if os.clock() - (c.soldAt or -9) < 2 then return end -- двойное нажатие не купит сразу два этажа
 			c.soldAt = os.clock()
-			m.Value -= price
 			if c.owner then
+				m.Value -= price
 				c.rec.l = level
 				c.setLevel(level)
 				paint(c)
+				regLevel(c, p)
 				say(p, "Готов этаж " .. level .. "! Поднимись на лифте")
 			else
+				-- сначала записываем участок в общий реестр: вдруг его только что купили на другом сервере
+				c.claiming = p
+				local won, ok = claimLot(c.index, p, level)
+				c.claiming = nil
+				if not ok then say(p, "Реестр участков не отвечает. Попробуй через минуту") return end
+				if not won then
+					applyReg()
+					say(p, "Этот участок только что купил другой игрок")
+					return
+				end
+				if not p.Parent or c.owner or (c.reserved and c.reserved.uid ~= p.UserId) or m.Value < price
+					or #d.homes >= math.min(FREE_HOMES + d.permits, MAX_HOMES) then
+					local i, uid = c.index, p.UserId -- пока ждали реестр, что-то изменилось: участок отпускаем
+					task.spawn(regUpdate, function(t)
+						local e = t[tostring(i)]
+						if not e or e.u ~= uid then return false end
+						t[tostring(i)] = nil
+					end)
+					return
+				end
+				m.Value -= price
 				local rec = { l = level, cars = {} }
 				table.insert(d.homes, rec)
 				settle(c, p, rec)
@@ -8663,16 +8818,36 @@ task.spawn(function()
 			if n >= MAX_HOMES then say(p, "Мэрия: больше четырёх домов не разрешаем") return end
 			-- свободных участков нет: мэрия забирает участок у того, кто дольше всех не в игре (дом остаётся в его сохранении)
 			do
-				local free, oldest = 0, nil
+				local free, oldest, seen = 0, nil, math.huge
+				local long = os.time() - AWAY_DAYS * 86400
 				for _, c in ipairs(houses) do
-					if not c.owner and not c.reserved then free += 1 end
-					if not c.owner and c.reserved and (not oldest or c.reserved.t < oldest.reserved.t) then oldest = c end
+					if not c.owner and not c.reserved and not c.claiming then free += 1 end
+					local e = regAt(c.index)
+					if not c.owner and c.reserved and not c.claiming then
+						local t = lotStore and e and e.u == c.reserved.uid and tonumber(e.t) or nil
+						if not lotStore then t = c.reserved.t end -- без реестра (Studio): кто дольше всех не в игре
+						if t and (not lotStore or t < long) and t < seen then oldest, seen = c, t end
+					end
 				end
 				if free == 0 and n < FREE_HOMES + d.permits then
-					if not oldest then say(p, "Мэрия: все участки заняты жителями, которые сейчас в игре. Загляни позже") return end
-					local who = oldest.reserved.name
+					if not oldest then
+						say(p, ("Мэрия: свободных участков нет, а их хозяева заходили меньше %d дней назад. Загляни позже"):format(AWAY_DAYS))
+						return
+					end
+					local who, uid, i = oldest.reserved.name, oldest.reserved.uid, oldest.index
+					if lotStore then
+						oldest.claiming = p
+						local ok = regUpdate(function(t)
+							local e = t[tostring(i)]
+							if not e or e.u ~= uid then return false end
+							t[tostring(i)] = nil
+						end)
+						oldest.claiming = nil
+						if not ok then say(p, "Мэрия: архив участков не отвечает. Попробуй через минуту") return end
+					end
+					if oldest.owner then return end
 					vacate(oldest)
-					say(p, "Мэрия: участок выделен! Раньше там жил " .. who .. " — его дом сохранён за ним и встанет на другое место")
+					say(p, "Мэрия: участок выделен! Раньше там жил " .. who .. " — он давно не заходил. Его дом сохранён за ним и встанет на другое место")
 					return
 				end
 			end
@@ -8722,16 +8897,24 @@ task.spawn(function()
 				for _, q in ipairs(houses) do
 					if q.rec == rec then mine = q break end
 				end
-				if not mine then -- зашёл в игру: ставим дом на прежний участок, а если занят — на свободный
+				if not mine and not rec.claiming then -- зашёл в игру: ставим дом на свой участок (по реестру), а если он чужой — на свободный
 					local q = houses[rec.lot or 0]
-					if not q or q.owner or (q.reserved and q.reserved.uid ~= p.UserId) then
-						q = nil
-						for _, o in ipairs(houses) do
-							if not o.owner and not o.reserved then q = o break end
-						end
+					local e = q and regAt(q.index)
+					if not q or q.owner or q.claiming or (q.reserved and q.reserved.uid ~= p.UserId) or (e and e.u ~= p.UserId) then
+						q = freeLot()
 					end
-					if q then settle(q, p, rec) end
-				elseif here and mine.inGarage(here) then
+					if q then
+						rec.claiming, q.claiming = true, p
+						task.spawn(function()
+							local won, ok = claimLot(q.index, p, rec.l)
+							rec.claiming, q.claiming = nil, nil
+							if not p.Parent then return end
+							if ok and not won then applyReg() return end -- заняли с другого сервера: в следующий раз возьмём другой
+							-- реестр не ответил: ставим дом здесь, запись догонит общий цикл
+							if not q.owner and not (q.reserved and q.reserved.uid ~= p.UserId) then settle(q, p, rec) end
+						end)
+					end
+				elseif mine and here and mine.inGarage(here) then
 					c = mine
 				end
 			end
