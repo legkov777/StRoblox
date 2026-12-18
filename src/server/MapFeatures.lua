@@ -1307,7 +1307,7 @@ local function cottage(index, root)
 end
 
 -- мэрия: здесь просят разрешение на третий и четвёртый дом (условия проверяет FlyCrashServer)
-local HALL = { 6, 5 }
+local HALL = { 5, 5 } -- фасадом на восток, через улицу — центральная площадь (квартал SQUARE)
 local function cityHall(root)
 	local X0, ZC = lotAt(HALL[1], HALL[2])
 	X0 = X0 - 10
@@ -1515,7 +1515,7 @@ end
 -- банкоматы: { x, z, куда лицом (угол) }
 local ATMS = {
 	{ -2179, 2803, -90 },   -- у входа в Бруно Бар
-	{ -2488.6, 2755.5, -90 }, -- у мэрии
+	{ -2638.6, 2755.5, -90 }, -- у мэрии (мэрия на квартал западнее, перед центральной площадью)
 	{ -252.6, 64, -90 },    -- у Макдоналдса
 	{ -266, 438, -90 },     -- у ангара
 	{ -1733.5, 2740, 90 },  -- городской аэропорт
@@ -1770,6 +1770,73 @@ local function buildBar(parent)
 	return b
 end
 
+---------------------------------------------------------------- ЦЕНТРАЛЬНАЯ ПЛОЩАДЬ: напротив мэрии, через улицу
+-- западная половина — плитка, фонтан и флаги Сербии напротив входа в мэрию; восточная — небольшой парк со скамейками
+local SQUARE = { 6, 5 }
+local function centralSquare(blk, bx, bz, bw, bd)
+	local x0, x1, z0, z1 = bx - bw / 2, bx + bw / 2, bz - bd / 2, bz + bd / 2
+	P(blk, "Plaza", Vector3.new(bw, 0.9, bd), CFrame.new(bx, 0.45, bz), rgb(205, 196, 178), Mat.Pavement)
+	-- узор плитки: светлые полосы крестом от фонтана
+	local fx = x0 + bw * 0.3
+	deco(blk, "PlazaBand", Vector3.new(bw * 0.6, 0.06, 4), CFrame.new(x0 + bw * 0.3, 0.93, bz), rgb(228, 222, 206), Mat.Marble)
+	deco(blk, "PlazaBand", Vector3.new(4, 0.06, bd - 6), CFrame.new(fx, 0.93, bz), rgb(228, 222, 206), Mat.Marble)
+	-- фонтан
+	P(blk, "FountainBasin", Vector3.new(2, 30, 30), CFrame.new(fx, 1.4, bz) * CFrame.Angles(0, 0, math.pi / 2), rgb(190, 186, 178), Mat.Marble,
+		{ Shape = Enum.PartType.Cylinder })
+	deco(blk, "FountainWater", Vector3.new(0.4, 26, 26), CFrame.new(fx, 2.3, bz) * CFrame.Angles(0, 0, math.pi / 2), rgb(70, 150, 200), Mat.Glass)
+		.Shape = Enum.PartType.Cylinder
+	P(blk, "FountainColumn", Vector3.new(3, 9, 3), CFrame.new(fx, 5.5, bz), rgb(220, 216, 208), Mat.Marble)
+	P(blk, "FountainBowl", Vector3.new(1, 9, 9), CFrame.new(fx, 10.3, bz) * CFrame.Angles(0, 0, math.pi / 2), rgb(220, 216, 208), Mat.Marble,
+		{ Shape = Enum.PartType.Cylinder })
+	local jet = deco(blk, "FountainJet", Vector3.new(1, 1, 1), CFrame.new(fx, 11, bz), rgb(120, 190, 230), Mat.Glass)
+	jet.Transparency = 1
+	local spray = Instance.new("ParticleEmitter")
+	spray.Rate, spray.Lifetime, spray.Speed = 60, NumberRange.new(1.2, 1.6), NumberRange.new(10, 14)
+	spray.SpreadAngle, spray.Acceleration = Vector2.new(18, 18), Vector3.new(0, -24, 0)
+	spray.Size, spray.Color = NumberSequence.new(0.35), ColorSequence.new(rgb(170, 215, 245))
+	spray.Transparency = NumberSequence.new(0.3)
+	spray.Parent = jet
+	-- флаги Сербии у края площади, напротив входа в мэрию: красный, синий, белый
+	for _, s in ipairs({ -1, 1 }) do
+		local px, pz = x0 + 7, bz + s * 16
+		P(blk, "FlagPole", Vector3.new(0.5, 22, 0.5), CFrame.new(px, 0.9 + 11, pz), rgb(200, 200, 205), Mat.Metal)
+		for k, c in ipairs({ rgb(198, 54, 60), rgb(12, 64, 118), rgb(245, 245, 245) }) do
+			deco(blk, "Flag", Vector3.new(0.15, 1.6, 7), CFrame.new(px, 0.9 + 21.2 - k * 1.6, pz - s * 3.8), c, Mat.Fabric)
+		end
+	end
+	local plaque = P(blk, "SquareSign", Vector3.new(0.6, 3, 12), CFrame.new(x0 + 4, 0.9 + 1.5, bz), rgb(38, 84, 150), Mat.SmoothPlastic)
+	sign(plaque, Enum.NormalId.Left, "ЦЕНТРАЛЬНАЯ ПЛОЩАДЬ", C_WHITE, rgb(38, 84, 150))
+	-- парк: газон чуть выше плитки, дорожки крестом, деревья, скамейки, фонари
+	local px0 = bx + 4
+	local pw, pcx = x1 - 4 - px0, (px0 + x1 - 4) / 2
+	P(blk, "Park", Vector3.new(pw, 1.0, bd - 8), CFrame.new(pcx, 0.5, bz), rgb(96, 150, 70), Mat.Grass)
+	P(blk, "ParkPath", Vector3.new(pw, 1.05, 5), CFrame.new(pcx, 0.52, bz), rgb(205, 190, 150), Mat.Ground)
+	P(blk, "ParkPath", Vector3.new(5, 1.06, bd - 8), CFrame.new(pcx, 0.53, bz), rgb(205, 190, 150), Mat.Ground)
+	for _, q in ipairs({ { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } }) do -- в каждом углу газона по два дерева
+		for k = 0, 1 do
+			local tx = pcx + q[1] * (pw / 4 + (k == 0 and -4 or 6))
+			local tz = bz + q[2] * ((bd - 8) / 4 + (k == 0 and 6 or -5))
+			tree(blk, Vector3.new(tx, 1.0, tz), 0.9 + k * 0.25)
+		end
+	end
+	local function bench(x, z, face) -- face: 1 — смотрит на +z, −1 — на −z
+		P(blk, "Bench", Vector3.new(6, 0.4, 2), CFrame.new(x, 2.6, z), rgb(150, 104, 66), Mat.Wood)
+		P(blk, "BenchBack", Vector3.new(6, 2.2, 0.4), CFrame.new(x, 3.8, z - face * 1.1), rgb(150, 104, 66), Mat.Wood)
+		for _, o in ipairs({ -2.4, 2.4 }) do P(blk, "BenchLeg", Vector3.new(0.4, 1.6, 1.6), CFrame.new(x + o, 1.8, z), rgb(60, 62, 68), Mat.Metal) end
+		local seat = Instance.new("Seat")
+		seat.Name, seat.Anchored, seat.Size, seat.Transparency = "Seat", true, Vector3.new(5, 0.3, 1.6), 1
+		seat.CFrame = CFrame.new(x, 2.95, z) * CFrame.Angles(0, face > 0 and math.pi or 0, 0)
+		seat.Parent = blk
+	end
+	for _, o in ipairs({ -pw / 4, pw / 4 }) do
+		bench(pcx + o, bz - 4.5, 1)
+		bench(pcx + o, bz + 4.5, -1)
+	end
+	for _, q in ipairs({ { x0 + 3, z0 + 3 }, { x0 + 3, z1 - 3 }, { bx, z0 + 3 }, { bx, z1 - 3 }, { x1 - 3, z0 + 3 }, { x1 - 3, z1 - 3 } }) do
+		lamp(blk, Vector3.new(q[1], 0.9, q[2]), Vector3.new(q[2] < bz and 0 or 0, 0, q[2] < bz and 1 or -1), 14)
+	end
+end
+
 ---------------------------------------------------------------- ГОРОД
 local function buildCity(root)
 	local old = workspace:FindFirstChild("City")
@@ -1813,9 +1880,10 @@ local function buildCity(root)
 		shoulderNS(x, w, len, midZ, SY)
 		deco(streets, "StreetEdge", Vector3.new(0.45, 0.06, len), CFrame.new(x - w / 2 + 1.4, SY + SH / 2 + 0.04, midZ), C_LINE)
 		deco(streets, "StreetEdge", Vector3.new(0.45, 0.06, len), CFrame.new(x + w / 2 - 1.4, SY + SH / 2 + 0.04, midZ), C_LINE)
-		if w > 30 then
-			P(streets, "Median", Vector3.new(6, 1.2, Z1 - Z0 - 20), CFrame.new(x, 0.3, (Z0 + Z1) / 2), rgb(90, 140, 70), Mat.Grass)
-			for z = Z0 + 30, Z1 - 30, 46 do tree(streets, Vector3.new(x, 0.9, z), 0.8) end
+		if w > 30 then -- бульвар: двойная сплошная. Деревья раньше росли из травы под асфальтом — их больше нет
+			for _, o in ipairs({ -0.7, 0.7 }) do
+				deco(streets, "MedianLine", Vector3.new(0.35, 0.06, len), CFrame.new(x + o, SY + SH / 2 + 0.04, midZ), C_YEL)
+			end
 		else
 			for z = Z0 + 10, Z1 - 10, 30 do deco(streets, "StreetDash", Vector3.new(0.5, 0.06, 12), CFrame.new(x, SY + SH / 2 + 0.04, z), C_LINE) end
 		end
@@ -1830,8 +1898,9 @@ local function buildCity(root)
 		deco(streets, "StreetEdge", Vector3.new(len, 0.06, 0.45), CFrame.new(midX, SY + SH / 2 + 0.04, z - w / 2 + 1.4), C_LINE)
 		deco(streets, "StreetEdge", Vector3.new(len, 0.06, 0.45), CFrame.new(midX, SY + SH / 2 + 0.04, z + w / 2 - 1.4), C_LINE)
 		if w > 30 then
-			P(streets, "Median", Vector3.new(X1 - X0 - 20, 1.2, 6), CFrame.new((X0 + X1) / 2, 0.3, z), rgb(90, 140, 70), Mat.Grass)
-			for x = X0 + 30, X1 - 30, 46 do tree(streets, Vector3.new(x, 0.9, z), 0.8) end
+			for _, o in ipairs({ -0.7, 0.7 }) do
+				deco(streets, "MedianLine", Vector3.new(len, 0.06, 0.35), CFrame.new(midX, SY + SH / 2 + 0.04, z + o), C_YEL)
+			end
 		end
 	end
 	-- с северной трассы в город и от города к ангару аэропорта (рампa вверх на перрон)
@@ -1928,16 +1997,15 @@ local function buildCity(root)
 			-- газон рельефа поднимался выше тротуара и пола бара: внутри квартала срезаем, землёй служит сам тротуар
 			table.insert(tunnelCarve, { CFrame.new(bx, 4, bz), Vector3.new(bw, 16, bd) })
 			if not plazaDone and abs(bx - CX) < 100 and abs(bz - CZ) < 90 then
-				-- центральная площадь с фонтаном
+				-- бывшая площадь с фонтаном: теперь сквер. Случайные числа здесь не берём, иначе перестроится весь город
 				plazaDone = true
-				P(blk, "Plaza", Vector3.new(bw, 0.9, bd), CFrame.new(bx, 0.45, bz), rgb(205, 196, 178), Mat.Pavement)
-				P(blk, "FountainBasin", Vector3.new(2, 34, 34), CFrame.new(bx, 1.4, bz) * CFrame.Angles(0, 0, math.pi / 2), rgb(190, 186, 178), Mat.Marble,
-					{ Shape = Enum.PartType.Cylinder })
-				deco(blk, "FountainWater", Vector3.new(0.4, 30, 30), CFrame.new(bx, 2.3, bz) * CFrame.Angles(0, 0, math.pi / 2), rgb(70, 150, 200), Mat.Glass)
-					.Shape = Enum.PartType.Cylinder
-				P(blk, "FountainColumn", Vector3.new(3, 10, 3), CFrame.new(bx, 6, bz), rgb(220, 216, 208), Mat.Marble)
-				for _, s in ipairs({ { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } }) do
-					tree(blk, Vector3.new(bx + s[1] * (bw / 2 - 12), 0.9, bz + s[2] * (bd / 2 - 12)), 1)
+				P(blk, "Park", Vector3.new(bw, 0.9, bd), CFrame.new(bx, 0.45, bz), rgb(96, 150, 70), Mat.Grass)
+				P(blk, "ParkPath", Vector3.new(bw, 0.95, 5), CFrame.new(bx, 0.48, bz), rgb(205, 190, 150), Mat.Ground)
+				P(blk, "ParkPath", Vector3.new(5, 0.96, bd), CFrame.new(bx, 0.48, bz), rgb(205, 190, 150), Mat.Ground)
+				for _, q in ipairs({ { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } }) do
+					for k = 0, 2 do
+						tree(blk, Vector3.new(bx + q[1] * (14 + k * 15), 0.9, bz + q[2] * (12 + (k % 2) * 18)), 0.9 + k * 0.15)
+					end
 				end
 				stats.parks = stats.parks + 1
 			elseif roll < 0.13 then
@@ -1997,7 +2065,11 @@ local function buildCity(root)
 					end
 				end
 			end
-			if i == 6 and (j == 5 or j == 6) then -- площадь перед мэрией и банком (MF.cottages → cityHall)
+			if i == SQUARE[1] and j == SQUARE[2] then -- центральная площадь напротив мэрии
+				blk:ClearAllChildren()
+				centralSquare(blk, bx, bz, bw, bd)
+			end
+			if (i == HALL[1] and j == HALL[2]) or (i == BANK[1] and j == BANK[2]) then -- под мэрию и банк (MF.cottages)
 				blk:ClearAllChildren()
 				P(blk, "Sidewalk", Vector3.new(bw, 0.9, bd), CFrame.new(bx, 0.45, bz), C_CONC, Mat.Pavement)
 			end
@@ -2018,6 +2090,151 @@ local function buildCity(root)
 		end
 	end
 	return stats
+end
+
+---------------------------------------------------------------- ЛЕСА И ДЕРЕВЬЯ ЗА ГОРОДОМ
+-- Сажаем в workspace.Vegetation такими же деталями, как старые деревья (Trunk + Leaves), — тогда самолёты их валят,
+-- а лучи полёта их не видят. Только на траву и землю, не ближе FOREST.CLEAR к любой постройке, дороге или полосе.
+local FOREST = {
+	SEED = 1918,
+	BOUNDS = { -4300, 2800, -3300, 3400 }, -- x0, x1, z0, z1: восточнее — море и остров
+	ZONES = 16,           -- сколько лесных массивов
+	RADIUS = { 160, 340 },
+	PER_ZONE = 120,       -- деревьев в массиве (на краю реже)
+	SCATTER = 450,        -- одиночных деревьев по полям
+	CLEAR = 26,           -- от дерева до любой детали
+	ZONE_CLEAR = 120,     -- от центра массива до любой детали
+	SKIP = { -- прямоугольники без деревьев: x0, x1, z0, z1
+		{ -3420, -2080, 2080, 3640 }, -- город
+		{ -2000, -1600, 1840, 4100 }, -- городской аэропорт
+		{ 450, 1100, -900, 900 },     -- поля, где бродят зомби
+	},
+}
+function MF.forests(NT)
+	local veg = workspace:FindFirstChild("Vegetation")
+	if not veg then
+		veg = Instance.new("Folder")
+		veg.Name = "Vegetation"
+		veg.Parent = workspace
+	end
+	-- старые деревья в городе и на городском аэродроме стояли прямо на асфальте
+	local cut = 0
+	for _, q in ipairs(veg:GetChildren()) do
+		if q:IsA("BasePart") then
+			local x, z = q.Position.X, q.Position.Z
+			for k = 1, 2 do
+				local r = FOREST.SKIP[k]
+				if x > r[1] and x < r[2] and z > r[3] and z < r[4] then q:Destroy() cut += 1 break end
+			end
+		end
+	end
+	local rng = Random.new(FOREST.SEED)
+	local down = RaycastParams.new()
+	down.FilterType = Enum.RaycastFilterType.Exclude
+	down.FilterDescendantsInstances = { veg }
+	down.IgnoreWater = false
+	local near = OverlapParams.new()
+	near.FilterType = Enum.RaycastFilterType.Exclude
+	near.FilterDescendantsInstances = { veg }
+	local OK_MAT = { [Mat.Grass] = true, [Mat.LeafyGrass] = true, [Mat.Ground] = true, [Mat.Mud] = true }
+	local function skipped(x, z)
+		for _, r in ipairs(FOREST.SKIP) do
+			if x > r[1] and x < r[2] and z > r[3] and z < r[4] then return true end
+		end
+		for _, C in ipairs(NT.CORRIDORS or {}) do
+			if NT.nearest(C, x, z) < C.w / 2 + (C.kind == "river" and 30 or 24) then return true end
+		end
+		return false
+	end
+	local checks = 0
+	local function spot(x, z, clear) -- высота земли или nil
+		checks += 1
+		if checks % 400 == 0 then task.wait() end
+		if skipped(x, z) then return nil end
+		local hit = workspace:Raycast(Vector3.new(x, 900, z), Vector3.new(0, -1200, 0), down)
+		if not hit or hit.Instance ~= Terrain or not OK_MAT[hit.Material] or hit.Normal.Y < 0.82 or hit.Position.Y > 260 then return nil end
+		local y = hit.Position.Y
+		for _, q in ipairs(workspace:GetPartBoundsInBox(CFrame.new(x, y + 20, z), Vector3.new(clear * 2, 60, clear * 2), near)) do
+			-- невидимые служебные детали и огромные плиты-границы — не постройки
+			local big = math.max(q.Size.X, q.Size.Y, q.Size.Z) > 1500
+			if q.Transparency < 0.98 and not big then return nil end
+		end
+		return y
+	end
+	local LEAF = { rgb(62, 120, 54), rgb(54, 108, 48), rgb(76, 132, 58), rgb(88, 128, 52) }
+	local PINE = { rgb(40, 84, 52), rgb(34, 76, 46), rgb(46, 92, 58) }
+	local planted = 0
+	local function part(name, size, cf, color, mat, shape)
+		local q = Instance.new("Part")
+		q.Name, q.Size, q.CFrame, q.Color, q.Material = name, size, cf, color, mat
+		q.Anchored, q.CanCollide, q.CanQuery, q.CanTouch = true, true, true, true
+		q.CastShadow = name == "Trunk"
+		q.TopSurface, q.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
+		if shape then q.Shape = shape end
+		q.Parent = veg
+		return q
+	end
+	local function plant(x, z, y, pine)
+		local s = rng:NextNumber(0.8, 1.35)
+		if pine then -- ель: высокий ствол и три яруса хвои
+			part("Trunk", Vector3.new(1.4 * s, 12 * s, 1.4 * s), CFrame.new(x, y + 6 * s - 0.4, z), rgb(92, 66, 46), Mat.Wood)
+			local col = PINE[rng:NextInteger(1, #PINE)]
+			for k, d in ipairs({ 10, 7.4, 4.6 }) do
+				part("Leaves", Vector3.new(3.4 * s, d * s, d * s), CFrame.new(x, y + (3.5 + k * 3.4) * s, z) * CFrame.Angles(0, 0, math.pi / 2),
+					col, Mat.Grass, Enum.PartType.Cylinder)
+			end
+		else -- лиственное: ствол и одна-две кроны
+			part("Trunk", Vector3.new(1.6 * s, 9 * s, 1.6 * s), CFrame.new(x, y + 4.5 * s - 0.4, z), rgb(105, 74, 50), Mat.Wood)
+			local col = LEAF[rng:NextInteger(1, #LEAF)]
+			local r = rng:NextNumber(9, 12) * s
+			part("Leaves", Vector3.new(r, r, r), CFrame.new(x, y + 9 * s + r * 0.3, z), col, Mat.Grass, Enum.PartType.Ball)
+			if rng:NextNumber() < 0.45 then
+				local o = r * 0.35
+				part("Leaves", Vector3.new(r * 0.7, r * 0.7, r * 0.7), CFrame.new(x + rng:NextNumber(-o, o), y + 9 * s + r * 0.65, z + rng:NextNumber(-o, o)), col, Mat.Grass, Enum.PartType.Ball)
+			end
+		end
+		if rng:NextNumber() < 0.18 then -- куст рядом
+			local b = rng:NextNumber(2.6, 4)
+			part("Bush", Vector3.new(b, b * 0.8, b), CFrame.new(x + rng:NextNumber(-5, 5), y + b * 0.3, z + rng:NextNumber(-5, 5)), rgb(58, 102, 50), Mat.Grass, Enum.PartType.Ball)
+		end
+		planted += 1
+		if planted % 150 == 0 then task.wait() end -- сервер не замирает
+	end
+	local B = FOREST.BOUNDS
+	-- массивы: центр на ровной траве далеко от построек, деревья гуще к середине
+	local zones, tries = 0, 0
+	while zones < FOREST.ZONES and tries < 400 do
+		tries += 1
+		local cx, cz = rng:NextNumber(B[1], B[2]), rng:NextNumber(B[3], B[4])
+		if spot(cx, cz, FOREST.ZONE_CLEAR) then
+			zones += 1
+			local R = rng:NextNumber(FOREST.RADIUS[1], FOREST.RADIUS[2])
+			local pineShare = rng:NextNumber(0.1, 0.8) -- где-то сосняк, где-то берёзы
+			local got, attempt = 0, 0
+			while got < FOREST.PER_ZONE and attempt < FOREST.PER_ZONE * 4 do
+				attempt += 1
+				local a, d = rng:NextNumber(0, math.pi * 2), R * math.sqrt(rng:NextNumber())
+				local x, z = cx + math.cos(a) * d, cz + math.sin(a) * d
+				local y = spot(x, z, FOREST.CLEAR)
+				if y then
+					plant(x, z, y, rng:NextNumber() < pineShare)
+					got += 1
+				end
+			end
+		end
+	end
+	-- одиночные деревья по полям и вдоль дорог (не ближе обочины)
+	local single = 0
+	for _ = 1, FOREST.SCATTER * 3 do
+		if single >= FOREST.SCATTER then break end
+		local x, z = rng:NextNumber(B[1], B[2]), rng:NextNumber(B[3], B[4])
+		local y = spot(x, z, FOREST.CLEAR + 10)
+		if y then
+			plant(x, z, y, rng:NextNumber() < 0.3)
+			single += 1
+		end
+	end
+	print(("MapFeatures: леса — массивов %d, деревьев %d (одиночных %d); убрано старых деревьев в городе %d"):format(zones, planted, single, cut))
 end
 
 ---------------------------------------------------------------- СБОРКА
@@ -2053,6 +2270,8 @@ function MF.build(NT, roadsStr)
 			Terrain:FillBlock(CFrame.new(r[1], -5, r[2]), Vector3.new(r[3], 10, r[4]), Mat.Asphalt) -- на асфальте трава не растёт
 		end
 		print(("MapFeatures: тоннели прорублены (%d участков), всё за %.1f с"):format(#tunnelCarve, os.clock() - t0))
+		local okF, errF = pcall(MF.forests, NT)
+		if not okF then warn("MapFeatures: леса не посадились: " .. tostring(errF)) end
 	end)
 end
 

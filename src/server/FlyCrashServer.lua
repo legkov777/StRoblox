@@ -7791,7 +7791,7 @@ do
 		add("mc", "Макдоналдс", mc)
 		add("bar", "Бруно Бар", Vector3.new(-2150, 2.3, 2768))
 		add("bank", "Банк", Vector3.new(-2450, 2.3, 2930))
-		add("hall", "Мэрия", Vector3.new(-2450, 2.3, 2780))
+		add("hall", "Мэрия", Vector3.new(-2600, 2.3, 2780)) -- улица между мэрией и центральной площадью
 		add("deal", "Барыга", CAR.dealerAt)
 		local ps = workspace:FindFirstChild("PoliceStation")
 		local sp = ps and ps:FindFirstChild("StationPad", true)
