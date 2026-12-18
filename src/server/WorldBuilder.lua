@@ -211,28 +211,35 @@ local function buildCityTerminal(ap, TX, TZ)
 	local board = box("ArrivalsBoard", TX - 14, TX + 14, G + 4, G + 11, Z0 + 0.4, Z0 + 0.8, rgb(12, 16, 24))
 	sign(board, Enum.NormalId.Back, "ПРИЛЁТЫ\nОСТРОВ-УБЕЖИЩЕ   ПРИБЫЛ\nАЭРОДРОМ   ПРИБЫЛ\nВОЕННАЯ БАЗА   ЗАДЕРЖАН", YEL, rgb(12, 16, 24), true)
 	-- справочная
-	box("InfoDesk", TX + 8, TX + 16, G, G + 3.6, TZ - 56, TZ - 44, WHITE, { Material = M.Marble })
-	local info = box("InfoSign", TX + 10, TX + 14, G + 5, G + 7, TZ - 50.2, TZ - 49.8, BLUE)
+	box("InfoDesk", TX, TX + 8, G, G + 3.6, TZ - 56, TZ - 44, WHITE, { Material = M.Marble }) -- левее лестницы
+	local info = box("InfoSign", TX + 2, TX + 6, G + 5, G + 7, TZ - 50.2, TZ - 49.8, BLUE)
 	sign(info, Enum.NormalId.Front, "i  СПРАВКИ")
 	-- скамейки у выхода в город
 	for _, z in ipairs({ TZ - 22, TZ + 22 }) do seatRow(TX + 10, G, z - 6, 4, 1) end
-	-- лестница на второй этаж у южного торца (вдоль восточной стены), проём в перекрытии над ней
-	local SX0, SX1, SZ0 = X1 - 9, X1 - 1, Z0 + 2
+	-- лестница на второй этаж вдоль восточной стены. Низ открыт в зал (на север), поднимается на юг,
+	-- наверху площадка у торца. Над всем пролётом проём в перекрытии — голова не упирается в потолок.
+	-- Перила только наверху, вокруг проёма: внизу на лестницу можно зайти и сбоку
+	local SX0, SX1 = X1 - 9, X1 - 1
 	local STEP, RISE = 2.4, (F2 - G) / 10
+	local LOW = Z0 + 42 -- низ лестницы
+	local TOPZ = LOW - 10 * STEP -- край верхней ступеньки = край площадки, без щели
 	for i = 1, 10 do
-		box("Step", SX0, SX1, G, G + i * RISE, SZ0 + (i - 1) * STEP, SZ0 + i * STEP, rgb(170, 164, 154), { Material = M.Concrete })
+		box("Step", SX0, SX1, G, G + i * RISE, LOW - i * STEP, LOW - (i - 1) * STEP, rgb(170, 164, 154), { Material = M.Concrete })
 	end
-	box("StairRail", SX0 - 0.6, SX0, G, F2 + 3.6, SZ0, SZ0 + 10 * STEP, DARK, { Material = M.Metal, Transparency = 0.3 })
-	local up = box("StairSign", SX0 - 0.8, SX0 - 0.6, G + 3, G + 5.4, SZ0 + 6, SZ0 + 14, BLUE)
+	local up = box("StairSign", SX0 - 1.4, SX0 - 1.2, G + 3, G + 5.4, LOW + 2, LOW + 10, BLUE)
 	sign(up, Enum.NormalId.Left, "▲ ЗАЛ ОЖИДАНИЯ")
+	box("StairSignPost", SX0 - 1.4, SX0 - 1, G, G + 3, LOW + 5.8, LOW + 6.2, DARK, { Material = M.Metal })
 	for x = TX - 10, TX + 10, 10 do
 		for z = Z0 + 20, Z1 - 20, 30 do lamp(x, F2 - 1.2, z, 32) end
 	end
 
 	---------------- ВТОРОЙ ЭТАЖ: ЗАЛ ОЖИДАНИЯ
-	local holeZ1 = SZ0 + 10 * STEP
+	local holeZ0, holeZ1 = TOPZ, LOW -- проём над лестницей: x SX0..X1
+	box("Slab", X0, X1, F2 - 1.2, F2, Z0, holeZ0, FLOOR, { Material = M.Marble }) -- площадка у торца, сюда выходишь с лестницы
+	box("Slab", X0, SX0, F2 - 1.2, F2, holeZ0, holeZ1, FLOOR, { Material = M.Marble })
 	box("Slab", X0, X1, F2 - 1.2, F2, holeZ1, Z1, FLOOR, { Material = M.Marble })
-	box("Slab", X0, SX0, F2 - 1.2, F2, Z0, holeZ1, FLOOR, { Material = M.Marble })
+	box("HoleRail", SX0 - 0.3, SX0, F2, F2 + 3.4, holeZ0, holeZ1, DARK, { Material = M.Metal, Transparency = 0.3 })
+	box("HoleRail", SX0, X1, F2, F2 + 3.4, holeZ1 - 0.3, holeZ1, DARK, { Material = M.Metal, Transparency = 0.3 })
 	box("Belt", X0 - 0.6, X1 + 0.6, F2 - 1.6, F2, Z0, Z1, BLUE) -- синий пояс между этажами снаружи
 	-- окна во всю стену на запад (полоса) и на восток (город)
 	for _, x in ipairs({ X0, X1 }) do
@@ -250,13 +257,13 @@ local function buildCityTerminal(ap, TX, TZ)
 	local dep = box("DeparturesBoard", TX - 14, TX + 14, F2 + 3, F2 + 10, Z1 - 0.8, Z1 - 0.4, rgb(12, 16, 24))
 	sign(dep, Enum.NormalId.Front, "ВЫЛЕТЫ · ODLASCI\nОСТРОВ-УБЕЖИЩЕ   ПОСАДКА\nАЭРОДРОМ   ПО РАСПИСАНИЮ\nСЕРБИЯ   ДОБРО ПОЖАЛОВАТЬ!", YEL, rgb(12, 16, 24), true)
 	-- кафе у южного торца: стойка, меню, столики
-	local CZ0 = holeZ1 + 4
+	local CZ0 = holeZ1 + 4 -- севернее проёма лестницы
 	box("CafeCounter", X0 + 2, X0 + 16, F2, F2 + 3.6, CZ0, CZ0 + 3, rgb(150, 104, 66), { Material = M.Wood })
 	box("CafeTop", X0 + 1.8, X0 + 16.2, F2 + 3.6, F2 + 4, CZ0 - 0.2, CZ0 + 3.2, DARK, { Material = M.Marble })
 	local menu = box("CafeSign", X0 + 3, X0 + 15, F2 + 7, F2 + 9.4, CZ0 + 0.4, CZ0 + 0.8, rgb(150, 40, 40))
 	sign(menu, Enum.NormalId.Back, "КАФЕ «ВЗЛЁТ» · KAFIĆ", WHITE, rgb(150, 40, 40))
 	local stand = box("CafeStand", X0 + 8, X0 + 10, F2 + 4, F2 + 4.6, CZ0 + 1, CZ0 + 2, YEL, { CanCollide = false })
-	for _, q in ipairs({ { X0 + 22, CZ0 + 6 }, { X0 + 31, CZ0 + 6 }, { X0 + 22, CZ0 + 16 }, { X0 + 31, CZ0 + 16 } }) do
+	for _, q in ipairs({ { X0 + 22, CZ0 + 6 }, { X0 + 29, CZ0 + 6 }, { X0 + 22, CZ0 + 16 }, { X0 + 29, CZ0 + 16 } }) do
 		box("CafeTable", q[1] - 2, q[1] + 2, F2 + 2.8, F2 + 3.2, q[2] - 2, q[2] + 2, WHITE, { Material = M.Marble })
 		box("CafeLeg", q[1] - 0.3, q[1] + 0.3, F2, F2 + 2.8, q[2] - 0.3, q[2] + 0.3, DARK, { Material = M.Metal })
 	end

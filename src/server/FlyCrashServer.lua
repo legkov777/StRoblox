@@ -8340,6 +8340,10 @@ task.spawn(function()
 	end
 	local FREE_HOMES, MAX_HOMES = 2, 4 -- два дома свободно, остальные с разрешения мэрии
 	local function paint(c)
+		if not c.owner and c.reserved then -- хозяин вышел из игры: дом его, просто закрыт
+			c.label(("ДОМ: %s\nне в игре"):format(c.reserved.name), "ДОМ: " .. c.reserved.name, "Занято")
+			return
+		end
 		if not c.owner then
 			c.label("ПРОДАЁТСЯ\n$" .. PRICE[2], "ДОМ ПРОДАЁТСЯ", "Купить за $" .. PRICE[2])
 			return
@@ -8426,7 +8430,8 @@ task.spawn(function()
 		c.parked = {}
 		local d = c.owner and pdata[c.owner]
 		-- место закреплено за машиной: забрал одну — остальные не сдвигаются
-		local taken, list = {}, d and c.rec and c.rec.cars or {}
+		local res = not c.owner and c.reserved and c.reserved.rec -- хозяин не в игре: его машины стоят на месте
+		local taken, list = {}, (d and c.rec and c.rec.cars) or (res and res.cars) or {}
 		for _, car in ipairs(list) do
 			if not c.slots[car.b or 0] or taken[car.b] then car.b = nil else taken[car.b] = true end
 		end
@@ -8506,6 +8511,29 @@ task.spawn(function()
 		while true do
 			task.wait(0.2)
 			for _, c in ipairs(houses) do
+				if not c.owner and c.reserved then -- хозяина нет в игре: зашедших (например, с крыши) мягко выводим
+					local door = false
+					for _, p in ipairs(Players:GetPlayers()) do
+						local r, hum, ch = rootOf(p)
+						if r and c.inside(r.Position) then
+							if not c.late[p] then
+								c.late[p] = os.clock()
+								say(p, "Хозяина нет в игре. Выходи из дома")
+							elseif os.clock() - c.late[p] > 8 then
+								c.late[p] = nil
+								task.spawn(putOut, c, p, hum, ch)
+							end
+							local a, b, h = c.spot(r.Position)
+							if math.abs(h) < 14 and math.abs(a - 16) < 8 and b < 10 then door = true end -- выйти можно всегда
+						elseif r then
+							c.late[p] = nil
+						end
+					end
+					if door ~= c.doorOpen or c.gateOpen then
+						c.doorOpen, c.gateOpen = door, false
+						c.setOpen(door, false)
+					end
+				end
 				if c.owner and c.owner.Parent then
 					local home = ownerHome(c) and not c.rec.shut
 					local door, gate = false, false
@@ -8544,7 +8572,9 @@ task.spawn(function()
 		end
 	end)
 
+	local RESERVE_SEC = 20 * 60 -- сколько дом ждёт вышедшего хозяина на этом сервере
 	local function settle(c, p, rec)
+		c.reserved = nil
 		c.owner, c.rec = p, rec
 		rec.lot = c.index
 		lockReset(c)
@@ -8552,7 +8582,19 @@ task.spawn(function()
 		paint(c)
 		showCars(c)
 	end
+	-- хозяин вышел: дом остаётся за ним (имя на табличке, этажи, машины), двери закрыты, купить нельзя
+	local function reserve(c)
+		local p = c.owner
+		c.reserved = { uid = p.UserId, name = p.DisplayName, rec = c.rec, t = os.clock() }
+		c.owner, c.rec = nil, nil
+		lockReset(c)
+		c.doorOpen, c.gateOpen = false, false
+		c.setOpen(false, false)
+		showCars(c)
+		paint(c)
+	end
 	local function vacate(c)
+		c.reserved = nil
 		c.owner, c.rec = nil, nil
 		lockReset(c)
 		c.doorOpen, c.gateOpen = true, true -- непроданный дом можно посмотреть
@@ -8584,6 +8626,7 @@ task.spawn(function()
 			local d, m = pdata[p], moneyValue(p)
 			if not d or not m then return end
 			if c.owner and c.owner ~= p then say(p, "Это дом игрока " .. c.owner.DisplayName) return end
+			if not c.owner and c.reserved then say(p, "Это дом игрока " .. c.reserved.name .. ". Он сейчас не в игре") return end
 			if not c.owner and #d.homes >= math.min(FREE_HOMES + d.permits, MAX_HOMES) then
 				say(p, #d.homes >= MAX_HOMES and "Больше четырёх домов иметь нельзя" or ("Домов уже %d. На следующий нужно разрешение мэрии"):format(#d.homes))
 				return
@@ -8630,7 +8673,7 @@ task.spawn(function()
 			end
 			local free = 0
 			for _, c in ipairs(houses) do
-				if not c.owner then free += 1 end
+				if not c.owner and not c.reserved then free += 1 end
 			end
 			if free < 4 then say(p, "Мэрия: участков мало, оставляем их новым жителям") return end
 			local fee = FEE[d.permits + 1]
@@ -8654,7 +8697,8 @@ task.spawn(function()
 	while true do
 		task.wait(0.4)
 		for _, c in ipairs(houses) do
-			if c.owner and not c.owner.Parent then vacate(c) end
+			if c.owner and not c.owner.Parent then reserve(c) end
+			if not c.owner and c.reserved and os.clock() - c.reserved.t > RESERVE_SEC then vacate(c) end
 		end
 		for _, p in ipairs(Players:GetPlayers()) do
 			local d = pdata[p]
@@ -8667,10 +8711,10 @@ task.spawn(function()
 				end
 				if not mine then -- зашёл в игру: ставим дом на прежний участок, а если занят — на свободный
 					local q = houses[rec.lot or 0]
-					if not q or q.owner then
+					if not q or q.owner or (q.reserved and q.reserved.uid ~= p.UserId) then
 						q = nil
 						for _, o in ipairs(houses) do
-							if not o.owner then q = o break end
+							if not o.owner and not o.reserved then q = o break end
 						end
 					end
 					if q then settle(q, p, rec) end
