@@ -356,6 +356,48 @@ function Shop.buy(p, id, shop, how)
 	return true
 end
 
+---------------------------------------------------------------- касса: оплатить корзину целиком (продуктовый)
+-- cart = { [id] = штук }, все товары должны продаваться в shop. Списание и выдача — одним шагом, без ожиданий.
+-- Возвращает true, сумма — или false, причина
+function Shop.checkout(p, cart, shop)
+	local b = bags[p]
+	if typeof(p) ~= "Instance" or not p.Parent then return false, "игрок вышел" end
+	if not b or not b.ready then return false, "сумка ещё загружается, попробуй через пару секунд" end
+	local total, n = 0, 0
+	for id, k in pairs(cart) do
+		local it = Catalog.get(id)
+		if not it or (shop and not table.find(it.shops or {}, shop)) or type(k) ~= "number" or k < 1 or k ~= math.floor(k) then
+			return false, "в корзине чужой товар"
+		end
+		if (b.c[id] or 0) + k > Catalog.maxOf(id) then
+			return false, ("%s: в сумке нет места (максимум %d)"):format(it.name, Catalog.maxOf(id))
+		end
+		total += it.price * k
+		n += k
+	end
+	if n == 0 then return false, "корзина пуста" end
+	local m = hooks.money and hooks.money(p)
+	if not m then return false, "касса ещё открывается" end
+	if m.Value < total then return false, "не хватает денег: нужно $" .. total end
+	m.Value -= total
+	for id, k in pairs(cart) do b.c[id] = (b.c[id] or 0) + k end
+	markDirty(p)
+	push(p)
+	return true, total
+end
+
+-- заплатить игроку за работу (кассир и т. п.)
+function Shop.pay(p, amount)
+	local m = hooks.money and hooks.money(p)
+	amount = math.floor(tonumber(amount) or 0)
+	if not m or amount <= 0 then return false end
+	m.Value += amount
+	markDirty(p)
+	return true
+end
+
+function Shop.say(p, text) toast(p, text) end
+
 ---------------------------------------------------------------- прилавок: товар, табличка с ценой и кнопки «купить»
 -- o = { part = деталь для кнопок, id = товар, shop = id прилавка,
 --       hold = значение атрибута Hold у кнопок (для BotRace), canBuy = function(p) -> можно ли сейчас, dist = 8 }

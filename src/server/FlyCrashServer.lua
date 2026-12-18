@@ -3180,7 +3180,7 @@ task.spawn(function()
 			if atmo and savedAtmo then atmo.Color = savedAtmo.Color end
 		end
 		local night = k >= 0.5
-		if night ~= (workspace:GetAttribute("FCNight") == true) then workspace:SetAttribute("FCNight", night) end
+		if workspace:GetAttribute("FCNight") ~= night then workspace:SetAttribute("FCNight", night) end -- с первого шага: днём зомби нет
 		-- для часов на экране: время суток и сколько секунд до заката или рассвета
 		local left = light and (18 - t) * DAY / 12 or (6 - t) % 24 * NIGHT / 12
 		if math.ceil(left) ~= shown then
@@ -8187,7 +8187,7 @@ CAR.bankStart = function(bank, atms)
 	if not bank then return end
 	workspace:GetAttributeChangedSignal("FCNight"):Connect(function()
 		local night = workspace:GetAttribute("FCNight") == true
-		for _, p in ipairs(Players:GetPlayers()) do say(p, night and "Наступила ночь. Охрана банка ушла домой до утра" or "Утро! Охрана вернулась в банк") end
+		for _, p in ipairs(Players:GetPlayers()) do say(p, night and "Ночь: выходят зомби! Охрана банка ушла домой до утра" or "Утро! Зомби сгорают на солнце, охрана вернулась в банк") end
 	end)
 	workspace:GetAttributeChangedSignal("FCDusk"):Connect(function()
 		for _, p in ipairs(Players:GetPlayers()) do say(p, "Темнеет: через минуту ночь") end

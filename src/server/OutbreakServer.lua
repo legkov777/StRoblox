@@ -12,7 +12,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local CFG = {
 	ZOMBIES = 14,              -- сколько зомби одновременно
-	CIVILIANS = 30,            -- сколько пассажиров ждут эвакуации
+	CIVILIANS = 52,            -- всего мирных: прохожие на улицах города + пассажиры у аэропортов
+	CIV_STREET = 22,           -- из них гуляют по тротуарам центра города
 	AGGRO = 130,               -- с какого расстояния зомби замечают жертву
 	ZOMBIE_WALK = 8,
 	ZOMBIE_RUN = 15,
@@ -370,8 +371,11 @@ local function zombieBrain(m, hum, root, rusher)
 end
 
 local zombieCount = 0
+-- зомби выходят только ночью: днём (FCNight == false) новых нет. Охрана базы и солдаты — в любое время
+local function zombieDay() return enemyMode() == "zombies" and workspace:GetAttribute("FCNight") == false end
 spawnZombie = function(atPos, infected, rusher, guard)
 	if not guard and not zombiesEnabled() then return end
+	if not guard and zombieDay() then return end
 	local pool = store:GetChildren()
 	local soldier = not guard and enemyMode() == "guards"
 	if (guard or soldier) and #guardStore:GetChildren() > 0 then
@@ -455,7 +459,7 @@ local function clearZombies()
 end
 
 local function fillZombies()
-	if not zombiesEnabled() then return end
+	if not zombiesEnabled() or zombieDay() then return end
 	while zombiesEnabled() and zombieCount < CFG.ZOMBIES do
 		spawnZombie()
 		task.wait(0.05)
@@ -997,8 +1001,9 @@ local function civBrain(m, hum, root, area)
 			-- гуляем только в пределах посадочного перрона
 			local a = area
 			local wide = (a.x[2] - a.x[1]) > 200
+			local long = (a.z[2] - a.z[1]) > 200 -- тротуар вдоль улицы: шагаем далеко вдоль неё
 			local tx = math.clamp(pos.X + (wide and math.random(-70, 70) or math.random(-20, 20)), a.x[1], a.x[2])
-			local tz = math.clamp(pos.Z + (wide and math.random(-70, 70) or math.random(-30, 30)), a.z[1], a.z[2])
+			local tz = math.clamp(pos.Z + ((wide or long) and math.random(-70, 70) or math.random(-30, 30)), a.z[1], a.z[2])
 			hum:MoveTo(Vector3.new(tx, pos.Y, tz))
 		end
 		if now > nextTalk then
@@ -1006,6 +1011,27 @@ local function civBrain(m, hum, root, area)
 			if groups[m] and #groups[m].members > 1 and not best and not z then say(m, "talk") end
 		end
 		task.wait(0.4)
+	end
+end
+
+-- тротуары центра: узкие полосы вдоль улиц (числа — из MapFeatures.buildCity: улицы через 150 по X и 141 по Z)
+local STREET_STRIPS = {}
+do
+	local function sw(w) return w / 2 + 2, w / 2 + 5 end -- от оси улицы до полосы тротуара
+	for _, x in ipairs({ -2750, -2600, -2450, -2300 }) do
+		local a, b = sw(x == -2750 and 40 or 22)
+		for _, sgn in ipairs({ -1, 1 }) do
+			local x0, x1 = x + sgn * a, x + sgn * b
+			table.insert(STREET_STRIPS, { x = { math.floor(math.min(x0, x1)), math.ceil(math.max(x0, x1)) }, z = { 2330, 3380 } })
+		end
+	end
+	for j = 4, 8 do
+		local z = 2150 + 141 * (j - 1)
+		local a, b = sw(j == 6 and 40 or 22)
+		for _, sgn in ipairs({ -1, 1 }) do
+			local z0, z1 = z + sgn * a, z + sgn * b
+			table.insert(STREET_STRIPS, { x = { -3180, -2220 }, z = { math.floor(math.min(z0, z1)), math.ceil(math.max(z0, z1)) } })
+		end
 	end
 end
 
@@ -1025,11 +1051,15 @@ spawnCivilian = function(fromTraffic)
 	-- поровну: на главном перроне и у городского терминала (если он построен)
 	local area = CFG.CIV_AREA
 	if fromTraffic ~= true and workspace:FindFirstChild("CityAirport") then
-		local city = 0
+		local city, street = 0, 0
 		for _, c in ipairs(civFolder:GetChildren()) do
 			if c:GetAttribute("CivCity") then city += 1 end
+			if c:GetAttribute("CivStreet") then street += 1 end
 		end
-		if city < 16 then
+		if street < CFG.CIV_STREET then -- прохожий: полоска тротуара вдоль одной из улиц центра
+			area = STREET_STRIPS[math.random(#STREET_STRIPS)]
+			m:SetAttribute("CivStreet", true)
+		elseif city < 16 then
 			area = CFG.CIV_AREA_CITY
 			m:SetAttribute("CivCity", true)
 		end
@@ -2307,6 +2337,43 @@ for _ = 1, CFG.CIVILIANS do
 	task.wait(0.1)
 end
 task.spawn(fillZombies)
+-- рассвет: зомби вспыхивают и рассыпаются за несколько секунд; закат — выходят снова
+local function burnZombie(z)
+	local hum, root = z:FindFirstChildOfClass("Humanoid"), rootOf(z)
+	if not hum or not root then z:Destroy() return end
+	hum.WalkSpeed = 0
+	local f = Instance.new("Fire")
+	f.Size, f.Heat = 6, 8
+	f.Parent = root
+	local sm = Instance.new("Smoke")
+	sm.Color, sm.Opacity, sm.RiseVelocity, sm.Size = Color3.fromRGB(70, 70, 70), 0.4, 6, 3
+	sm.Parent = root
+	local parts = {}
+	for _, q in ipairs(z:GetDescendants()) do
+		if q:IsA("BasePart") and q.Transparency < 1 then table.insert(parts, { q, q.Transparency }) end
+	end
+	for i = 1, 10 do
+		task.wait(0.15)
+		if not z.Parent then return end
+		for _, a in ipairs(parts) do a[1].Transparency = a[2] + (1 - a[2]) * i / 10 end
+	end
+	z:Destroy()
+end
+workspace:GetAttributeChangedSignal("FCNight"):Connect(function()
+	if workspace:GetAttribute("FCNight") == false then
+		if enemyMode() ~= "zombies" then return end
+		local list = {}
+		for _, z in ipairs(zombiesLive:GetChildren()) do
+			if z:GetAttribute("FCGuard") ~= true and z:GetAttribute("FCSoldier") ~= true then table.insert(list, z) end
+		end
+		zombieCount = 0
+		for _, z in ipairs(list) do
+			task.delay(math.random() * 6, function() if z.Parent then burnZombie(z) end end)
+		end
+	else
+		task.spawn(fillZombies)
+	end
+end)
 task.spawn(function()
 	local nextAt = os.clock() + 3
 	while true do

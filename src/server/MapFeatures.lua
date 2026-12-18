@@ -1839,7 +1839,9 @@ end
 
 ---------------------------------------------------------------- ГОРОД
 ---------------------------------------------------------------- ПРОДУКТОВЫЙ МАГАЗИН (квартал южнее площади)
--- Самообслуживание: товар берёшь прямо с полки (E — съесть сразу, C/Y — в сумку). Цены и выдача — ShopService.
+-- Как в супермаркете: товар с полки — в корзину, платишь на кассе у выхода. За кассой бот-кассир,
+-- а может встать игрок: он пробивает покупки и получает 15% с каждой. Вышел с неоплаченным — товар вернулся на полку.
+-- Деньги и выдача — только на сервере, через ShopService.checkout.
 local GROCERY = { 6, 4 }
 local GROCERY_GOODS = {
 	shelf = { "bread", "burek", "chocolate" },               -- у задней стены
@@ -1912,11 +1914,22 @@ local function grocery(blk, bx, bz, bw, bd)
 	for k, id in ipairs(GROCERY_GOODS.fridge) do
 		spots[#spots + 1] = { id, CFrame.new(FX - 1, G + 3, BZ + 2 + k * 5.6) }
 	end
-	-- касса у входа (для вида: платишь сразу у полки)
-	box("Checkout", x0 + 4, x0 + 14, 0, 3.4, FZ - 10, FZ - 7, TRIM, Mat.Metal)
-	box("CheckoutTop", x0 + 3.8, x0 + 14.2, 3.4, 3.7, FZ - 10.2, FZ - 6.8, rgb(60, 130, 78), Mat.SmoothPlastic)
-	local ks = box("CheckoutSign", x0 + 5, x0 + 13, 7, 9, FZ - 8.7, FZ - 8.3, rgb(60, 130, 78))
-	sign(ks, Enum.NormalId.Back, "БЕРИ С ПОЛКИ · ОПЛАТА СРАЗУ", C_WHITE, rgb(60, 130, 78))
+	-- касса слева от входа: кассир со стороны витрины (север), покупатель подходит из зала (юг)
+	local KX0, KX1, KZ0, KZ1 = bx - 22, bx - 11, FZ - 11, FZ - 8.6
+	box("Checkout", KX0, KX1, 0, 3.4, KZ0, KZ1, TRIM, Mat.Metal)
+	box("CheckoutTop", KX0 - 0.2, KX1 + 0.2, 3.4, 3.7, KZ0 - 0.2, KZ1 + 0.2, rgb(60, 130, 78), Mat.SmoothPlastic)
+	box("Belt", KX0 + 0.5, KX1 - 3, 3.7, 3.8, KZ0 + 0.4, KZ1 - 0.4, rgb(30, 30, 34), Mat.Rubber, true)
+	local scanner = box("Scanner", KX1 - 2.6, KX1 - 0.6, 3.7, 4.6, KZ0 + 0.6, KZ1 - 0.6, rgb(200, 40, 40), Mat.Glass, true)
+	light(scanner, 5, 0.6, rgb(255, 80, 80))
+	local ks = box("CheckoutSign", KX0 + 1.5, KX1 - 1.5, 8, 10, KZ0 + 1, KZ0 + 1.4, rgb(60, 130, 78))
+	sign(ks, Enum.NormalId.Front, "КАССА · KASA", C_WHITE, rgb(60, 130, 78))
+	box("CheckoutSignRod", (KX0 + KX1) / 2 - 0.15, (KX0 + KX1) / 2 + 0.15, 10, H, KZ0 + 1.1, KZ0 + 1.3, TRIM, Mat.Metal, true)
+	local payPart = box("PayHere", KX0 + 3, KX1 - 3, 3.8, 4.8, KZ0 - 1.2, KZ0 - 0.2, C_WHITE, nil, true)
+	payPart.Transparency = 1
+	local staffPart = box("StaffHere", KX0 + 3, KX1 - 3, 3.8, 4.8, KZ1 + 0.2, KZ1 + 1.2, C_WHITE, nil, true)
+	staffPart.Transparency = 1
+	local seat = CFrame.lookAt(Vector3.new((KX0 + KX1) / 2, G + 3, KZ1 + 2.2), Vector3.new((KX0 + KX1) / 2, G + 3, KZ0)) -- где стоит кассир
+	local inside = { x0 - 1, x1 + 1, BZ - 1, FZ + 1.5 } -- зал магазина: вышел за него с корзиной — товар на полку
 	-- товары на полках и кнопки покупки
 	local anchors = {}
 	for _, s in ipairs(spots) do
@@ -1934,11 +1947,173 @@ local function grocery(blk, bx, bz, bw, bd)
 			return require(game:GetService("ServerScriptService"):WaitForChild("ShopService", 60))
 		end)
 		if not ok or not Shop then warn("MapFeatures: продуктовый без ShopService") return end
-		for _, a in ipairs(anchors) do
-			local okS, err = pcall(Shop.stand, { part = a[2], id = a[1], shop = "grocery", dist = 5, quiet = true })
-			if not okS then warn("MapFeatures: продуктовый, товар " .. a[1] .. ": " .. tostring(err)) end
+		local Players = game:GetService("Players")
+		local Catalog = Shop.Catalog
+		local SHOP, CART_MAX, WAGE, SELF_SEC = "grocery", 20, 0.15, 15
+		local carts = {}         -- [игрок] = { items = { [id] = штук }, n, total }
+		local cashier, bot = nil, nil
+		local queue, queueAt = {}, {}
+		local function rootOf(p)
+			local ch = p.Character
+			local h = ch and ch:FindFirstChildOfClass("Humanoid")
+			return h and h.Health > 0 and ch:FindFirstChild("HumanoidRootPart") or nil
 		end
-		print(("FlyCrash: магазины: продуктовый открыт, товаров %d"):format(#anchors))
+		local function prompt(part, action, obj, key, pad, dist)
+			local pr = Instance.new("ProximityPrompt")
+			pr.ActionText, pr.ObjectText = action, obj
+			pr.MaxActivationDistance, pr.RequiresLineOfSight = dist or 6, false
+			if key then pr.KeyboardKeyCode = key end
+			if pad then pr.GamepadKeyCode = pad end
+			pr.Parent = part
+			return pr
+		end
+		-- кассир-бот: простая фигура в зелёной форме
+		local function makeBot()
+			local okB, model = pcall(function()
+				local d = Instance.new("HumanoidDescription")
+				local skin = rgb(234, 190, 150)
+				d.HeadColor, d.LeftArmColor, d.RightArmColor = skin, skin, skin
+				d.TorsoColor = rgb(40, 140, 80)
+				d.LeftLegColor, d.RightLegColor = rgb(44, 46, 54), rgb(44, 46, 54)
+				return Players:CreateHumanoidModelFromDescription(d, Enum.HumanoidRigType.R15)
+			end)
+			if not okB or not model then return nil end
+			model.Name = "Кассир"
+			local h = model:FindFirstChildOfClass("Humanoid")
+			if h then h.DisplayName, h.NameDisplayDistance = "Кассир", 30 end
+			for _, q in ipairs(model:GetDescendants()) do
+				if q:IsA("BasePart") then q.Anchored = true end
+			end
+			model:PivotTo(seat)
+			model.Parent = m
+			return model
+		end
+		bot = makeBot()
+		local function say(p, t) if p and p.Parent then Shop.say(p, t) end end
+		local function nearCounter(p, d)
+			local r = rootOf(p)
+			return r and (r.Position - payPart.Position).Magnitude < (d or 14)
+		end
+		local function serve(p, by)
+			local c = carts[p]
+			if not c or c.n == 0 then say(p, "Корзина пуста — возьми товар с полки") return end
+			local okC, res = Shop.checkout(p, c.items, SHOP)
+			if not okC then say(p, "Касса: " .. tostring(res)) return end
+			carts[p] = nil
+			say(p, ("Оплачено $%d. Hvala! Покупки в «Моих вещах»"):format(res))
+			if by and by ~= p and by.Parent then
+				local wage = math.max(2, math.floor(res * WAGE))
+				Shop.pay(by, wage)
+				say(by, ("Пробил покупку: %s, $%d. Твои $%d"):format(p.DisplayName, res, wage))
+			end
+		end
+		local function endShift(text)
+			local was = cashier
+			cashier = nil
+			if bot then bot.Parent = m else bot = makeBot() end
+			if was then say(was, text or "Смена на кассе окончена") end
+			for _, q in ipairs(queue) do task.spawn(serve, q) end -- кто ждал — оплачивают у бота
+			table.clear(queue)
+			table.clear(queueAt)
+		end
+		-- полки: только в корзину, без оплаты
+		for _, a in ipairs(anchors) do
+			local id = a[1]
+			local it = Catalog.get(id)
+			if it then
+				local pr = prompt(a[2], "В корзину", ("%s · $%d"):format(it.name, it.price), nil, nil, 5)
+				pr:SetAttribute("ShopItem", id)
+				pr.Triggered:Connect(function(p)
+					local c = carts[p] or { items = {}, n = 0, total = 0 }
+					if c.n >= CART_MAX then say(p, "Корзина полная. Оплати на кассе у выхода") return end
+					c.items[id] = (c.items[id] or 0) + 1
+					c.n += 1
+					c.total += it.price
+					carts[p] = c
+					say(p, ("%s — в корзине. Всего %d шт. на $%d. Касса у выхода"):format(it.name, c.n, c.total))
+				end)
+			end
+		end
+		-- покупатель у кассы
+		local payPr = prompt(payPart, "Оплатить корзину", "Касса", Enum.KeyCode.E, Enum.KeyCode.ButtonX, 7)
+		payPr.Triggered:Connect(function(p)
+			local c = carts[p]
+			if not c or c.n == 0 then say(p, "Корзина пуста — возьми товар с полки") return end
+			if cashier and cashier.Parent and cashier ~= p then
+				if not table.find(queue, p) then
+					table.insert(queue, p)
+					queueAt[p] = os.clock()
+				end
+				say(p, ("К оплате $%d. Кассир %s сейчас пробьёт"):format(c.total, cashier.DisplayName))
+				say(cashier, ("На кассе %s: $%d. Жми «Пробить»"):format(p.DisplayName, c.total))
+				return
+			end
+			serve(p)
+		end)
+		-- место кассира: встать / уйти и «пробить»
+		local staffPr = prompt(staffPart, "Встать за кассу", "Работа: кассир (15% с покупки)", Enum.KeyCode.F, Enum.KeyCode.ButtonY, 6)
+		staffPr.HoldDuration = 0.8
+		local scanPr = prompt(staffPart, "Пробить", "Касса", Enum.KeyCode.E, Enum.KeyCode.ButtonX, 6)
+		scanPr.Enabled = false
+		staffPr.Triggered:Connect(function(p)
+			if cashier == p then endShift() return end
+			if cashier and cashier.Parent then say(p, "За кассой уже " .. cashier.DisplayName) return end
+			local r = rootOf(p)
+			if not r then return end
+			cashier = p
+			if bot then bot.Parent = nil end
+			p.Character:PivotTo(seat)
+			say(p, "Ты на кассе! Покупатель подойдёт — жми «Пробить». 15% с каждой покупки твои. Уйти — F / Y")
+		end)
+		scanPr.Triggered:Connect(function(p)
+			if p ~= cashier then return end
+			local q = table.remove(queue, 1)
+			if not q then return end
+			queueAt[q] = nil
+			if q.Parent and nearCounter(q) then serve(q, p) else say(p, "Покупатель ушёл от кассы") end
+		end)
+		Players.PlayerRemoving:Connect(function(p)
+			carts[p] = nil
+			local i = table.find(queue, p)
+			if i then table.remove(queue, i) end
+			queueAt[p] = nil
+			if p == cashier then task.defer(endShift) end
+		end)
+		while true do
+			task.wait(0.5)
+			if cashier then
+				local r = rootOf(cashier)
+				if not cashier.Parent or not r or (r.Position - seat.Position).Magnitude > 9 then endShift("Ты отошёл от кассы — смена окончена") end
+			end
+			for i = #queue, 1, -1 do -- кассир не успел за 15 секунд — касса самообслуживания
+				local q = queue[i]
+				if not q.Parent or not carts[q] then
+					table.remove(queue, i)
+					queueAt[q] = nil
+				elseif os.clock() - (queueAt[q] or 0) > SELF_SEC then
+					table.remove(queue, i)
+					queueAt[q] = nil
+					if nearCounter(q) then
+						say(q, "Касса самообслуживания")
+						serve(q)
+					end
+				end
+			end
+			for p, c in pairs(carts) do -- ушёл из магазина с неоплаченным
+				local r = p.Parent and rootOf(p)
+				local pos = r and r.Position
+				if not pos or pos.X < inside[1] or pos.X > inside[2] or pos.Z < inside[3] or pos.Z > inside[4] then
+					carts[p] = nil
+					if c.n > 0 then say(p, "Неоплаченный товар вернулся на полку. Платить — на кассе у выхода") end
+				end
+			end
+			staffPr.ActionText = cashier and "Уйти с кассы" or "Встать за кассу"
+			staffPr.ObjectText = cashier and ("Кассир: " .. cashier.DisplayName) or "Работа: кассир (15% с покупки)"
+			local q = queue[1]
+			scanPr.Enabled = cashier ~= nil and q ~= nil
+			scanPr.ActionText = q and carts[q] and ("Пробить: %s · $%d"):format(q.DisplayName, carts[q].total) or "Пробить"
+			payPr.ObjectText = cashier and ("Касса · кассир " .. cashier.DisplayName) or "Касса"
+		end
 	end)
 end
 
