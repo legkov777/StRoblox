@@ -74,7 +74,7 @@ do
 	vl.TextXAlignment = Enum.TextXAlignment.Right
 	vl.TextColor3 = Color3.fromRGB(255, 230, 120)
 	vl.TextStrokeTransparency = 0.4
-	vl.Text = "v193"
+	vl.Text = "v194"
 	vl.Parent = vg
 	vg.Parent = player:WaitForChild("PlayerGui")
 end
@@ -1950,6 +1950,36 @@ Wg.closeBtn = make("TextButton", {
 }, hangarUI)
 corner(Wg.closeBtn)
 
+-- Телефон: ангар рисуется на «большом» холсте и целиком уменьшается одним UIScale, чтобы ничего не наезжало.
+-- Длинное описание и полоски характеристик на телефоне прячем, «ЛЕТЕТЬ» — справа над лентой.
+Wg.hangarScale = make("UIScale", { Scale = 1 }, hangarUI)
+Wg.isPhoneNow = function()
+	local vp = camera.ViewportSize
+	return UserInputService.TouchEnabled and (vp.X < 700 or vp.Y < 520)
+end
+Wg.flyDockHome = function()
+	if Wg.isPhoneNow() then return Vector2.new(0, 1), UDim2.new(1, -224, 1, -150) end
+	return Vector2.new(0, 1), UDim2.new(0, 48, 1, -270)
+end
+Wg.layoutHangar = function()
+	local vp = camera.ViewportSize
+	local phone = Wg.isPhoneNow()
+	local k = phone and math.clamp(math.min(vp.X / 1110, vp.Y / 500), 0.5, 1) or 1
+	Wg.hangarScale.Scale = k
+	hangarUI.Size = UDim2.fromScale(1 / k, 1 / k)
+	Wg.descL.Visible = not phone
+	for _, b in pairs(statBars) do b.t.Parent.Visible = not phone end
+	info.Position = UDim2.new(0, 24, 0, phone and 90 or 60) -- на телефоне ниже кнопок Roblox
+	liveryBox.Position = UDim2.new(0, phone and 290 or 24, 1, -236)
+	Wg.flyBtn.Size = UDim2.new(0, 200, 0, phone and 70 or 124)
+	Wg.rightBtn.Position = UDim2.new(1, phone and -300 or -80, 0.42, 0)
+	if not Wg.flyDock:GetAttribute("UserMoved") then
+		Wg.flyDock.AnchorPoint, Wg.flyDock.Position = Wg.flyDockHome()
+	end
+end
+camera:GetPropertyChangedSignal("ViewportSize"):Connect(Wg.layoutHangar)
+task.defer(Wg.layoutHangar)
+
 local function curTemplate()
 	return hangarRS:FindFirstChild(names[sel] or "")
 end
@@ -2172,7 +2202,7 @@ refreshHangarGate = function()
 			Wg.callCard.Position = UDim2.new(0, 20, 1, -540)
 		end
 		if Wg.flyDock and not Wg.flyDock:GetAttribute("UserMoved") then
-			Wg.flyDock.Position = UDim2.new(0, 48, 1, -270)
+			Wg.flyDock.AnchorPoint, Wg.flyDock.Position = Wg.flyDockHome()
 		end
 		Wg.callCard.Visible = true
 		Wg.callBtn.Text = "ВЫЗВАТЬ ТРАНСПОРТ"
@@ -2207,6 +2237,7 @@ local function openHangar()
 	end)
 	needHangarBtn = false
 	if bootGui then bootGui.Enabled = false end
+	Wg.layoutHangar()
 	hangarUI.Visible = true
 	flightUI.Visible = false
 	hangarPrompt.Visible = false
